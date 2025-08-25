@@ -2,6 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit } from 'lucide-react';
+import TaskDescription from './TaskDescription';
 
 interface Task {
   id: string;
@@ -102,9 +103,9 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
           <div className="flex-1">
             <CardTitle className="text-lg">{task.title}</CardTitle>
             {task.description && (
-              <CardDescription className="mt-1">
-                {task.description}
-              </CardDescription>
+              <div className="mt-3">
+                <TaskDescription description={task.description} />
+              </div>
             )}
           </div>
           <Badge 
