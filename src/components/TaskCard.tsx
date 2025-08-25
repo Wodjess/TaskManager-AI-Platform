@@ -1,13 +1,14 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Calendar, User, CheckCircle2, Clock, Play } from 'lucide-react';
+import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle } from 'lucide-react';
 
 interface Task {
   id: string;
   title: string;
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
+  priority: number;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -57,6 +58,20 @@ const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false 
     }
   };
 
+  const getPriorityColor = (priority: number) => {
+    if (priority >= 8) return 'text-red-600 dark:text-red-400';
+    if (priority >= 6) return 'text-orange-600 dark:text-orange-400';
+    if (priority >= 4) return 'text-yellow-600 dark:text-yellow-400';
+    return 'text-muted-foreground';
+  };
+
+  const getPriorityText = (priority: number) => {
+    if (priority >= 8) return 'Высокий';
+    if (priority >= 6) return 'Средний';
+    if (priority >= 4) return 'Низкий';
+    return 'Очень низкий';
+  };
+
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
 
   return (
@@ -88,6 +103,10 @@ const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false 
             <div className="flex items-center gap-1">
               <Calendar className="w-4 h-4" />
               {new Date(task.created_at).toLocaleDateString('ru-RU')}
+            </div>
+            <div className={`flex items-center gap-1 ${getPriorityColor(task.priority)}`}>
+              <AlertTriangle className="w-4 h-4" />
+              Приоритет: {task.priority} ({getPriorityText(task.priority)})
             </div>
             {showAssignee && task.profiles && (
               <div className="flex items-center gap-1">
