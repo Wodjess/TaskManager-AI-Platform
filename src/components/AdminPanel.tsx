@@ -6,11 +6,14 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Calendar } from '@/components/ui/calendar';
+import { format } from 'date-fns';
+import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon } from 'lucide-react';
 import TaskCard from './TaskCard';
 
 interface User {
@@ -27,6 +30,7 @@ interface Task {
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
   priority: number;
+  deadline?: string;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -39,6 +43,8 @@ const AdminPanel = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const { toast } = useToast();
 
@@ -125,6 +131,7 @@ const AdminPanel = () => {
           description,
           status,
           priority,
+          deadline,
           created_at,
           assigned_to
         `)
@@ -172,6 +179,8 @@ const AdminPanel = () => {
     const description = formData.get('description') as string;
     const assignedTo = formData.get('assignedTo') as string;
     const priority = parseInt(formData.get('priority') as string) || 5;
+    const deadlineStr = formData.get('deadline') as string;
+    const deadline = deadlineStr ? new Date(deadlineStr).toISOString() : null;
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -183,6 +192,7 @@ const AdminPanel = () => {
           title,
           description: description || null,
           priority,
+          deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
         });
@@ -203,6 +213,54 @@ const AdminPanel = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось создать задачу",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleEditTask = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editingTask) return;
+    
+    setIsLoading(true);
+
+    const formData = new FormData(e.currentTarget);
+    const title = formData.get('title') as string;
+    const description = formData.get('description') as string;
+    const assignedTo = formData.get('assignedTo') as string;
+    const priority = parseInt(formData.get('priority') as string) || 5;
+    const deadlineStr = formData.get('deadline') as string;
+    const deadline = deadlineStr ? new Date(deadlineStr).toISOString() : null;
+
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .update({
+          title,
+          description: description || null,
+          priority,
+          deadline,
+          assigned_to: assignedTo || null,
+        })
+        .eq('id', editingTask.id);
+
+      if (error) throw error;
+
+      toast({
+        title: "Задача обновлена",
+        description: "Задача успешно изменена",
+      });
+
+      setIsEditDialogOpen(false);
+      setEditingTask(null);
+      fetchTasks();
+    } catch (error) {
+      console.error('Error updating task:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось обновить задачу",
       });
     } finally {
       setIsLoading(false);
@@ -276,6 +334,15 @@ const AdminPanel = () => {
                 </Select>
               </div>
               <div className="space-y-2">
+                <Label htmlFor="deadline">Дедлайн</Label>
+                <Input
+                  id="deadline"
+                  name="deadline"
+                  type="datetime-local"
+                  placeholder="Выберите дедлайн (необязательно)"
+                />
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="assignedTo">Назначить пользователю</Label>
                 <Select name="assignedTo">
                   <SelectTrigger>
@@ -303,6 +370,95 @@ const AdminPanel = () => {
                 </Button>
               </div>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Edit Task Dialog */}
+        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Редактировать задачу</DialogTitle>
+              <DialogDescription>
+                Измените информацию о задаче
+              </DialogDescription>
+            </DialogHeader>
+            {editingTask && (
+              <form onSubmit={handleEditTask} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="edit-title">Название задачи</Label>
+                  <Input
+                    id="edit-title"
+                    name="title"
+                    defaultValue={editingTask.title}
+                    placeholder="Введите название задачи"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-description">Описание</Label>
+                  <Textarea
+                    id="edit-description"
+                    name="description"
+                    defaultValue={editingTask.description || ''}
+                    placeholder="Введите описание задачи (необязательно)"
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-priority">Приоритет (0-10)</Label>
+                  <Select name="priority" defaultValue={editingTask.priority.toString()}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Выберите приоритет" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((priority) => (
+                        <SelectItem key={priority} value={priority.toString()}>
+                          {priority} - {priority >= 8 ? 'Высокий' : priority >= 6 ? 'Средний' : priority >= 4 ? 'Низкий' : 'Очень низкий'}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-deadline">Дедлайн</Label>
+                  <Input
+                    id="edit-deadline"
+                    name="deadline"
+                    type="datetime-local"
+                    defaultValue={editingTask.deadline ? new Date(editingTask.deadline).toISOString().slice(0, -1) : ''}
+                    placeholder="Выберите дедлайн (необязательно)"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit-assignedTo">Назначить пользователю</Label>
+                  <Select name="assignedTo" defaultValue={editingTask.assigned_to || ''}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Выберите пользователя (необязательно)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="">Не назначено</SelectItem>
+                      {users.map((user) => (
+                        <SelectItem key={user.id} value={user.id}>
+                          {user.username} ({user.full_name})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button 
+                    type="button" 
+                    variant="outline" 
+                    onClick={() => setIsEditDialogOpen(false)}
+                  >
+                    Отмена
+                  </Button>
+                  <Button type="submit" disabled={isLoading}>
+                    {isLoading ? 'Сохранение...' : 'Сохранить изменения'}
+                  </Button>
+                </div>
+              </form>
+            )}
           </DialogContent>
         </Dialog>
       </div>
@@ -441,6 +597,10 @@ const AdminPanel = () => {
                   task={task} 
                   showAssignee={true}
                   isAdmin={true}
+                  onEditTask={(task) => {
+                    setEditingTask(task);
+                    setIsEditDialogOpen(true);
+                  }}
                 />
               ))
             )}

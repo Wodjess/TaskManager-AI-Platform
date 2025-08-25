@@ -16,6 +16,7 @@ interface Task {
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
   priority: number;
+  deadline?: string;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -64,6 +65,7 @@ const Index = () => {
           description,
           status,
           priority,
+          deadline,
           created_at,
           assigned_to
         `)
