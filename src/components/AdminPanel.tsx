@@ -538,10 +538,10 @@ const AdminPanel = () => {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">В работе</CardTitle>
-            <Play className="h-4 w-4 text-amber-600" />
+            <Play className="h-4 w-4 text-blue-400" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-amber-600">{stats.inProgress}</div>
+            <div className="text-2xl font-bold text-blue-400">{stats.inProgress}</div>
           </CardContent>
         </Card>
         <Card>
@@ -586,7 +586,7 @@ const AdminPanel = () => {
                   <TableCell>
                     <Badge 
                       variant={user.role === 'admin' ? 'default' : 'secondary'}
-                      className={user.role === 'admin' ? 'bg-orange-600 hover:bg-orange-700' : ''}
+                      className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
                     >
                       {user.role === 'admin' ? (
                         <>
@@ -605,7 +605,7 @@ const AdminPanel = () => {
                           size="sm"
                           variant="outline"
                           onClick={() => handleRoleChange(user.id, 'admin')}
-                          className="text-orange-600 border-orange-600 hover:bg-orange-50"
+                          className="text-purple-400 border-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950"
                         >
                           <Shield className="w-3 h-3 mr-1" />
                           Сделать админом
