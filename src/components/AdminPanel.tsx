@@ -605,7 +605,7 @@ const AdminPanel = () => {
                           size="sm"
                           variant="outline"
                           onClick={() => handleRoleChange(user.id, 'admin')}
-                          className="text-purple-400 border-purple-400 hover:bg-purple-50 dark:hover:bg-purple-950"
+                          className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
                         >
                           <Shield className="w-3 h-3 mr-1" />
                           Сделать админом
@@ -615,7 +615,7 @@ const AdminPanel = () => {
                           size="sm"
                           variant="outline"
                           onClick={() => handleRoleChange(user.id, 'user')}
-                          className="text-slate-600 border-slate-600 hover:bg-slate-50"
+                          className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
                         >
                           Убрать права админа
                         </Button>
