@@ -1,7 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle } from 'lucide-react';
+import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit } from 'lucide-react';
 
 interface Task {
   id: string;
@@ -9,6 +9,7 @@ interface Task {
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
   priority: number;
+  deadline?: string;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -20,11 +21,12 @@ interface Task {
 interface TaskCardProps {
   task: Task;
   onStatusChange?: (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => void;
+  onEditTask?: (task: Task) => void;
   showAssignee?: boolean;
   isAdmin?: boolean;
 }
 
-const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false }: TaskCardProps) => {
+const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAdmin = false }: TaskCardProps) => {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
@@ -72,6 +74,25 @@ const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false 
     return 'Очень низкий';
   };
 
+  const isOverdue = (deadline?: string) => {
+    if (!deadline) return false;
+    return new Date(deadline) < new Date();
+  };
+
+  const getDeadlineColor = (deadline: string | undefined, status: string) => {
+    if (status === 'completed') return 'text-muted-foreground';
+    if (!deadline) return 'text-muted-foreground';
+    if (isOverdue(deadline)) return 'text-red-600 dark:text-red-400';
+    
+    const deadlineDate = new Date(deadline);
+    const now = new Date();
+    const diffDays = Math.ceil((deadlineDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    
+    if (diffDays <= 1) return 'text-orange-600 dark:text-orange-400';
+    if (diffDays <= 3) return 'text-yellow-600 dark:text-yellow-400';
+    return 'text-muted-foreground';
+  };
+
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
 
   return (
@@ -95,11 +116,21 @@ const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false 
               {getStatusText(task.status)}
             </div>
           </Badge>
+          {isAdmin && onEditTask && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onEditTask(task)}
+              className="ml-2"
+            >
+              <Edit className="w-4 h-4" />
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent className="pt-0">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4 text-sm text-muted-foreground">
+          <div className="flex items-center gap-4 text-sm text-muted-foreground flex-wrap">
             <div className="flex items-center gap-1">
               <Calendar className="w-4 h-4" />
               {new Date(task.created_at).toLocaleDateString('ru-RU')}
@@ -108,6 +139,13 @@ const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false 
               <AlertTriangle className="w-4 h-4" />
               Приоритет: {task.priority} ({getPriorityText(task.priority)})
             </div>
+            {task.deadline && (
+              <div className={`flex items-center gap-1 ${getDeadlineColor(task.deadline, task.status)}`}>
+                <CalendarDays className="w-4 h-4" />
+                До: {new Date(task.deadline).toLocaleDateString('ru-RU')}
+                {isOverdue(task.deadline) && task.status !== 'completed' && ' (просрочено)'}
+              </div>
+            )}
             {showAssignee && task.profiles && (
               <div className="flex items-center gap-1">
                 <User className="w-4 h-4" />

@@ -47,6 +47,7 @@ export type Database = {
           assigned_to: string | null
           completed_at: string | null
           created_at: string
+          deadline: string | null
           description: string | null
           id: string
           priority: number
@@ -59,6 +60,7 @@ export type Database = {
           assigned_to?: string | null
           completed_at?: string | null
           created_at?: string
+          deadline?: string | null
           description?: string | null
           id?: string
           priority?: number
@@ -71,6 +73,7 @@ export type Database = {
           assigned_to?: string | null
           completed_at?: string | null
           created_at?: string
+          deadline?: string | null
           description?: string | null
           id?: string
           priority?: number
