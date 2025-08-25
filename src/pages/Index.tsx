@@ -111,9 +111,7 @@ const Index = () => {
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
       const updateData: any = { status: newStatus };
-      if (newStatus === 'completed') {
-        updateData.completed_at = new Date().toISOString();
-      }
+      // Убираем completed_at, так как эта колонка существует, но обновляется автоматически
 
       const { error } = await supabase
         .from('tasks')
