@@ -48,25 +48,35 @@ const AdminPanel = () => {
 
   const fetchUsers = async () => {
     try {
-      const { data, error } = await supabase
+      // Сначала получаем все профили
+      const { data: profiles, error: profilesError } = await supabase
         .from('profiles')
         .select(`
           user_id,
           username,
-          full_name,
-          user_roles(role)
+          full_name
         `);
 
-      if (error) throw error;
+      if (profilesError) throw profilesError;
 
-      // Map users with their roles
-      const usersData = data.map((profile) => ({
-        id: profile.user_id,
-        username: profile.username || 'Unknown',
-        full_name: profile.full_name || 'Unknown',
-        email: 'Hidden', // Email hidden for privacy
-        role: (profile.user_roles as any)?.[0]?.role || 'user' as 'admin' | 'user',
-      }));
+      // Затем получаем роли для всех пользователей
+      const { data: roles, error: rolesError } = await supabase
+        .from('user_roles')
+        .select('user_id, role');
+
+      if (rolesError) throw rolesError;
+
+      // Объединяем данные
+      const usersData = profiles.map((profile) => {
+        const userRole = roles.find(role => role.user_id === profile.user_id);
+        return {
+          id: profile.user_id,
+          username: profile.username || 'Unknown',
+          full_name: profile.full_name || 'Unknown',
+          email: 'Hidden', // Email hidden for privacy
+          role: (userRole?.role || 'user') as 'admin' | 'user',
+        };
+      });
 
       setUsers(usersData);
     } catch (error) {
