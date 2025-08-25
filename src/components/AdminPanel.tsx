@@ -26,6 +26,7 @@ interface Task {
   title: string;
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
+  priority: number;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -123,9 +124,11 @@ const AdminPanel = () => {
           title,
           description,
           status,
+          priority,
           created_at,
           assigned_to
         `)
+        .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -168,6 +171,7 @@ const AdminPanel = () => {
     const title = formData.get('title') as string;
     const description = formData.get('description') as string;
     const assignedTo = formData.get('assignedTo') as string;
+    const priority = parseInt(formData.get('priority') as string) || 5;
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -178,6 +182,7 @@ const AdminPanel = () => {
         .insert({
           title,
           description: description || null,
+          priority,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
         });
@@ -254,6 +259,21 @@ const AdminPanel = () => {
                   placeholder="Введите описание задачи (необязательно)"
                   rows={3}
                 />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="priority">Приоритет (0-10)</Label>
+                <Select name="priority" defaultValue="5">
+                  <SelectTrigger>
+                    <SelectValue placeholder="Выберите приоритет" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((priority) => (
+                      <SelectItem key={priority} value={priority.toString()}>
+                        {priority} - {priority >= 8 ? 'Высокий' : priority >= 6 ? 'Средний' : priority >= 4 ? 'Низкий' : 'Очень низкий'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="assignedTo">Назначить пользователю</Label>

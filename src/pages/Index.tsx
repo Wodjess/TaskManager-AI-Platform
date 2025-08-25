@@ -15,6 +15,7 @@ interface Task {
   title: string;
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
+  priority: number;
   created_at: string;
   assigned_to?: string;
   profiles?: {
@@ -62,10 +63,12 @@ const Index = () => {
           title,
           description,
           status,
+          priority,
           created_at,
           assigned_to
         `)
         .eq('assigned_to', user.id)
+        .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
