@@ -97,11 +97,11 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
 
   return (
-    <Card className="w-full">
+    <Card className="w-full bg-card border-border">
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between">
           <div className="flex-1">
-            <CardTitle className="text-lg">{task.title}</CardTitle>
+            <CardTitle className="text-lg text-card-foreground">{task.title}</CardTitle>
             {task.description && (
               <div className="mt-3">
                 <TaskDescription description={task.description} />
@@ -169,6 +169,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
               {task.status === 'in_progress' && (
                 <Button
                   size="sm"
+                  variant="action"
                   onClick={() => onStatusChange?.(task.id, 'completed')}
                 >
                   Завершить
