@@ -24,23 +24,21 @@ interface Task {
 }
 
 const Index = () => {
+  console.log('Index component rendering...');
+  
   const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [profile, setProfile] = useState<any>(null);
   const { toast } = useToast();
 
-  // Redirect to auth if not authenticated
+  console.log('Auth state:', { user: !!user, authLoading, isAdmin, roleLoading });
+
+  // Redirect to auth if not authenticated - AFTER all hooks
   if (!authLoading && !user) {
+    console.log('Redirecting to auth...');
     return <Navigate to="/auth" replace />;
   }
-
-  useEffect(() => {
-    if (user && !isAdmin) {
-      fetchUserTasks();
-      fetchUserProfile();
-    }
-  }, [user, isAdmin]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -107,6 +105,14 @@ const Index = () => {
       });
     }
   };
+
+  // useEffect after function definitions
+  useEffect(() => {
+    if (user && !isAdmin) {
+      fetchUserTasks();
+      fetchUserProfile();
+    }
+  }, [user, isAdmin]);
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
