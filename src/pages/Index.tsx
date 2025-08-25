@@ -8,7 +8,6 @@ import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import TaskCard from '@/components/TaskCard';
 import AdminPanel from '@/components/AdminPanel';
-import Navigation from '@/components/Navigation';
 import { LogOut, User } from 'lucide-react';
 
 interface Task {
@@ -33,7 +32,6 @@ const Index = () => {
   const { isAdmin, loading: roleLoading } = useUserRole();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [profile, setProfile] = useState<any>(null);
-  const [currentView, setCurrentView] = useState<'dashboard' | 'admin'>('dashboard');
   const { toast } = useToast();
 
   console.log('Auth state:', { user: !!user, authLoading, isAdmin, roleLoading });
@@ -109,13 +107,11 @@ const Index = () => {
 
   // useEffect after function definitions
   useEffect(() => {
-    if (user) {
+    if (user && !isAdmin) {
+      fetchUserTasks();
       fetchUserProfile();
-      if (!isAdmin || currentView === 'dashboard') {
-        fetchUserTasks();
-      }
     }
-  }, [user, isAdmin, currentView]);
+  }, [user, isAdmin]);
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
@@ -163,109 +159,94 @@ const Index = () => {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
-          <div className="w-8 h-8 bg-primary rounded-lg mx-auto mb-4 animate-pulse"></div>
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
           <p className="text-muted-foreground">Загрузка...</p>
         </div>
       </div>
     );
   }
 
+  if (isAdmin) {
+    return (
+      <div className="min-h-screen bg-background">
+        <header className="border-b bg-card">
+          <div className="container mx-auto px-4 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <User className="w-6 h-6" />
+                <span className="font-semibold">Task Manager</span>
+              </div>
+              <Button variant="outline" onClick={signOut}>
+                <LogOut className="w-4 h-4 mr-2" />
+                Выйти
+              </Button>
+            </div>
+          </div>
+        </header>
+        <main className="container mx-auto px-4 py-8">
+          <AdminPanel />
+        </main>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-background flex">
-      {/* Navigation Sidebar */}
-      <Navigation 
-        currentView={currentView}
-        onViewChange={setCurrentView}
-        isAdmin={isAdmin || false}
-      />
+    <div className="min-h-screen bg-background">
+      <header className="border-b bg-card">
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <User className="w-6 h-6" />
+              <div>
+                <span className="font-semibold">Task Manager</span>
+                {profile && (
+                  <p className="text-sm text-muted-foreground">
+                    Добро пожаловать, {profile.username}!
+                  </p>
+                )}
+              </div>
+            </div>
+            <Button variant="outline" onClick={signOut}>
+              <LogOut className="w-4 h-4 mr-2" />
+              Выйти
+            </Button>
+          </div>
+        </div>
+      </header>
+      
+      <main className="container mx-auto px-4 py-8">
+        <div className="space-y-6">
+          <div>
+            <h1 className="text-3xl font-bold">Мои задачи</h1>
+            <p className="text-muted-foreground">
+              Управляйте своими назначенными задачами
+            </p>
+          </div>
 
-      {/* Main Content */}
-      <div className="flex-1 overflow-auto">
-        <div className="p-6 max-w-7xl mx-auto">
-          {currentView === 'admin' && isAdmin ? (
-            <AdminPanel />
+          {tasks.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <div className="text-center">
+                  <h3 className="text-lg font-semibold mb-2">Задач пока нет</h3>
+                  <p className="text-muted-foreground">
+                    Задачи появятся здесь, когда администратор назначит их вам
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
           ) : (
-            <div className="space-y-6">
-              {/* Welcome Header */}
-              <div className="mb-8">
-                <h1 className="text-3xl font-bold text-foreground mb-2">
-                  Добро пожаловать{profile?.username ? `, ${profile.username}` : ''}!
-                </h1>
-                <p className="text-muted-foreground">
-                  Управляйте своими задачами и отслеживайте прогресс
-                </p>
-              </div>
-
-              {/* Task Statistics */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                <Card className="bg-card border-border">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-sm font-medium text-card-foreground">Всего задач</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold text-card-foreground">{tasks.length}</div>
-                  </CardContent>
-                </Card>
-                <Card className="bg-card border-border">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-sm font-medium text-card-foreground">В работе</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold text-primary">
-                      {tasks.filter(t => t.status === 'in_progress').length}
-                    </div>
-                  </CardContent>
-                </Card>
-                <Card className="bg-card border-border">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-sm font-medium text-card-foreground">Выполнено</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-2xl font-bold text-emerald-500">
-                      {tasks.filter(t => t.status === 'completed').length}
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
-
-              {/* Tasks List */}
-              <Card className="bg-card border-border">
-                <CardHeader>
-                  <CardTitle className="text-card-foreground">Мои задачи</CardTitle>
-                  <CardDescription>
-                    Список задач, назначенных вам
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    {tasks.length === 0 ? (
-                      <div className="text-center py-12">
-                        <div className="w-16 h-16 bg-muted rounded-full flex items-center justify-center mx-auto mb-4">
-                          <span className="text-2xl">📋</span>
-                        </div>
-                        <h3 className="text-lg font-semibold text-card-foreground mb-2">
-                          Нет активных задач
-                        </h3>
-                        <p className="text-muted-foreground">
-                          У вас пока нет назначенных задач. Обратитесь к администратору для получения задач.
-                        </p>
-                      </div>
-                    ) : (
-                      tasks.map((task) => (
-                        <TaskCard 
-                          key={task.id} 
-                          task={task} 
-                          onStatusChange={handleStatusChange}
-                        />
-                      ))
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
+            <div className="space-y-4">
+              {tasks.map((task) => (
+                <TaskCard 
+                  key={task.id} 
+                  task={task} 
+                  onStatusChange={handleStatusChange}
+                />
+              ))}
             </div>
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 };
