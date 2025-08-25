@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield } from 'lucide-react';
 import TaskCard from './TaskCard';
 
 interface User {
@@ -18,6 +18,7 @@ interface User {
   username: string;
   full_name: string;
   email: string;
+  role: 'admin' | 'user';
 }
 
 interface Task {
@@ -53,18 +54,18 @@ const AdminPanel = () => {
           user_id,
           username,
           full_name,
-          user_roles!inner(role)
-        `)
-        .eq('user_roles.role', 'user');
+          user_roles(role)
+        `);
 
       if (error) throw error;
 
-      // Map users without trying to get emails from admin API
+      // Map users with their roles
       const usersData = data.map((profile) => ({
         id: profile.user_id,
         username: profile.username || 'Unknown',
         full_name: profile.full_name || 'Unknown',
         email: 'Hidden', // Email hidden for privacy
+        role: (profile.user_roles as any)?.[0]?.role || 'user' as 'admin' | 'user',
       }));
 
       setUsers(usersData);
@@ -74,6 +75,31 @@ const AdminPanel = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить пользователей",
+      });
+    }
+  };
+
+  const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
+    try {
+      const { error } = await supabase
+        .from('user_roles')
+        .update({ role: newRole })
+        .eq('user_id', userId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Роль изменена",
+        description: `Роль пользователя успешно изменена на ${newRole === 'admin' ? 'администратора' : 'пользователя'}`,
+      });
+
+      fetchUsers(); // Refresh users list
+    } catch (error) {
+      console.error('Error updating user role:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось изменить роль пользователя",
       });
     }
   };
@@ -290,15 +316,15 @@ const AdminPanel = () => {
         </Card>
       </div>
 
-      {/* Users Table */}
+      {/* Users and Role Management Table */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Users className="w-5 h-5" />
-            Пользователи
+            <UserCog className="w-5 h-5" />
+            Управление пользователями и ролями
           </CardTitle>
           <CardDescription>
-            Список всех зарегистрированных пользователей
+            Список всех зарегистрированных пользователей с возможностью изменения ролей
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -308,7 +334,8 @@ const AdminPanel = () => {
                 <TableHead>Имя пользователя</TableHead>
                 <TableHead>Полное имя</TableHead>
                 <TableHead>Email</TableHead>
-                <TableHead>Статус</TableHead>
+                <TableHead>Роль</TableHead>
+                <TableHead>Действия</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -318,7 +345,43 @@ const AdminPanel = () => {
                   <TableCell>{user.full_name}</TableCell>
                   <TableCell>{user.email}</TableCell>
                   <TableCell>
-                    <Badge variant="outline">Активен</Badge>
+                    <Badge 
+                      variant={user.role === 'admin' ? 'default' : 'secondary'}
+                      className={user.role === 'admin' ? 'bg-orange-600 hover:bg-orange-700' : ''}
+                    >
+                      {user.role === 'admin' ? (
+                        <>
+                          <Shield className="w-3 h-3 mr-1" />
+                          Администратор
+                        </>
+                      ) : (
+                        'Пользователь'
+                      )}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex gap-2">
+                      {user.role === 'user' ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleRoleChange(user.id, 'admin')}
+                          className="text-orange-600 border-orange-600 hover:bg-orange-50"
+                        >
+                          <Shield className="w-3 h-3 mr-1" />
+                          Сделать админом
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleRoleChange(user.id, 'user')}
+                          className="text-slate-600 border-slate-600 hover:bg-slate-50"
+                        >
+                          Убрать права админа
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
