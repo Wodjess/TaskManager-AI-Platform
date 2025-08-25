@@ -34,12 +34,6 @@ const Index = () => {
 
   console.log('Auth state:', { user: !!user, authLoading, isAdmin, roleLoading });
 
-  // Redirect to auth if not authenticated - AFTER all hooks
-  if (!authLoading && !user) {
-    console.log('Redirecting to auth...');
-    return <Navigate to="/auth" replace />;
-  }
-
   const fetchUserProfile = async () => {
     if (!user) return;
 
@@ -151,6 +145,12 @@ const Index = () => {
       });
     }
   };
+
+  // Authentication redirect check - AFTER all hooks have been called
+  if (!authLoading && !user) {
+    console.log('Redirecting to auth...');
+    return <Navigate to="/auth" replace />;
+  }
 
   if (authLoading || roleLoading) {
     return (
