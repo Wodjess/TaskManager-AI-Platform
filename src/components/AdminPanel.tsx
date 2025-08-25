@@ -341,7 +341,7 @@ const AdminPanel = () => {
         </div>
         <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
           <DialogTrigger asChild>
-            <Button>
+            <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
               <Plus className="w-4 h-4 mr-2" />
               Создать задачу
             </Button>
