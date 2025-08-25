@@ -1,0 +1,361 @@
+import { useState, useEffect } from 'react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
+import { Plus, Users, CheckCircle2, Clock, Play } from 'lucide-react';
+import TaskCard from './TaskCard';
+
+interface User {
+  id: string;
+  username: string;
+  full_name: string;
+  email: string;
+}
+
+interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  created_at: string;
+  assigned_to?: string;
+  profiles?: {
+    username: string;
+    full_name: string;
+  };
+}
+
+const AdminPanel = () => {
+  const [users, setUsers] = useState<User[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    fetchUsers();
+    fetchTasks();
+  }, []);
+
+  const fetchUsers = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select(`
+          user_id,
+          username,
+          full_name,
+          user_roles!inner(role)
+        `)
+        .eq('user_roles.role', 'user');
+
+      if (error) throw error;
+
+      // Map users without trying to get emails from admin API
+      const usersData = data.map((profile) => ({
+        id: profile.user_id,
+        username: profile.username || 'Unknown',
+        full_name: profile.full_name || 'Unknown',
+        email: 'Hidden', // Email hidden for privacy
+      }));
+
+      setUsers(usersData);
+    } catch (error) {
+      console.error('Error fetching users:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить пользователей",
+      });
+    }
+  };
+
+  const fetchTasks = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('tasks')
+        .select(`
+          id,
+          title,
+          description,
+          status,
+          created_at,
+          assigned_to
+        `)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      // Get profiles for assigned users
+      const tasksWithProfiles = await Promise.all(
+        (data || []).map(async (task) => {
+          if (task.assigned_to) {
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('username, full_name')
+              .eq('user_id', task.assigned_to)
+              .single();
+            
+            return {
+              ...task,
+              profiles: profile,
+            };
+          }
+          return task;
+        })
+      );
+
+      setTasks(tasksWithProfiles as Task[]);
+    } catch (error) {
+      console.error('Error fetching tasks:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить задачи",
+      });
+    }
+  };
+
+  const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsLoading(true);
+
+    const formData = new FormData(e.currentTarget);
+    const title = formData.get('title') as string;
+    const description = formData.get('description') as string;
+    const assignedTo = formData.get('assignedTo') as string;
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Пользователь не авторизован');
+
+      const { error } = await supabase
+        .from('tasks')
+        .insert({
+          title,
+          description: description || null,
+          assigned_to: assignedTo || null,
+          assigned_by: user.id,
+        });
+
+      if (error) throw error;
+
+      toast({
+        title: "Задача создана",
+        description: "Новая задача успешно добавлена",
+      });
+
+      setIsCreateDialogOpen(false);
+      fetchTasks();
+      (e.target as HTMLFormElement).reset();
+    } catch (error) {
+      console.error('Error creating task:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось создать задачу",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const getTaskStats = () => {
+    const total = tasks.length;
+    const completed = tasks.filter(t => t.status === 'completed').length;
+    const inProgress = tasks.filter(t => t.status === 'in_progress').length;
+    const pending = tasks.filter(t => t.status === 'pending').length;
+
+    return { total, completed, inProgress, pending };
+  };
+
+  const stats = getTaskStats();
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Административная панель</h1>
+          <p className="text-muted-foreground">Управление задачами и пользователями</p>
+        </div>
+        <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
+          <DialogTrigger asChild>
+            <Button>
+              <Plus className="w-4 h-4 mr-2" />
+              Создать задачу
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Создать новую задачу</DialogTitle>
+              <DialogDescription>
+                Заполните информацию для создания новой задачи
+              </DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleCreateTask} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="title">Название задачи</Label>
+                <Input
+                  id="title"
+                  name="title"
+                  placeholder="Введите название задачи"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="description">Описание</Label>
+                <Textarea
+                  id="description"
+                  name="description"
+                  placeholder="Введите описание задачи (необязательно)"
+                  rows={3}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="assignedTo">Назначить пользователю</Label>
+                <Select name="assignedTo">
+                  <SelectTrigger>
+                    <SelectValue placeholder="Выберите пользователя (необязательно)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {users.map((user) => (
+                      <SelectItem key={user.id} value={user.id}>
+                        {user.username} ({user.full_name})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button 
+                  type="button" 
+                  variant="outline" 
+                  onClick={() => setIsCreateDialogOpen(false)}
+                >
+                  Отмена
+                </Button>
+                <Button type="submit" disabled={isLoading}>
+                  {isLoading ? 'Создание...' : 'Создать задачу'}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {/* Statistics Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Всего задач</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold">{stats.total}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Выполнено</CardTitle>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-emerald-600">{stats.completed}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">В работе</CardTitle>
+            <Play className="h-4 w-4 text-amber-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-amber-600">{stats.inProgress}</div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Ожидает</CardTitle>
+            <Clock className="h-4 w-4 text-slate-600" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-slate-600">{stats.pending}</div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Users Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Users className="w-5 h-5" />
+            Пользователи
+          </CardTitle>
+          <CardDescription>
+            Список всех зарегистрированных пользователей
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Имя пользователя</TableHead>
+                <TableHead>Полное имя</TableHead>
+                <TableHead>Email</TableHead>
+                <TableHead>Статус</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {users.map((user) => (
+                <TableRow key={user.id}>
+                  <TableCell className="font-medium">{user.username}</TableCell>
+                  <TableCell>{user.full_name}</TableCell>
+                  <TableCell>{user.email}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline">Активен</Badge>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* Tasks List */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Все задачи</CardTitle>
+          <CardDescription>
+            Список всех созданных задач с их статусами
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-4">
+            {tasks.length === 0 ? (
+              <p className="text-center text-muted-foreground py-8">
+                Задач пока нет. Создайте первую задачу!
+              </p>
+            ) : (
+              tasks.map((task) => (
+                <TaskCard 
+                  key={task.id} 
+                  task={task} 
+                  showAssignee={true}
+                  isAdmin={true}
+                />
+              ))
+            )}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
+export default AdminPanel;

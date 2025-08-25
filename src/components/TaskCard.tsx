@@ -1,0 +1,127 @@
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Calendar, User, CheckCircle2, Clock, Play } from 'lucide-react';
+
+interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  created_at: string;
+  assigned_to?: string;
+  profiles?: {
+    username: string;
+    full_name: string;
+  };
+}
+
+interface TaskCardProps {
+  task: Task;
+  onStatusChange?: (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => void;
+  showAssignee?: boolean;
+  isAdmin?: boolean;
+}
+
+const TaskCard = ({ task, onStatusChange, showAssignee = false, isAdmin = false }: TaskCardProps) => {
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return <CheckCircle2 className="w-4 h-4" />;
+      case 'in_progress':
+        return <Play className="w-4 h-4" />;
+      default:
+        return <Clock className="w-4 h-4" />;
+    }
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return 'bg-emerald-500/10 text-emerald-700 border-emerald-200 dark:text-emerald-400 dark:border-emerald-800';
+      case 'in_progress':
+        return 'bg-amber-500/10 text-amber-700 border-amber-200 dark:text-amber-400 dark:border-amber-800';
+      default:
+        return 'bg-slate-500/10 text-slate-700 border-slate-200 dark:text-slate-400 dark:border-slate-800';
+    }
+  };
+
+  const getStatusText = (status: string) => {
+    switch (status) {
+      case 'completed':
+        return 'Выполнено';
+      case 'in_progress':
+        return 'В работе';
+      default:
+        return 'Ожидает';
+    }
+  };
+
+  const canUpdateStatus = !isAdmin && task.status !== 'completed';
+
+  return (
+    <Card className="w-full">
+      <CardHeader className="pb-3">
+        <div className="flex items-start justify-between">
+          <div className="flex-1">
+            <CardTitle className="text-lg">{task.title}</CardTitle>
+            {task.description && (
+              <CardDescription className="mt-1">
+                {task.description}
+              </CardDescription>
+            )}
+          </div>
+          <Badge 
+            variant="outline" 
+            className={`ml-2 ${getStatusColor(task.status)}`}
+          >
+            <div className="flex items-center gap-1">
+              {getStatusIcon(task.status)}
+              {getStatusText(task.status)}
+            </div>
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="pt-0">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-4 text-sm text-muted-foreground">
+            <div className="flex items-center gap-1">
+              <Calendar className="w-4 h-4" />
+              {new Date(task.created_at).toLocaleDateString('ru-RU')}
+            </div>
+            {showAssignee && task.profiles && (
+              <div className="flex items-center gap-1">
+                <User className="w-4 h-4" />
+                {task.profiles.username}
+              </div>
+            )}
+          </div>
+          
+          {canUpdateStatus && (
+            <div className="flex gap-2">
+              {task.status === 'pending' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onStatusChange?.(task.id, 'in_progress')}
+                >
+                  Начать
+                </Button>
+              )}
+              {task.status === 'in_progress' && (
+                <Button
+                  size="sm"
+                  onClick={() => onStatusChange?.(task.id, 'completed')}
+                >
+                  Завершить
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+};
+
+export default TaskCard;
