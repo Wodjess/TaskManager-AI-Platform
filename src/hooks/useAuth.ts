@@ -56,7 +56,7 @@ export const useAuth = () => {
 
       toast({
         title: "Регистрация успешна",
-        description: "Проверьте email для подтверждения аккаунта",
+        description: "Добро пожаловать! Вы автоматически авторизованы",
       });
 
       return { error: null };
