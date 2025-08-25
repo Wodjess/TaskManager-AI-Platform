@@ -162,7 +162,7 @@ const Index = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <User className="w-6 h-6" />
-                <span className="font-semibold">Task Manager</span>
+                <span className="font-semibold">Менеджер задач</span>
               </div>
               <Button variant="outline" onClick={signOut}>
                 <LogOut className="w-4 h-4 mr-2" />
