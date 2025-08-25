@@ -44,7 +44,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
       case 'completed':
         return 'bg-emerald-500/10 text-emerald-700 border-emerald-200 dark:text-emerald-400 dark:border-emerald-800';
       case 'in_progress':
-        return 'bg-amber-500/10 text-amber-700 border-amber-200 dark:text-amber-400 dark:border-amber-800';
+        return 'bg-blue-500/10 text-blue-400 border-blue-200 dark:text-blue-300 dark:border-blue-800';
       default:
         return 'bg-slate-500/10 text-slate-700 border-slate-200 dark:text-slate-400 dark:border-slate-800';
     }
@@ -62,9 +62,9 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
   };
 
   const getPriorityColor = (priority: number) => {
-    if (priority >= 8) return 'text-red-600 dark:text-red-400';
-    if (priority >= 6) return 'text-orange-600 dark:text-orange-400';
-    if (priority >= 4) return 'text-yellow-600 dark:text-yellow-400';
+    if (priority >= 8) return 'text-purple-400 dark:text-purple-300';
+    if (priority >= 6) return 'text-blue-400 dark:text-blue-300';
+    if (priority >= 4) return 'text-cyan-400 dark:text-cyan-300';
     return 'text-muted-foreground';
   };
 
@@ -83,14 +83,14 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
   const getDeadlineColor = (deadline: string | undefined, status: string) => {
     if (status === 'completed') return 'text-muted-foreground';
     if (!deadline) return 'text-muted-foreground';
-    if (isOverdue(deadline)) return 'text-red-600 dark:text-red-400';
+    if (isOverdue(deadline)) return 'text-purple-400 dark:text-purple-300';
     
     const deadlineDate = new Date(deadline);
     const now = new Date();
     const diffDays = Math.ceil((deadlineDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     
-    if (diffDays <= 1) return 'text-orange-600 dark:text-orange-400';
-    if (diffDays <= 3) return 'text-yellow-600 dark:text-yellow-400';
+    if (diffDays <= 1) return 'text-blue-400 dark:text-blue-300';
+    if (diffDays <= 3) return 'text-cyan-400 dark:text-cyan-300';
     return 'text-muted-foreground';
   };
 
