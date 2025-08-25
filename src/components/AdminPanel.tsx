@@ -431,12 +431,11 @@ const AdminPanel = () => {
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="edit-assignedTo">Назначить пользователю</Label>
-                  <Select name="assignedTo" defaultValue={editingTask.assigned_to || ''}>
+                  <Select name="assignedTo" defaultValue={editingTask.assigned_to || undefined}>
                     <SelectTrigger>
                       <SelectValue placeholder="Выберите пользователя (необязательно)" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="">Не назначено</SelectItem>
                       {users.map((user) => (
                         <SelectItem key={user.id} value={user.id}>
                           {user.username} ({user.full_name})
