@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown } from 'lucide-react';
 import TaskCard from './TaskCard';
 
 interface User {
@@ -46,6 +46,9 @@ const AdminPanel = () => {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [filterUser, setFilterUser] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<'priority' | 'created_at' | 'deadline' | 'assignee'>('priority');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const { toast } = useToast();
 
   useEffect(() => {
@@ -267,16 +270,67 @@ const AdminPanel = () => {
     }
   };
 
+  const getFilteredAndSortedTasks = () => {
+    let filteredTasks = tasks;
+
+    // Фильтрация по пользователю
+    if (filterUser !== 'all') {
+      if (filterUser === 'unassigned') {
+        filteredTasks = tasks.filter(task => !task.assigned_to);
+      } else {
+        filteredTasks = tasks.filter(task => task.assigned_to === filterUser);
+      }
+    }
+
+    // Сортировка
+    const sortedTasks = [...filteredTasks].sort((a, b) => {
+      let aValue, bValue;
+      
+      switch (sortBy) {
+        case 'priority':
+          aValue = a.priority;
+          bValue = b.priority;
+          break;
+        case 'created_at':
+          aValue = new Date(a.created_at).getTime();
+          bValue = new Date(b.created_at).getTime();
+          break;
+        case 'deadline':
+          aValue = a.deadline ? new Date(a.deadline).getTime() : 0;
+          bValue = b.deadline ? new Date(b.deadline).getTime() : 0;
+          break;
+        case 'assignee':
+          aValue = a.profiles?.username || 'zzz'; // Несортированные внизу
+          bValue = b.profiles?.username || 'zzz';
+          break;
+        default:
+          return 0;
+      }
+
+      if (typeof aValue === 'string' && typeof bValue === 'string') {
+        return sortOrder === 'asc' 
+          ? aValue.localeCompare(bValue)
+          : bValue.localeCompare(aValue);
+      }
+
+      return sortOrder === 'asc' ? aValue - bValue : bValue - aValue;
+    });
+
+    return sortedTasks;
+  };
+
   const getTaskStats = () => {
-    const total = tasks.length;
-    const completed = tasks.filter(t => t.status === 'completed').length;
-    const inProgress = tasks.filter(t => t.status === 'in_progress').length;
-    const pending = tasks.filter(t => t.status === 'pending').length;
+    const filteredTasks = getFilteredAndSortedTasks();
+    const total = filteredTasks.length;
+    const completed = filteredTasks.filter(t => t.status === 'completed').length;
+    const inProgress = filteredTasks.filter(t => t.status === 'in_progress').length;
+    const pending = filteredTasks.filter(t => t.status === 'pending').length;
 
     return { total, completed, inProgress, pending };
   };
 
   const stats = getTaskStats();
+  const filteredAndSortedTasks = getFilteredAndSortedTasks();
 
   return (
     <div className="space-y-6">
@@ -578,10 +632,57 @@ const AdminPanel = () => {
       {/* Tasks List */}
       <Card>
         <CardHeader>
-          <CardTitle>Все задачи</CardTitle>
-          <CardDescription>
-            Список всех созданных задач с их статусами
-          </CardDescription>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Все задачи</CardTitle>
+              <CardDescription>
+                Список всех созданных задач с их статусами
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-4">
+              {/* Filters and Sorting */}
+              <div className="flex items-center gap-2">
+                <Filter className="h-4 w-4 text-muted-foreground" />
+                <Select value={filterUser} onValueChange={setFilterUser}>
+                  <SelectTrigger className="w-48">
+                    <SelectValue placeholder="Фильтр по пользователю" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Все пользователи</SelectItem>
+                    <SelectItem value="unassigned">Не назначенные</SelectItem>
+                    {users.map((user) => (
+                      <SelectItem key={user.id} value={user.id}>
+                        {user.username} ({user.full_name})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              <div className="flex items-center gap-2">
+                <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
+                <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="Сортировка" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="priority">По приоритету</SelectItem>
+                    <SelectItem value="created_at">По дате создания</SelectItem>
+                    <SelectItem value="deadline">По дедлайну</SelectItem>
+                    <SelectItem value="assignee">По исполнителю</SelectItem>
+                  </SelectContent>
+                </Select>
+                
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
+                >
+                  {sortOrder === 'asc' ? '↑' : '↓'}
+                </Button>
+              </div>
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
           <div className="space-y-4">
@@ -589,8 +690,12 @@ const AdminPanel = () => {
               <p className="text-center text-muted-foreground py-8">
                 Задач пока нет. Создайте первую задачу!
               </p>
+            ) : filteredAndSortedTasks.length === 0 ? (
+              <p className="text-center text-muted-foreground py-8">
+                Задачи не найдены с выбранными фильтрами.
+              </p>
             ) : (
-              tasks.map((task) => (
+              filteredAndSortedTasks.map((task) => (
                 <TaskCard 
                   key={task.id} 
                   task={task} 
