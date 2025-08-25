@@ -42,11 +42,11 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'completed':
-        return 'bg-emerald-500/10 text-emerald-700 border-emerald-200 dark:text-emerald-400 dark:border-emerald-800';
+        return 'bg-emerald-500/10 text-emerald-400 border-emerald-600/30 dark:text-emerald-300 dark:border-emerald-600/40';
       case 'in_progress':
-        return 'bg-blue-500/10 text-blue-400 border-blue-200 dark:text-blue-300 dark:border-blue-800';
+        return 'bg-blue-500/10 text-blue-400 border-blue-600/30 dark:text-blue-300 dark:border-blue-600/40';
       default:
-        return 'bg-slate-500/10 text-slate-700 border-slate-200 dark:text-slate-400 dark:border-slate-800';
+        return 'bg-slate-500/10 text-slate-400 border-slate-600/30 dark:text-slate-300 dark:border-slate-600/40';
     }
   };
 
