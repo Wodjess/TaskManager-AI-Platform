@@ -13,7 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown } from 'lucide-react';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 
 interface User {
@@ -49,6 +50,7 @@ const AdminPanel = () => {
   const [filterUser, setFilterUser] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'priority' | 'created_at' | 'deadline' | 'assignee'>('priority');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [isUsersTableOpen, setIsUsersTableOpen] = useState(true);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -557,76 +559,88 @@ const AdminPanel = () => {
 
       {/* Users and Role Management Table */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <UserCog className="w-5 h-5" />
-            Управление пользователями и ролями
-          </CardTitle>
-          <CardDescription>
-            Список всех зарегистрированных пользователей с возможностью изменения ролей
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Имя пользователя</TableHead>
-                <TableHead>Полное имя</TableHead>
-                <TableHead>Email</TableHead>
-                <TableHead>Роль</TableHead>
-                <TableHead>Действия</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {users.map((user) => (
-                <TableRow key={user.id}>
-                  <TableCell className="font-medium">{user.username}</TableCell>
-                  <TableCell>{user.full_name}</TableCell>
-                  <TableCell>{user.email}</TableCell>
-                  <TableCell>
-                    <Badge 
-                      variant={user.role === 'admin' ? 'default' : 'secondary'}
-                      className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
-                    >
-                      {user.role === 'admin' ? (
-                        <>
-                          <Shield className="w-3 h-3 mr-1" />
-                          Администратор
-                        </>
-                      ) : (
-                        'Пользователь'
-                      )}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-2">
-                      {user.role === 'user' ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleRoleChange(user.id, 'admin')}
-                          className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
+        <Collapsible open={isUsersTableOpen} onOpenChange={setIsUsersTableOpen}>
+          <CardHeader>
+            <CollapsibleTrigger asChild>
+              <div className="flex items-center justify-between w-full cursor-pointer hover:bg-muted/50 transition-colors rounded-md p-2 -m-2">
+                <div className="flex items-center gap-2">
+                  <UserCog className="w-5 h-5" />
+                  <CardTitle>Управление пользователями и ролями</CardTitle>
+                </div>
+                <ChevronDown className={cn(
+                  "h-4 w-4 transition-transform duration-200",
+                  isUsersTableOpen ? "rotate-180" : ""
+                )} />
+              </div>
+            </CollapsibleTrigger>
+            <CardDescription>
+              Список всех зарегистрированных пользователей с возможностью изменения ролей
+            </CardDescription>
+          </CardHeader>
+          <CollapsibleContent>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Имя пользователя</TableHead>
+                    <TableHead>Полное имя</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Роль</TableHead>
+                    <TableHead>Действия</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {users.map((user) => (
+                    <TableRow key={user.id}>
+                      <TableCell className="font-medium">{user.username}</TableCell>
+                      <TableCell>{user.full_name}</TableCell>
+                      <TableCell>{user.email}</TableCell>
+                      <TableCell>
+                        <Badge 
+                          variant={user.role === 'admin' ? 'default' : 'secondary'}
+                          className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
                         >
-                          <Shield className="w-3 h-3 mr-1" />
-                          Сделать админом
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleRoleChange(user.id, 'user')}
-                          className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
-                        >
-                          Убрать права админа
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
+                          {user.role === 'admin' ? (
+                            <>
+                              <Shield className="w-3 h-3 mr-1" />
+                              Администратор
+                            </>
+                          ) : (
+                            'Пользователь'
+                          )}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex gap-2">
+                          {user.role === 'user' ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleRoleChange(user.id, 'admin')}
+                              className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
+                            >
+                              <Shield className="w-3 h-3 mr-1" />
+                              Сделать админом
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleRoleChange(user.id, 'user')}
+                              className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
+                            >
+                              Убрать права админа
+                            </Button>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
 
       {/* Tasks List */}
