@@ -51,6 +51,7 @@ const AdminPanel = () => {
   const [sortBy, setSortBy] = useState<'priority' | 'created_at' | 'deadline' | 'assignee'>('priority');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [isUsersTableOpen, setIsUsersTableOpen] = useState(true);
+  const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -333,6 +334,13 @@ const AdminPanel = () => {
 
   const stats = getTaskStats();
   const filteredAndSortedTasks = getFilteredAndSortedTasks();
+
+  const getCompletedTasks = () => {
+    return tasks.filter(task => task.status === 'completed')
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  };
+
+  const completedTasks = getCompletedTasks();
 
   return (
     <div className="space-y-6">
@@ -724,6 +732,106 @@ const AdminPanel = () => {
             )}
           </div>
         </CardContent>
+      </Card>
+
+      {/* Completed Tasks Table */}
+      <Card>
+        <Collapsible open={isCompletedTasksOpen} onOpenChange={setIsCompletedTasksOpen}>
+          <CollapsibleTrigger asChild>
+            <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <CheckCircle2 className="w-5 h-5" />
+                    Выполненные задачи
+                  </CardTitle>
+                  <CardDescription>
+                    Просмотр всех завершенных задач ({completedTasks.length})
+                  </CardDescription>
+                </div>
+                <ChevronDown className={cn(
+                  "w-5 h-5 transition-transform duration-200",
+                  isCompletedTasksOpen && "rotate-180"
+                )} />
+              </div>
+            </CardHeader>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <CardContent>
+              {completedTasks.length === 0 ? (
+                <p className="text-center text-muted-foreground py-8">
+                  Нет выполненных задач
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Задача</TableHead>
+                      <TableHead>Исполнитель</TableHead>
+                      <TableHead>Приоритет</TableHead>
+                      <TableHead>Дата создания</TableHead>
+                      <TableHead>Дедлайн</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {completedTasks.map((task) => (
+                      <TableRow key={task.id}>
+                        <TableCell>
+                          <div>
+                            <div className="font-medium">{task.title}</div>
+                            {task.description && (
+                              <div className="text-sm text-muted-foreground mt-1">
+                                {task.description.length > 100 
+                                  ? `${task.description.substring(0, 100)}...`
+                                  : task.description
+                                }
+                              </div>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {task.profiles ? (
+                            <div>
+                              <div className="font-medium">{task.profiles.username}</div>
+                              <div className="text-sm text-muted-foreground">
+                                {task.profiles.full_name}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">Не назначен</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={
+                            task.priority >= 8 ? 'destructive' : 
+                            task.priority >= 6 ? 'default' : 
+                            'secondary'
+                          }>
+                            {task.priority}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {format(new Date(task.created_at), 'dd.MM.yyyy HH:mm')}
+                        </TableCell>
+                        <TableCell>
+                          {task.deadline ? (
+                            <span className={cn(
+                              new Date(task.deadline) < new Date() ? 'text-destructive' : 'text-muted-foreground'
+                            )}>
+                              {format(new Date(task.deadline), 'dd.MM.yyyy HH:mm')}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">Не установлен</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
     </div>
   );
