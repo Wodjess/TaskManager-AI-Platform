@@ -2,13 +2,18 @@ import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Badge } from '@/components/ui/badge';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
+import { cn } from '@/lib/utils';
+import { format } from 'date-fns';
 import TaskCard from '@/components/TaskCard';
 import AdminPanel from '@/components/AdminPanel';
-import { LogOut, User } from 'lucide-react';
+import { LogOut, User, CheckCircle2, ChevronDown } from 'lucide-react';
 interface Task {
   id: string;
   title: string;
@@ -36,6 +41,7 @@ const Index = () => {
   } = useUserRole();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [profile, setProfile] = useState<any>(null);
+  const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const {
     toast
   } = useToast();
@@ -102,6 +108,15 @@ const Index = () => {
         description: "Не удалось загрузить задачи"
       });
     }
+  };
+
+  const getActiveTasks = () => {
+    return tasks.filter(task => task.status !== 'completed');
+  };
+
+  const getCompletedTasks = () => {
+    return tasks.filter(task => task.status === 'completed')
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   };
 
   // useEffect after function definitions
@@ -206,18 +221,101 @@ const Index = () => {
             </p>
           </div>
 
-          {tasks.length === 0 ? <Card>
+          {getActiveTasks().length === 0 ? <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
                 <div className="text-center">
-                  <h3 className="text-lg font-semibold mb-2">Задач пока нет</h3>
+                  <h3 className="text-lg font-semibold mb-2">Активных задач пока нет</h3>
                   <p className="text-muted-foreground">
-                    Задачи появятся здесь, когда администратор назначит их вам
+                    Активные задачи появятся здесь, когда администратор назначит их вам
                   </p>
                 </div>
               </CardContent>
             </Card> : <div className="space-y-4">
-              {tasks.map(task => <TaskCard key={task.id} task={task} onStatusChange={handleStatusChange} />)}
+              {getActiveTasks().map(task => <TaskCard key={task.id} task={task} onStatusChange={handleStatusChange} />)}
             </div>}
+
+          {/* Completed Tasks Section */}
+          {getCompletedTasks().length > 0 && (
+            <Card>
+              <Collapsible open={isCompletedTasksOpen} onOpenChange={setIsCompletedTasksOpen}>
+                <CollapsibleTrigger asChild>
+                  <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <CardTitle className="flex items-center gap-2">
+                          <CheckCircle2 className="w-5 h-5" />
+                          Выполненные задачи
+                        </CardTitle>
+                        <CardDescription>
+                          Просмотр завершенных задач ({getCompletedTasks().length})
+                        </CardDescription>
+                      </div>
+                      <ChevronDown className={cn(
+                        "w-5 h-5 transition-transform duration-200",
+                        isCompletedTasksOpen && "rotate-180"
+                      )} />
+                    </div>
+                  </CardHeader>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <CardContent>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Задача</TableHead>
+                          <TableHead>Приоритет</TableHead>
+                          <TableHead>Дата создания</TableHead>
+                          <TableHead>Дедлайн</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {getCompletedTasks().map((task) => (
+                          <TableRow key={task.id}>
+                            <TableCell>
+                              <div>
+                                <div className="font-medium">{task.title}</div>
+                                {task.description && (
+                                  <div className="text-sm text-muted-foreground mt-1">
+                                    {task.description.length > 100 
+                                      ? `${task.description.substring(0, 100)}...`
+                                      : task.description
+                                    }
+                                  </div>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={
+                                task.priority >= 8 ? 'destructive' : 
+                                task.priority >= 6 ? 'default' : 
+                                'secondary'
+                              }>
+                                {task.priority}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              {format(new Date(task.created_at), 'dd.MM.yyyy HH:mm')}
+                            </TableCell>
+                            <TableCell>
+                              {task.deadline ? (
+                                <span className={cn(
+                                  new Date(task.deadline) < new Date() ? 'text-destructive' : 'text-muted-foreground'
+                                )}>
+                                  {format(new Date(task.deadline), 'dd.MM.yyyy HH:mm')}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground">Не установлен</span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </CollapsibleContent>
+              </Collapsible>
+            </Card>
+          )}
         </div>
       </main>
     </div>;
