@@ -27,6 +27,22 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
     }
   };
 
+  // Helper function to parse quoted text
+  const parseQuotedText = (text: string) => {
+    const parts = text.split(/(".*?")/g);
+    return parts.map((part, partIndex) => {
+      if (part.startsWith('"') && part.endsWith('"') && part.length > 2) {
+        const quotedText = part.slice(1, -1);
+        return (
+          <span key={partIndex} className="bg-primary/10 text-primary px-1.5 py-0.5 rounded font-medium">
+            {quotedText}
+          </span>
+        );
+      }
+      return part;
+    });
+  };
+
   const parseDescription = (text: string) => {
     const parts = text.split(/(```[\s\S]*?```)/g);
     
@@ -60,7 +76,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
           </div>
         );
       } else {
-        // Parse headings in regular text blocks
+        // Parse headings and quoted text in regular text blocks
         const lines = part.split('\n');
         const processedLines = lines.map((line, lineIndex) => {
           if (line.trim().startsWith('~')) {
@@ -87,7 +103,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
             if (currentTextGroup.length > 0) {
               groupedContent.push(
                 <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
-                  {currentTextGroup.join('\n')}
+                  {parseQuotedText(currentTextGroup.join('\n'))}
                 </div>
               );
               currentTextGroup = [];
@@ -100,7 +116,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
         if (currentTextGroup.length > 0) {
           groupedContent.push(
             <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
-              {currentTextGroup.join('\n')}
+              {parseQuotedText(currentTextGroup.join('\n'))}
             </div>
           );
         }
