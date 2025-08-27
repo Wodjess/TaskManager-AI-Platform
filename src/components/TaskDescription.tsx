@@ -60,9 +60,54 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
           </div>
         );
       } else {
+        // Parse headings in regular text blocks
+        const lines = part.split('\n');
+        const processedLines = lines.map((line, lineIndex) => {
+          if (line.trim().startsWith('~')) {
+            const headingText = line.trim().slice(1).trim();
+            return (
+              <h3 key={`${index}-${lineIndex}`} className="text-lg font-semibold text-foreground mt-4 mb-2 first:mt-0">
+                {headingText}
+              </h3>
+            );
+          } else {
+            return line;
+          }
+        });
+        
+        // Group consecutive text lines together
+        const groupedContent = [];
+        let currentTextGroup = [];
+        
+        processedLines.forEach((line, lineIndex) => {
+          if (typeof line === 'string') {
+            currentTextGroup.push(line);
+          } else {
+            // It's a heading - flush current text group first
+            if (currentTextGroup.length > 0) {
+              groupedContent.push(
+                <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
+                  {currentTextGroup.join('\n')}
+                </div>
+              );
+              currentTextGroup = [];
+            }
+            groupedContent.push(line);
+          }
+        });
+        
+        // Flush remaining text
+        if (currentTextGroup.length > 0) {
+          groupedContent.push(
+            <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
+              {currentTextGroup.join('\n')}
+            </div>
+          );
+        }
+        
         return (
-          <div key={index} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
-            {part}
+          <div key={index} className="space-y-1">
+            {groupedContent}
           </div>
         );
       }
