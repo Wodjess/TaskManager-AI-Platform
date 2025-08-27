@@ -274,14 +274,14 @@ const AdminPanel = () => {
   };
 
   const getFilteredAndSortedTasks = () => {
-    let filteredTasks = tasks;
+    let filteredTasks = tasks.filter(task => task.status !== 'completed'); // Исключаем выполненные задачи
 
     // Фильтрация по пользователю
     if (filterUser !== 'all') {
       if (filterUser === 'unassigned') {
-        filteredTasks = tasks.filter(task => !task.assigned_to);
+        filteredTasks = filteredTasks.filter(task => !task.assigned_to);
       } else {
-        filteredTasks = tasks.filter(task => task.assigned_to === filterUser);
+        filteredTasks = filteredTasks.filter(task => task.assigned_to === filterUser);
       }
     }
 
@@ -325,7 +325,7 @@ const AdminPanel = () => {
   const getTaskStats = () => {
     const filteredTasks = getFilteredAndSortedTasks();
     const total = filteredTasks.length;
-    const completed = filteredTasks.filter(t => t.status === 'completed').length;
+    const completed = tasks.filter(t => t.status === 'completed').length; // Считаем из всех задач
     const inProgress = filteredTasks.filter(t => t.status === 'in_progress').length;
     const pending = filteredTasks.filter(t => t.status === 'pending').length;
 
