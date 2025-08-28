@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 
@@ -52,6 +52,9 @@ const AdminPanel = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [isUsersTableOpen, setIsUsersTableOpen] = useState(true);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
+  const [deleteDialogUser, setDeleteDialogUser] = useState<User | null>(null);
+  const [passwordDialogUser, setPasswordDialogUser] = useState<User | null>(null);
+  const [newPassword, setNewPassword] = useState('');
   const { toast } = useToast();
 
   useEffect(() => {
@@ -124,6 +127,79 @@ const AdminPanel = () => {
         title: "Ошибка",
         description: "Не удалось изменить роль пользователя",
       });
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deleteDialogUser) return;
+    
+    setIsLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Не авторизован');
+
+      const { data, error } = await supabase.functions.invoke('delete-user', {
+        body: { userId: deleteDialogUser.id },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Пользователь удален",
+        description: "Пользователь и все его данные успешно удалены",
+      });
+
+      setDeleteDialogUser(null);
+      fetchUsers();
+      fetchTasks(); // Refresh tasks as some may be unassigned now
+    } catch (error) {
+      console.error('Error deleting user:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось удалить пользователя",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (!passwordDialogUser || !newPassword) return;
+    
+    setIsLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Не авторизован');
+
+      const { data, error } = await supabase.functions.invoke('change-user-password', {
+        body: { userId: passwordDialogUser.id, newPassword },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      if (error) throw error;
+
+      toast({
+        title: "Пароль изменен",
+        description: "Пароль пользователя успешно изменен",
+      });
+
+      setPasswordDialogUser(null);
+      setNewPassword('');
+    } catch (error) {
+      console.error('Error changing password:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось изменить пароль",
+      });
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -618,30 +694,48 @@ const AdminPanel = () => {
                           )}
                         </Badge>
                       </TableCell>
-                      <TableCell>
-                        <div className="flex gap-2">
-                          {user.role === 'user' ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleRoleChange(user.id, 'admin')}
-                              className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
-                            >
-                              <Shield className="w-3 h-3 mr-1" />
-                              Сделать админом
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleRoleChange(user.id, 'user')}
-                              className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
-                            >
-                              Убрать права админа
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
+                       <TableCell>
+                         <div className="flex gap-2">
+                           {user.role === 'user' ? (
+                             <Button
+                               size="sm"
+                               variant="outline"
+                               onClick={() => handleRoleChange(user.id, 'admin')}
+                               className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
+                             >
+                               <Shield className="w-3 h-3 mr-1" />
+                               Сделать админом
+                             </Button>
+                           ) : (
+                             <Button
+                               size="sm"
+                               variant="outline"
+                               onClick={() => handleRoleChange(user.id, 'user')}
+                               className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
+                             >
+                               Убрать права админа
+                             </Button>
+                           )}
+                           <Button
+                             size="sm"
+                             variant="outline"
+                             onClick={() => setPasswordDialogUser(user)}
+                             className="text-blue-400 border-blue-400/50 hover:bg-blue-950/30 dark:hover:bg-blue-950/50"
+                           >
+                             <Key className="w-3 h-3 mr-1" />
+                             Сменить пароль
+                           </Button>
+                           <Button
+                             size="sm"
+                             variant="outline"
+                             onClick={() => setDeleteDialogUser(user)}
+                             className="text-red-400 border-red-400/50 hover:bg-red-950/30 dark:hover:bg-red-950/50"
+                           >
+                             <Trash2 className="w-3 h-3 mr-1" />
+                             Удалить
+                           </Button>
+                         </div>
+                       </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -650,6 +744,83 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
+
+      {/* Delete User Confirmation Dialog */}
+      <Dialog open={!!deleteDialogUser} onOpenChange={() => setDeleteDialogUser(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Подтверждение удаления</DialogTitle>
+            <DialogDescription>
+              Вы действительно хотите удалить пользователя "{deleteDialogUser?.username}" ({deleteDialogUser?.full_name})?
+              <br />
+              <strong className="text-destructive">Это действие нельзя отменить!</strong>
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 pt-4">
+            <Button 
+              variant="outline" 
+              onClick={() => setDeleteDialogUser(null)}
+              disabled={isLoading}
+            >
+              Отмена
+            </Button>
+            <Button 
+              variant="destructive" 
+              onClick={handleDeleteUser}
+              disabled={isLoading}
+            >
+              {isLoading ? 'Удаление...' : 'Удалить пользователя'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Change Password Dialog */}
+      <Dialog open={!!passwordDialogUser} onOpenChange={() => {
+        setPasswordDialogUser(null);
+        setNewPassword('');
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Изменить пароль</DialogTitle>
+            <DialogDescription>
+              Изменение пароля для пользователя "{passwordDialogUser?.username}" ({passwordDialogUser?.full_name})
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="newPassword">Новый пароль</Label>
+              <Input
+                id="newPassword"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Введите новый пароль (минимум 6 символов)"
+                minLength={6}
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button 
+                variant="outline" 
+                onClick={() => {
+                  setPasswordDialogUser(null);
+                  setNewPassword('');
+                }}
+                disabled={isLoading}
+              >
+                Отмена
+              </Button>
+              <Button 
+                onClick={handleChangePassword}
+                disabled={isLoading || newPassword.length < 6}
+              >
+                {isLoading ? 'Изменение...' : 'Изменить пароль'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Tasks List */}
       <Card>
