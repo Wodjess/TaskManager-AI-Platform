@@ -10,7 +10,9 @@ interface DeleteUserRequest {
 }
 
 Deno.serve(async (req) => {
-  console.log('Delete user function called with method:', req.method)
+  console.log('Delete user function started')
+  console.log('Method:', req.method)
+  console.log('URL:', req.url)
   
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
@@ -19,14 +21,33 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Create client with anon key to verify current user
-    const supabaseAnon = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
-    )
+    // Check environment variables
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') 
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    
+    console.log('Environment check:', {
+      hasUrl: !!supabaseUrl,
+      hasAnonKey: !!supabaseAnonKey,
+      hasServiceKey: !!supabaseServiceKey,
+      url: supabaseUrl
+    })
 
-    // Get the current user from the request context (JWT is verified automatically)
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      console.error('Missing environment variables')
+      return new Response(
+        JSON.stringify({ error: 'Конфигурация сервера неполная' }),
+        { 
+          status: 500, 
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+        }
+      )
+    }
+
+    // Get auth header
     const authHeader = req.headers.get('Authorization')
+    console.log('Auth header present:', !!authHeader)
+    
     if (!authHeader) {
       return new Response(
         JSON.stringify({ error: 'Не авторизован' }),
@@ -37,15 +58,24 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Verify the requesting user is admin using the auth header
+    // Create clients
+    const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey)
+    const supabaseService = createClient(supabaseUrl, supabaseServiceKey)
+
+    // Verify user
     const { data: { user }, error: userError } = await supabaseAnon.auth.getUser(
       authHeader.replace('Bearer ', '')
     )
 
+    console.log('User verification:', { 
+      hasUser: !!user, 
+      userId: user?.id, 
+      error: userError?.message 
+    })
+
     if (userError || !user) {
-      console.error('User authentication failed:', userError)
       return new Response(
-        JSON.stringify({ error: 'Неверный токен авторизации' }),
+        JSON.stringify({ error: 'Неверный токен: ' + (userError?.message || 'Unknown') }),
         { 
           status: 401, 
           headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
@@ -53,19 +83,19 @@ Deno.serve(async (req) => {
       )
     }
 
-    console.log('User authenticated:', user.id)
-
-    // Check if user has admin role using anon client
+    // Check admin role
     const { data: userRole, error: roleError } = await supabaseAnon
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
       .single()
 
-    console.log('User role check result:', { userRole, roleError })
+    console.log('Role check:', { 
+      role: userRole?.role, 
+      error: roleError?.message 
+    })
 
     if (roleError || !userRole || userRole.role !== 'admin') {
-      console.log('Access denied for user:', user.id, 'role:', userRole?.role)
       return new Response(
         JSON.stringify({ error: 'Недостаточно прав доступа' }),
         { 
@@ -75,16 +105,9 @@ Deno.serve(async (req) => {
       )
     }
 
-    console.log('Admin access confirmed for user:', user.id)
-
-    // Create service role client for admin operations
-    const supabaseServiceRole = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
-
     if (req.method === 'POST') {
       const body: DeleteUserRequest = await req.json()
+      console.log('Request body:', body)
       
       if (!body.userId) {
         return new Response(
@@ -96,7 +119,7 @@ Deno.serve(async (req) => {
         )
       }
 
-      // Prevent admin from deleting themselves
+      // Prevent self-deletion
       if (body.userId === user.id) {
         return new Response(
           JSON.stringify({ error: 'Нельзя удалить свой собственный аккаунт' }),
@@ -107,15 +130,14 @@ Deno.serve(async (req) => {
         )
       }
 
-      console.log('Attempting to delete user from auth:', body.userId)
-
-      // Delete user from Supabase Auth (this will cascade to profiles and user_roles due to foreign key constraints)
-      const { error: deleteError } = await supabaseServiceRole.auth.admin.deleteUser(body.userId)
+      // Delete user
+      console.log('Deleting user:', body.userId)
+      const { error: deleteError } = await supabaseService.auth.admin.deleteUser(body.userId)
 
       if (deleteError) {
-        console.error('Error deleting user:', deleteError)
+        console.error('Delete error:', deleteError)
         return new Response(
-          JSON.stringify({ error: 'Не удалось удалить пользователя: ' + deleteError.message }),
+          JSON.stringify({ error: 'Ошибка удаления: ' + deleteError.message }),
           { 
             status: 500, 
             headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
@@ -123,8 +145,7 @@ Deno.serve(async (req) => {
         )
       }
 
-      console.log('User deleted successfully:', body.userId)
-
+      console.log('User deleted successfully')
       return new Response(
         JSON.stringify({ message: 'Пользователь успешно удален' }),
         { 
@@ -145,7 +166,7 @@ Deno.serve(async (req) => {
   } catch (error) {
     console.error('Unexpected error:', error)
     return new Response(
-      JSON.stringify({ error: 'Внутренняя ошибка сервера' }),
+      JSON.stringify({ error: 'Внутренняя ошибка: ' + (error instanceof Error ? error.message : 'Unknown') }),
       { 
         status: 500, 
         headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
