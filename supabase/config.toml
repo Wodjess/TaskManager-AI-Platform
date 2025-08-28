@@ -1,7 +1,1 @@
 project_id = "jlqkeaggabfuqzskadto"
-
-[functions.delete-user]
-verify_jwt = false
-
-[functions.change-user-password]
-verify_jwt = false

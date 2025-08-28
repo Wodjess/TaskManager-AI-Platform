@@ -20,7 +20,13 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Check if user is authenticated and is admin
+    // Create client with anon key to verify current user
+    const supabaseAnon = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+    )
+
+    // Get the current user from the request context (JWT is verified automatically)
     const authHeader = req.headers.get('Authorization')
     if (!authHeader) {
       return new Response(
@@ -32,24 +38,13 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Create client with service role key for admin operations
-    const supabaseServiceRole = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
-
-    // Create client with anon key to verify current user
-    const supabaseAnon = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
-    )
-
-    // Verify the requesting user is admin
+    // Verify the requesting user is admin using the auth header
     const { data: { user }, error: userError } = await supabaseAnon.auth.getUser(
       authHeader.replace('Bearer ', '')
     )
 
     if (userError || !user) {
+      console.error('User authentication failed:', userError)
       return new Response(
         JSON.stringify({ error: 'Неверный токен авторизации' }),
         { 
@@ -59,14 +54,19 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Check if user has admin role
+    console.log('User authenticated:', user.id)
+
+    // Check if user has admin role using anon client
     const { data: userRole, error: roleError } = await supabaseAnon
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
       .single()
 
+    console.log('User role check result:', { userRole, roleError })
+
     if (roleError || !userRole || userRole.role !== 'admin') {
+      console.log('Access denied for user:', user.id, 'role:', userRole?.role)
       return new Response(
         JSON.stringify({ error: 'Недостаточно прав доступа' }),
         { 
@@ -75,6 +75,14 @@ Deno.serve(async (req) => {
         }
       )
     }
+
+    console.log('Admin access confirmed for user:', user.id)
+
+    // Create service role client for admin operations
+    const supabaseServiceRole = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    )
 
     if (req.method === 'POST') {
       const body: ChangePasswordRequest = await req.json()
@@ -99,6 +107,8 @@ Deno.serve(async (req) => {
         )
       }
 
+      console.log('Attempting to update password for user:', body.userId)
+
       // Update user password using service role
       const { error: updateError } = await supabaseServiceRole.auth.admin.updateUserById(
         body.userId,
@@ -108,13 +118,15 @@ Deno.serve(async (req) => {
       if (updateError) {
         console.error('Error updating password:', updateError)
         return new Response(
-          JSON.stringify({ error: 'Не удалось изменить пароль' }),
+          JSON.stringify({ error: 'Не удалось изменить пароль: ' + updateError.message }),
           { 
             status: 500, 
             headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
           }
         )
       }
+
+      console.log('Password updated successfully for user:', body.userId)
 
       return new Response(
         JSON.stringify({ message: 'Пароль успешно изменен' }),
