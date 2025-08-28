@@ -135,9 +135,13 @@ const AdminPanel = () => {
     
     setIsLoading(true);
     try {
+      console.log('Attempting to delete user:', deleteDialogUser.id);
+      
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('Не авторизован');
 
+      console.log('Session found, calling delete-user function');
+      
       const { data, error } = await supabase.functions.invoke('delete-user', {
         body: { userId: deleteDialogUser.id },
         headers: {
@@ -145,7 +149,12 @@ const AdminPanel = () => {
         },
       });
 
-      if (error) throw error;
+      console.log('Function response:', { data, error });
+
+      if (error) {
+        console.error('Function returned error:', error);
+        throw error;
+      }
 
       toast({
         title: "Пользователь удален",
@@ -172,9 +181,13 @@ const AdminPanel = () => {
     
     setIsLoading(true);
     try {
+      console.log('Attempting to change password for user:', passwordDialogUser.id);
+      
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) throw new Error('Не авторизован');
 
+      console.log('Session found, calling change-user-password function');
+      
       const { data, error } = await supabase.functions.invoke('change-user-password', {
         body: { userId: passwordDialogUser.id, newPassword },
         headers: {
@@ -182,7 +195,12 @@ const AdminPanel = () => {
         },
       });
 
-      if (error) throw error;
+      console.log('Function response:', { data, error });
+
+      if (error) {
+        console.error('Function returned error:', error);
+        throw error;
+      }
 
       toast({
         title: "Пароль изменен",

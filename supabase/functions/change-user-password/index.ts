@@ -11,8 +11,11 @@ interface ChangePasswordRequest {
 }
 
 Deno.serve(async (req) => {
+  console.log('Change password function called with method:', req.method)
+  
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
+    console.log('Handling CORS preflight request')
     return new Response(null, { headers: corsHeaders })
   }
 
