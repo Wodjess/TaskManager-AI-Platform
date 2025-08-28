@@ -11,7 +11,8 @@ interface ChangePasswordRequest {
 }
 
 Deno.serve(async (req) => {
-  console.log('Change password function called with method:', req.method)
+  console.log('Change password function started')
+  console.log('Method:', req.method)
   
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
@@ -20,13 +21,28 @@ Deno.serve(async (req) => {
   }
 
   try {
-    // Create client with anon key to verify current user
-    const supabaseAnon = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
-    )
+    // Check environment variables
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    
+    console.log('Environment check:', {
+      hasUrl: !!supabaseUrl,
+      hasAnonKey: !!supabaseAnonKey,
+      hasServiceKey: !!supabaseServiceKey
+    })
 
-    // Get the current user from the request context (JWT is verified automatically)
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return new Response(
+        JSON.stringify({ error: 'Конфигурация сервера неполная' }),
+        { 
+          status: 500, 
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
+        }
+      )
+    }
+
+    // Get auth header
     const authHeader = req.headers.get('Authorization')
     if (!authHeader) {
       return new Response(
@@ -38,15 +54,20 @@ Deno.serve(async (req) => {
       )
     }
 
-    // Verify the requesting user is admin using the auth header
+    // Create clients
+    const supabaseAnon = createClient(supabaseUrl, supabaseAnonKey)
+    const supabaseService = createClient(supabaseUrl, supabaseServiceKey)
+
+    // Verify user
     const { data: { user }, error: userError } = await supabaseAnon.auth.getUser(
       authHeader.replace('Bearer ', '')
     )
 
+    console.log('User verification:', { hasUser: !!user, userId: user?.id })
+
     if (userError || !user) {
-      console.error('User authentication failed:', userError)
       return new Response(
-        JSON.stringify({ error: 'Неверный токен авторизации' }),
+        JSON.stringify({ error: 'Неверный токен: ' + (userError?.message || 'Unknown') }),
         { 
           status: 401, 
           headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
@@ -54,19 +75,16 @@ Deno.serve(async (req) => {
       )
     }
 
-    console.log('User authenticated:', user.id)
-
-    // Check if user has admin role using anon client
+    // Check admin role
     const { data: userRole, error: roleError } = await supabaseAnon
       .from('user_roles')
       .select('role')
       .eq('user_id', user.id)
       .single()
 
-    console.log('User role check result:', { userRole, roleError })
+    console.log('Role check:', { role: userRole?.role })
 
     if (roleError || !userRole || userRole.role !== 'admin') {
-      console.log('Access denied for user:', user.id, 'role:', userRole?.role)
       return new Response(
         JSON.stringify({ error: 'Недостаточно прав доступа' }),
         { 
@@ -75,14 +93,6 @@ Deno.serve(async (req) => {
         }
       )
     }
-
-    console.log('Admin access confirmed for user:', user.id)
-
-    // Create service role client for admin operations
-    const supabaseServiceRole = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    )
 
     if (req.method === 'POST') {
       const body: ChangePasswordRequest = await req.json()
@@ -107,18 +117,16 @@ Deno.serve(async (req) => {
         )
       }
 
-      console.log('Attempting to update password for user:', body.userId)
-
-      // Update user password using service role
-      const { error: updateError } = await supabaseServiceRole.auth.admin.updateUserById(
+      console.log('Updating password for user:', body.userId)
+      const { error: updateError } = await supabaseService.auth.admin.updateUserById(
         body.userId,
         { password: body.newPassword }
       )
 
       if (updateError) {
-        console.error('Error updating password:', updateError)
+        console.error('Password update error:', updateError)
         return new Response(
-          JSON.stringify({ error: 'Не удалось изменить пароль: ' + updateError.message }),
+          JSON.stringify({ error: 'Ошибка обновления пароля: ' + updateError.message }),
           { 
             status: 500, 
             headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
@@ -126,8 +134,7 @@ Deno.serve(async (req) => {
         )
       }
 
-      console.log('Password updated successfully for user:', body.userId)
-
+      console.log('Password updated successfully')
       return new Response(
         JSON.stringify({ message: 'Пароль успешно изменен' }),
         { 
@@ -148,7 +155,7 @@ Deno.serve(async (req) => {
   } catch (error) {
     console.error('Unexpected error:', error)
     return new Response(
-      JSON.stringify({ error: 'Внутренняя ошибка сервера' }),
+      JSON.stringify({ error: 'Внутренняя ошибка: ' + (error instanceof Error ? error.message : 'Unknown') }),
       { 
         status: 500, 
         headers: { ...corsHeaders, 'Content-Type': 'application/json' } 
