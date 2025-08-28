@@ -153,8 +153,12 @@ const AdminPanel = () => {
 
       if (error) {
         console.error('Function returned error:', error);
+        // Show the actual response data to debug
+        console.log('Response data:', data);
         throw error;
       }
+
+      console.log('Function success, response data:', data);
 
       toast({
         title: "Пользователь удален",
@@ -199,8 +203,12 @@ const AdminPanel = () => {
 
       if (error) {
         console.error('Function returned error:', error);
+        // Show the actual response data to debug
+        console.log('Response data:', data);
         throw error;
       }
+
+      console.log('Function success, response data:', data);
 
       toast({
         title: "Пароль изменен",
