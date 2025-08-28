@@ -166,7 +166,7 @@ const AdminPanel = () => {
       });
 
       setDeleteDialogUser(null);
-      fetchUsers();
+      fetchUsers(); // Refresh users list
       fetchTasks(); // Refresh tasks as some may be unassigned now
     } catch (error) {
       console.error('Error deleting user:', error);
