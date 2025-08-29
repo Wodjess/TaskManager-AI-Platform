@@ -70,9 +70,14 @@ export const useWorkspace = () => {
     if (!user) return { error: { message: 'User not authenticated' } };
 
     try {
+      console.log('Creating workspace with user:', user.id);
+      
       // Get the current user to ensure we have the correct ID
       const { data: { user: currentUser } } = await supabase.auth.getUser();
       if (!currentUser) return { error: { message: 'User not authenticated' } };
+      
+      console.log('Current user from getUser:', currentUser.id);
+      console.log('Auth session:', await supabase.auth.getSession());
 
       const { data: workspace, error: workspaceError } = await supabase
         .from('workspaces')
