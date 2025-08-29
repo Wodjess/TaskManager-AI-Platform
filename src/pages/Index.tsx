@@ -295,6 +295,19 @@ const Index = () => {
                   <span className="font-semibold">Менеджер задач</span>
                 </div>
                 <WorkspaceSelector />
+                <Button 
+                  onClick={() => {
+                    console.log('🔄 MANUAL REFRESH clicked for:', currentWorkspace?.name, currentWorkspace?.id);
+                    if (currentWorkspace && user) {
+                      console.log('🚀 FORCING TASK FETCH NOW');
+                      fetchUserTasks();
+                    }
+                  }}
+                  variant="outline"
+                  size="sm"
+                >
+                  🔄 Refresh
+                </Button>
               </div>
               <Button variant="outline" onClick={signOut}>
                 <LogOut className="w-4 h-4 mr-2" />
@@ -328,6 +341,19 @@ const Index = () => {
                 </div>
               </div>
               <WorkspaceSelector />
+              <Button 
+                onClick={() => {
+                  console.log('🔄 MANUAL REFRESH clicked for:', currentWorkspace?.name, currentWorkspace?.id);
+                  if (currentWorkspace && user) {
+                    console.log('🚀 FORCING TASK FETCH NOW');
+                    fetchUserTasks();
+                  }
+                }}
+                variant="outline"
+                size="sm"
+              >
+                Обновить
+              </Button>
             </div>
             <Button variant="outline" onClick={signOut}>
               <LogOut className="w-4 h-4 mr-2" />
