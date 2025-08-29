@@ -58,7 +58,13 @@ const Index = () => {
   };
 
   const fetchUserTasks = async () => {
-    if (!user || !currentWorkspace) return;
+    if (!user || !currentWorkspace) {
+      console.log('❌ Cannot fetch tasks - missing user or workspace:', {user: !!user, workspace: !!currentWorkspace});
+      return;
+    }
+    
+    console.log('📋 Fetching tasks for workspace:', currentWorkspace.name, 'ID:', currentWorkspace.id);
+    console.log('👤 Is workspace admin:', isWorkspaceAdmin(currentWorkspace.id));
     
     // Reset tasks to show loading state
     setTasks([]);
