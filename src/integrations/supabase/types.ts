@@ -54,7 +54,6 @@ export type Database = {
           status: string
           title: string
           updated_at: string
-          workspace_id: string | null
         }
         Insert: {
           assigned_by: string
@@ -68,7 +67,6 @@ export type Database = {
           status?: string
           title: string
           updated_at?: string
-          workspace_id?: string | null
         }
         Update: {
           assigned_by?: string
@@ -82,17 +80,8 @@ export type Database = {
           status?: string
           title?: string
           updated_at?: string
-          workspace_id?: string | null
         }
-        Relationships: [
-          {
-            foreignKeyName: "tasks_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: false
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       user_roles: {
         Row: {
@@ -100,88 +89,18 @@ export type Database = {
           id: string
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
-          workspace_id: string | null
         }
         Insert: {
           created_at?: string
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id: string
-          workspace_id?: string | null
         }
         Update: {
           created_at?: string
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
-          workspace_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "user_roles_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: false
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      workspace_members: {
-        Row: {
-          id: string
-          joined_at: string
-          role: Database["public"]["Enums"]["app_role"]
-          user_id: string
-          workspace_id: string
-        }
-        Insert: {
-          id?: string
-          joined_at?: string
-          role?: Database["public"]["Enums"]["app_role"]
-          user_id: string
-          workspace_id: string
-        }
-        Update: {
-          id?: string
-          joined_at?: string
-          role?: Database["public"]["Enums"]["app_role"]
-          user_id?: string
-          workspace_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "workspace_members_workspace_id_fkey"
-            columns: ["workspace_id"]
-            isOneToOne: false
-            referencedRelation: "workspaces"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      workspaces: {
-        Row: {
-          created_at: string
-          created_by: string
-          description: string | null
-          id: string
-          name: string
-          updated_at: string
-        }
-        Insert: {
-          created_at?: string
-          created_by: string
-          description?: string | null
-          id?: string
-          name: string
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          created_by?: string
-          description?: string | null
-          id?: string
-          name?: string
-          updated_at?: string
         }
         Relationships: []
       }
@@ -190,14 +109,6 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      get_user_workspaces: {
-        Args: { _user_id: string }
-        Returns: {
-          user_role: Database["public"]["Enums"]["app_role"]
-          workspace_id: string
-          workspace_name: string
-        }[]
-      }
       has_role: {
         Args:
           | { _role: Database["public"]["Enums"]["app_role"]; _user_id: string }
@@ -206,14 +117,6 @@ export type Database = {
               _user_id: string
               _workspace_id?: string
             }
-        Returns: boolean
-      }
-      user_is_in_workspace: {
-        Args: { _user_id: string; _workspace_id: string }
-        Returns: boolean
-      }
-      user_is_workspace_admin: {
-        Args: { _user_id: string; _workspace_id: string }
         Returns: boolean
       }
     }
