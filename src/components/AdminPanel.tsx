@@ -477,7 +477,7 @@ const AdminPanel = () => {
   const completedTasks = getCompletedTasks();
 
   return (
-    <div className="space-y-6">
+    <div key={currentWorkspace?.id} className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Административная панель</h1>
