@@ -133,8 +133,11 @@ const Index = () => {
     if (user && currentWorkspace) {
       fetchUserTasks();
       fetchUserProfile();
+    } else if (currentWorkspace === null) {
+      // Clear tasks when workspace is being switched
+      setTasks([]);
     }
-  }, [user, currentWorkspace?.id]); // Watch workspace.id specifically
+  }, [user, currentWorkspace]);
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
