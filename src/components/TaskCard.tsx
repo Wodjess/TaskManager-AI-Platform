@@ -1,7 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit } from 'lucide-react';
+import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2 } from 'lucide-react';
 import TaskDescription from './TaskDescription';
 
 interface Task {
@@ -23,11 +23,12 @@ interface TaskCardProps {
   task: Task;
   onStatusChange?: (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => void;
   onEditTask?: (task: Task) => void;
+  onDeleteTask?: (task: Task) => void;
   showAssignee?: boolean;
   isAdmin?: boolean;
 }
 
-const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAdmin = false }: TaskCardProps) => {
+const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false }: TaskCardProps) => {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
@@ -117,15 +118,28 @@ const TaskCard = ({ task, onStatusChange, onEditTask, showAssignee = false, isAd
               {getStatusText(task.status)}
             </div>
           </Badge>
-          {isAdmin && onEditTask && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onEditTask(task)}
-              className="ml-2"
-            >
-              <Edit className="w-4 h-4" />
-            </Button>
+          {isAdmin && (
+            <div className="flex ml-2 gap-1">
+              {onEditTask && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onEditTask(task)}
+                >
+                  <Edit className="w-4 h-4" />
+                </Button>
+              )}
+              {onDeleteTask && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onDeleteTask(task)}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </CardHeader>

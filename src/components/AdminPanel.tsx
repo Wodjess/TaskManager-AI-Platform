@@ -384,6 +384,38 @@ const AdminPanel = () => {
     }
   };
 
+  const handleDeleteTask = async () => {
+    if (!deletingTask) return;
+    setIsLoading(true);
+
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .delete()
+        .eq('id', deletingTask.id);
+
+      if (error) throw error;
+
+      toast({
+        title: "Задача удалена",
+        description: "Задача успешно удалена",
+      });
+
+      setIsDeleteDialogOpen(false);
+      setDeletingTask(null);
+      fetchTasks();
+    } catch (error) {
+      console.error('Error deleting task:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось удалить задачу",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const getFilteredAndSortedTasks = () => {
     let filteredTasks = tasks.filter(task => task.status !== 'completed'); // Исключаем выполненные задачи
 
@@ -633,6 +665,39 @@ const AdminPanel = () => {
                 </div>
               </form>
             )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Delete Task Confirmation Dialog */}
+        <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Подтверждение удаления задачи</DialogTitle>
+              <DialogDescription>
+                Вы действительно хотите удалить задачу "{deletingTask?.title}"?
+                <br />
+                <strong className="text-destructive">Это действие нельзя отменить!</strong>
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2 pt-4">
+              <Button 
+                variant="outline" 
+                onClick={() => {
+                  setIsDeleteDialogOpen(false);
+                  setDeletingTask(null);
+                }}
+                disabled={isLoading}
+              >
+                Отмена
+              </Button>
+              <Button 
+                variant="destructive" 
+                onClick={handleDeleteTask}
+                disabled={isLoading}
+              >
+                {isLoading ? 'Удаление...' : 'Удалить задачу'}
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
       </div>
@@ -932,6 +997,10 @@ const AdminPanel = () => {
                   onEditTask={(task) => {
                     setEditingTask(task);
                     setIsEditDialogOpen(true);
+                  }}
+                  onDeleteTask={(task) => {
+                    setDeletingTask(task);
+                    setIsDeleteDialogOpen(true);
                   }}
                 />
               ))
