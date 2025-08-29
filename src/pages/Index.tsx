@@ -94,12 +94,23 @@ const Index = () => {
         `)
         .eq('workspace_id', workspaceId);
 
+      // FIXED: Check admin status directly from database
+      const { data: memberData } = await supabase
+        .from('workspace_members')
+        .select('role')
+        .eq('workspace_id', workspaceId)
+        .eq('user_id', user.id)
+        .single();
+      
+      const isAdmin = memberData?.role === 'admin';
+      console.log('🔒 DIRECT ADMIN CHECK:', memberData, 'Is admin?', isAdmin);
+
       // Admin sees all tasks, user sees only their tasks
-      if (!isWorkspaceAdmin(workspaceId)) {
+      if (!isAdmin) {
         console.log('👤 USER MODE: Filtering to assigned tasks only');
         query = query.eq('assigned_to', user.id);
       } else {
-        console.log('👑 ADMIN MODE: Fetching all workspace tasks');
+        console.log('👑 ADMIN MODE: Fetching ALL workspace tasks');
       }
 
       console.log('📡 EXECUTING DB QUERY for workspace:', workspaceId);
