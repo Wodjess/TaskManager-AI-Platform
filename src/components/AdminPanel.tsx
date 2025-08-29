@@ -13,12 +13,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { useWorkspace } from '@/hooks/useWorkspace';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, Building2 } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import TaskCard from './TaskCard';
-import { WorkspaceManagement } from './WorkspaceManagement';
 
 interface User {
   id: string;
@@ -37,7 +34,6 @@ interface Task {
   deadline?: string;
   created_at: string;
   assigned_to?: string;
-  workspace_id?: string;
   profiles?: {
     username: string;
     full_name: string;
@@ -45,7 +41,6 @@ interface Task {
 }
 
 const AdminPanel = () => {
-  const { currentWorkspace, isWorkspaceAdmin } = useWorkspace();
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
@@ -63,111 +58,58 @@ const AdminPanel = () => {
   const { toast } = useToast();
 
   useEffect(() => {
-    console.log('🔥 ADMIN PANEL - useEffect triggered:', {
-      currentWorkspace: currentWorkspace?.name,
-      workspaceId: currentWorkspace?.id,
-      isAdmin: currentWorkspace ? isWorkspaceAdmin(currentWorkspace.id) : false,
-      timestamp: new Date().toISOString()
-    });
-    
-    // Clear data immediately when workspace changes
-    console.log('🧹 ADMIN - Clearing users and tasks');
-    setUsers([]);
-    setTasks([]);
-    
-    if (currentWorkspace && isWorkspaceAdmin(currentWorkspace.id)) {
-      console.log('✅ ADMIN - Fetching data for workspace:', currentWorkspace.name);
-      setTimeout(() => {
-        console.log('🚀 ADMIN - DELAYED FETCH START');
-        fetchUsers();
-        fetchTasks();
-      }, 100);
-    } else {
-      console.log('❌ ADMIN - No access or no workspace:', {
-        workspace: !!currentWorkspace,
-        isAdmin: currentWorkspace ? isWorkspaceAdmin(currentWorkspace.id) : false
-      });
-    }
-  }, [currentWorkspace?.id, currentWorkspace?.name]); // Watch both ID and name
+    fetchUsers();
+    fetchTasks();
+  }, []);
 
   const fetchUsers = async () => {
-    if (!currentWorkspace) {
-      console.log('❌ ADMIN - Cannot fetch users, no workspace');
-      return;
-    }
-
-    console.log('👥 ADMIN - Fetching users for workspace:', currentWorkspace.name, 'ID:', currentWorkspace.id);
-
     try {
-      // First get workspace members
-      console.log('📡 ADMIN - Querying workspace_members...');
-      const { data: members, error: membersError } = await supabase
-        .from('workspace_members')
-        .select('user_id, role')
-        .eq('workspace_id', currentWorkspace.id);
-
-      if (membersError) {
-        console.error('💥 ADMIN - Members query error:', membersError);
-        throw membersError;
-      }
-
-      console.log('📊 ADMIN - Found members:', members?.length || 0, members);
-
-      if (!members || members.length === 0) {
-        console.log('⚠️ ADMIN - No members found in workspace');
-        setUsers([]);
-        return;
-      }
-
-      // Get profiles for workspace members
-      const userIds = members.map(m => m.user_id);
-      console.log('👤 ADMIN - Fetching profiles for user IDs:', userIds);
-      
+      // Сначала получаем все профили
       const { data: profiles, error: profilesError } = await supabase
         .from('profiles')
-        .select('user_id, username, full_name')
-        .in('user_id', userIds);
+        .select(`
+          user_id,
+          username,
+          full_name
+        `);
 
-      if (profilesError) {
-        console.error('💥 ADMIN - Profiles query error:', profilesError);
-        throw profilesError;
-      }
+      if (profilesError) throw profilesError;
 
-      console.log('📊 ADMIN - Found profiles:', profiles?.length || 0, profiles);
+      // Затем получаем роли для всех пользователей
+      const { data: roles, error: rolesError } = await supabase
+        .from('user_roles')
+        .select('user_id, role');
 
-      // Combine data
-      const usersData = profiles?.map((profile) => {
-        const member = members.find(m => m.user_id === profile.user_id);
+      if (rolesError) throw rolesError;
+
+      // Объединяем данные
+      const usersData = profiles.map((profile) => {
+        const userRole = roles.find(role => role.user_id === profile.user_id);
         return {
           id: profile.user_id,
           username: profile.username || 'Unknown',
           full_name: profile.full_name || 'Unknown',
           email: 'Hidden', // Email hidden for privacy
-          role: (member?.role || 'user') as 'admin' | 'user',
+          role: (userRole?.role || 'user') as 'admin' | 'user',
         };
-      }) || [];
+      });
 
-      console.log('✅ ADMIN - Final users data:', usersData);
       setUsers(usersData);
     } catch (error) {
-      console.error('💥 ADMIN - Error fetching users:', error);
+      console.error('Error fetching users:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить пользователей",
       });
-      setUsers([]);
     }
   };
 
   const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
-    if (!currentWorkspace) return;
-
     try {
       const { error } = await supabase
-        .from('workspace_members')
+        .from('user_roles')
         .update({ role: newRole })
-        .eq('workspace_id', currentWorkspace.id)
         .eq('user_id', userId);
 
       if (error) throw error;
@@ -288,15 +230,6 @@ const AdminPanel = () => {
   };
 
   const fetchTasks = async () => {
-    if (!currentWorkspace) {
-      setTasks([]);
-      return;
-    }
-
-    // Store current workspace ID to prevent race conditions
-    const currentWorkspaceId = currentWorkspace.id;
-    console.log('🔧 Admin fetching tasks for workspace:', currentWorkspace.name, 'ID:', currentWorkspaceId);
-
     try {
       const { data, error } = await supabase
         .from('tasks')
@@ -308,65 +241,33 @@ const AdminPanel = () => {
           priority,
           deadline,
           created_at,
-          assigned_to,
-          workspace_id
+          assigned_to
         `)
-        .eq('workspace_id', currentWorkspaceId)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
-      // Double-check we're still on the same workspace before processing
-      if (currentWorkspace?.id !== currentWorkspaceId) {
-        console.log('🚫 Admin: Workspace changed during fetch, ignoring results');
-        return;
-      }
-
-      // Get profiles for assigned users - handle failures gracefully  
+      // Get profiles for assigned users
       const tasksWithProfiles = await Promise.all(
         (data || []).map(async (task) => {
-          // Extra safety check - ensure task belongs to current workspace
-          if (task.workspace_id !== currentWorkspaceId) {
-            console.warn('⚠️ Admin: Task from wrong workspace filtered out:', task.id);
-            return null;
-          }
-          
           if (task.assigned_to) {
-            try {
-              const { data: profile } = await supabase
-                .from('profiles')
-                .select('username, full_name')
-                .eq('user_id', task.assigned_to)
-                .single();
-              
-              return {
-                ...task,
-                profiles: profile,
-              };
-            } catch (profileError) {
-              console.warn('Failed to fetch profile for user:', task.assigned_to, profileError);
-              // Return task without profile info if profile fetch fails
-              return {
-                ...task,
-                profiles: { username: 'Unknown', full_name: 'Unknown User' },
-              };
-            }
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('username, full_name')
+              .eq('user_id', task.assigned_to)
+              .single();
+            
+            return {
+              ...task,
+              profiles: profile,
+            };
           }
           return task;
         })
       );
 
-      // Filter out any null values and ensure all tasks belong to current workspace
-      const validTasks = tasksWithProfiles.filter(task => 
-        task && task.workspace_id === currentWorkspaceId
-      ) as Task[];
-
-      // Final check before setting state
-      if (currentWorkspace?.id === currentWorkspaceId) {
-        setTasks(validTasks);
-        console.log('✅ Admin tasks loaded for workspace:', currentWorkspace.name, 'Count:', validTasks.length);
-      }
+      setTasks(tasksWithProfiles as Task[]);
     } catch (error) {
       console.error('Error fetching tasks:', error);
       toast({
@@ -379,8 +280,6 @@ const AdminPanel = () => {
 
   const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!currentWorkspace) return;
-    
     setIsLoading(true);
 
     const formData = new FormData(e.currentTarget);
@@ -404,7 +303,6 @@ const AdminPanel = () => {
           deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
-          workspace_id: currentWorkspace.id,
         });
 
       if (error) throw error;
@@ -547,13 +445,11 @@ const AdminPanel = () => {
   const completedTasks = getCompletedTasks();
 
   return (
-    <div key={currentWorkspace?.id} className="space-y-6">
+    <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Административная панель</h1>
-          <p className="text-muted-foreground">
-            Управление задачами и пользователями в {currentWorkspace?.name}
-          </p>
+          <p className="text-muted-foreground">Управление задачами и пользователями</p>
         </div>
         <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
           <DialogTrigger asChild>
@@ -732,13 +628,7 @@ const AdminPanel = () => {
         </Dialog>
       </div>
 
-      <Tabs defaultValue="tasks" className="space-y-6">
-        <TabsList>
-          <TabsTrigger value="tasks">Задачи</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="tasks" className="space-y-6">
-          {/* Statistics Cards */}
+      {/* Statistics Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -1140,9 +1030,6 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
-        </TabsContent>
-
-      </Tabs>
     </div>
   );
 };

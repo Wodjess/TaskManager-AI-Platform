@@ -31,13 +31,10 @@ export const useAuth = () => {
 
   const signUp = async (email: string, password: string, username: string, fullName: string) => {
     try {
-      const redirectUrl = `${window.location.origin}/`;
-      
       const { error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          emailRedirectTo: redirectUrl,
           data: {
             username,
             full_name: fullName,
@@ -56,7 +53,7 @@ export const useAuth = () => {
 
       toast({
         title: "Регистрация успешна",
-        description: "Проверьте вашу почту для подтверждения аккаунта",
+        description: "Добро пожаловать! Вы автоматически авторизованы",
       });
 
       return { error: null };
