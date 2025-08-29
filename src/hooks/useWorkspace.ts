@@ -123,11 +123,7 @@ export const useWorkspace = () => {
   };
 
   const switchWorkspace = (workspace: Workspace) => {
-    // Force a clean switch by setting to null first, then the new workspace
-    setCurrentWorkspace(null);
-    setTimeout(() => {
-      setCurrentWorkspace(workspace);
-    }, 10);
+    setCurrentWorkspace(workspace);
   };
 
   const inviteUserToWorkspace = async (email: string, workspaceId: string, role: 'admin' | 'user' = 'user') => {
