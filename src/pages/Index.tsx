@@ -139,8 +139,11 @@ const Index = () => {
     if (user && currentWorkspace) {
       fetchUserTasks();
       fetchUserProfile();
+    } else {
+      // Clear tasks when no workspace is selected
+      setTasks([]);
     }
-  }, [user?.id, currentWorkspace?.id, isWorkspaceAdmin]); // Watch admin status changes
+  }, [user?.id, currentWorkspace?.id]); // Removed isWorkspaceAdmin function from deps
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
