@@ -119,7 +119,7 @@ const Index = () => {
       fetchUserTasks();
       fetchUserProfile();
     }
-  }, [user, currentWorkspace, isWorkspaceAdmin]);
+  }, [user, currentWorkspace]);
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
