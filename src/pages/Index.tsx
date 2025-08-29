@@ -207,7 +207,7 @@ const Index = () => {
           </div>
         </header>
         <main className="container mx-auto px-4 py-8">
-          <AdminPanel />
+          <AdminPanel key={currentWorkspace?.id} />
         </main>
       </div>
     );
@@ -248,7 +248,7 @@ const Index = () => {
             </p>
           </div>
         ) : (
-          <div className="space-y-6">
+          <div key={currentWorkspace.id} className="space-y-6">
             <div>
               <h1 className="font-bold text-4xl text-foreground">
                 Задачи в {currentWorkspace.name}
