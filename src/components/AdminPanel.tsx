@@ -43,6 +43,8 @@ interface Task {
 const AdminPanel = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [workspaces, setWorkspaces] = useState<any[]>([]);
+  const [currentWorkspace, setCurrentWorkspace] = useState<string | null>(null);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -58,9 +60,58 @@ const AdminPanel = () => {
   const { toast } = useToast();
 
   useEffect(() => {
+    fetchWorkspaces();
     fetchUsers();
-    fetchTasks();
   }, []);
+
+  useEffect(() => {
+    if (currentWorkspace) {
+      fetchTasks();
+    }
+  }, [currentWorkspace]);
+
+  const fetchWorkspaces = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+
+      const { data, error } = await supabase
+        .from('workspace_members')
+        .select(`
+          workspace_id,
+          role,
+          workspaces (
+            id,
+            name,
+            description
+          )
+        `)
+        .eq('user_id', user.id);
+
+      if (error) throw error;
+
+      const workspaceList = data.map((item: any) => ({
+        id: item.workspaces.id,
+        name: item.workspaces.name,
+        description: item.workspaces.description,
+        role: item.role
+      }));
+
+      setWorkspaces(workspaceList);
+      
+      // Set first workspace as current if none selected
+      if (workspaceList.length > 0 && !currentWorkspace) {
+        setCurrentWorkspace(workspaceList[0].id);
+      }
+    } catch (error) {
+      console.error('Error fetching workspaces:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить рабочие пространства",
+      });
+    }
+  };
 
   const fetchUsers = async () => {
     try {
@@ -230,6 +281,8 @@ const AdminPanel = () => {
   };
 
   const fetchTasks = async () => {
+    if (!currentWorkspace) return;
+    
     try {
       const { data, error } = await supabase
         .from('tasks')
@@ -241,8 +294,10 @@ const AdminPanel = () => {
           priority,
           deadline,
           created_at,
-          assigned_to
+          assigned_to,
+          workspace_id
         `)
+        .eq('workspace_id', currentWorkspace)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
@@ -294,6 +349,10 @@ const AdminPanel = () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Пользователь не авторизован');
 
+      if (!currentWorkspace) {
+        throw new Error('Не выбрано рабочее пространство');
+      }
+
       const { error } = await supabase
         .from('tasks')
         .insert({
@@ -303,6 +362,7 @@ const AdminPanel = () => {
           deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
+          workspace_id: currentWorkspace,
         });
 
       if (error) throw error;
@@ -450,6 +510,23 @@ const AdminPanel = () => {
         <div>
           <h1 className="text-3xl font-bold">Административная панель</h1>
           <p className="text-muted-foreground">Управление задачами и пользователями</p>
+          {currentWorkspace && (
+            <div className="mt-2">
+              <Label htmlFor="workspace-select">Рабочее пространство:</Label>
+              <Select value={currentWorkspace} onValueChange={setCurrentWorkspace}>
+                <SelectTrigger className="w-64 mt-1">
+                  <SelectValue placeholder="Выберите рабочее пространство" />
+                </SelectTrigger>
+                <SelectContent>
+                  {workspaces.map((workspace) => (
+                    <SelectItem key={workspace.id} value={workspace.id}>
+                      {workspace.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
           <DialogTrigger asChild>
