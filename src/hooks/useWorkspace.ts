@@ -126,6 +126,8 @@ export const useWorkspace = () => {
     console.log('🔄 Switching workspace from:', currentWorkspace?.name, 'to:', workspace.name);
     console.log('🔄 Old workspace ID:', currentWorkspace?.id);
     console.log('🔄 New workspace ID:', workspace.id);
+    console.log('🔄 New workspace name has spaces?', workspace.name.includes(' '));
+    console.log('🔄 New workspace name chars:', Array.from(workspace.name).map((c, i) => `${i}:"${c}"(${c.charCodeAt(0)})`));
     console.log('🔄 New workspace data:', JSON.stringify(workspace, null, 2));
     
     // Force immediate update
