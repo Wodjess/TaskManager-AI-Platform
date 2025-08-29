@@ -123,7 +123,11 @@ export const useWorkspace = () => {
   };
 
   const switchWorkspace = (workspace: Workspace) => {
+    console.log('🔄 Switching workspace from:', currentWorkspace?.name, 'to:', workspace.name);
+    console.log('🔄 Old workspace ID:', currentWorkspace?.id);
+    console.log('🔄 New workspace ID:', workspace.id);
     setCurrentWorkspace(workspace);
+    console.log('✅ Workspace switch completed');
   };
 
   const inviteUserToWorkspace = async (email: string, workspaceId: string, role: 'admin' | 'user' = 'user') => {
