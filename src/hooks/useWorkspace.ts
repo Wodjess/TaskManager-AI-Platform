@@ -70,12 +70,16 @@ export const useWorkspace = () => {
     if (!user) return { error: { message: 'User not authenticated' } };
 
     try {
+      // Get the current user to ensure we have the correct ID
+      const { data: { user: currentUser } } = await supabase.auth.getUser();
+      if (!currentUser) return { error: { message: 'User not authenticated' } };
+
       const { data: workspace, error: workspaceError } = await supabase
         .from('workspaces')
         .insert({
           name,
           description,
-          created_by: user.id
+          created_by: currentUser.id
         })
         .select()
         .single();
@@ -89,7 +93,7 @@ export const useWorkspace = () => {
         .from('workspace_members')
         .insert({
           workspace_id: workspace.id,
-          user_id: user.id,
+          user_id: currentUser.id,
           role: 'admin'
         });
 
