@@ -403,7 +403,7 @@ const AdminPanel = () => {
 
       setIsDeleteDialogOpen(false);
       setDeletingTask(null);
-      fetchTasks();
+      await fetchTasks();
     } catch (error) {
       console.error('Error deleting task:', error);
       toast({
