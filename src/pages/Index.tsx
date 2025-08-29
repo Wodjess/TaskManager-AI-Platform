@@ -308,6 +308,35 @@ const Index = () => {
                 >
                   🔄 Refresh
                 </Button>
+                <Button 
+                  onClick={async () => {
+                    console.log('🧪 DIRECT TEST: Forcing Nick workspace tasks');
+                    const directWorkspaceId = '8127c6f6-e37b-45e8-982c-5174cf07a1bd';
+                    
+                    try {
+                      const { data, error } = await supabase
+                        .from('tasks')
+                        .select('id, title, assigned_to, workspace_id')
+                        .eq('workspace_id', directWorkspaceId);
+                      
+                      console.log('🧪 DIRECT RESULT:', error || `${data?.length} tasks found`);
+                      console.log('🧪 DIRECT TASKS:', data?.map(t => t.title.substring(0, 30)));
+                      
+                      if (data && data.length > 0) {
+                        alert(`SUCCESS: Found ${data.length} tasks in Nick's workspace!`);
+                      } else {
+                        alert('No tasks found - there might be an RLS issue');
+                      }
+                    } catch (err) {
+                      console.error('🧪 DIRECT ERROR:', err);
+                      alert('Error: ' + err);
+                    }
+                  }}
+                  variant="secondary" 
+                  size="sm"
+                >
+                  🧪 Test Direct
+                </Button>
               </div>
               <Button variant="outline" onClick={signOut}>
                 <LogOut className="w-4 h-4 mr-2" />
