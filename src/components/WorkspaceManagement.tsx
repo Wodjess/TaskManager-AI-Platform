@@ -59,7 +59,9 @@ export const WorkspaceManagement = () => {
   const [isInviting, setIsInviting] = useState(false);
 
   useEffect(() => {
+    console.log('WorkspaceManagement: currentWorkspace changed to:', currentWorkspace?.name);
     if (currentWorkspace) {
+      console.log('WorkspaceManagement: Fetching members and available users for workspace:', currentWorkspace.id);
       fetchWorkspaceMembers();
       fetchAvailableUsers();
     }
@@ -67,6 +69,8 @@ export const WorkspaceManagement = () => {
 
   const fetchAvailableUsers = async () => {
     if (!currentWorkspace) return;
+
+    console.log('fetchAvailableUsers: Fetching available users for workspace:', currentWorkspace.id);
 
     try {
       // Get all registered users
@@ -79,6 +83,8 @@ export const WorkspaceManagement = () => {
         return;
       }
 
+      console.log('fetchAvailableUsers: Found', allUsers?.length || 0, 'total users');
+
       // Get current workspace members
       const { data: currentMembers, error: membersError } = await supabase
         .from('workspace_members')
@@ -90,6 +96,8 @@ export const WorkspaceManagement = () => {
         return;
       }
 
+      console.log('fetchAvailableUsers: Found', currentMembers?.length || 0, 'current members');
+
       // Filter out users who are already members
       const memberIds = new Set(currentMembers?.map(m => m.user_id) || []);
       const availableUsers = (allUsers || [])
@@ -100,6 +108,7 @@ export const WorkspaceManagement = () => {
           full_name: user.full_name
         }));
 
+      console.log('fetchAvailableUsers: Found', availableUsers.length, 'available users');
       setAvailableUsers(availableUsers);
     } catch (error) {
       console.error('Error fetching available users:', error);
@@ -108,6 +117,8 @@ export const WorkspaceManagement = () => {
 
   const fetchWorkspaceMembers = async () => {
     if (!currentWorkspace) return;
+
+    console.log('fetchWorkspaceMembers: Fetching members for workspace:', currentWorkspace.id);
 
     try {
       // First get workspace members
@@ -121,6 +132,8 @@ export const WorkspaceManagement = () => {
         console.error('Error fetching workspace members:', error);
         return;
       }
+
+      console.log('fetchWorkspaceMembers: Found', membersData?.length || 0, 'members');
 
       // Then get profile data for each member
       const membersWithProfiles = await Promise.all(
