@@ -225,23 +225,31 @@ const Index = () => {
   };
 
   useEffect(() => {
-    console.log('📡 Index useEffect triggered:', {
+    console.log('🔥 CRITICAL DEBUG - Index useEffect triggered:', {
       user: !!user,
+      userId: user?.id,
       currentWorkspace: currentWorkspace?.name,
       workspaceId: currentWorkspace?.id,
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
+      effectTrigger: Math.random() // This will help us see if effect actually runs
     });
+    
+    // Force immediate task clearing
+    console.log('🧹 FORCE CLEARING TASKS');
+    setTasks([]);
     
     if (user && currentWorkspace) {
       console.log('✅ Conditions met, fetching tasks for:', currentWorkspace.name);
-      fetchUserTasks();
-      fetchUserProfile();
+      // Add small delay to ensure state is cleared first
+      setTimeout(() => {
+        console.log('🚀 DELAYED FETCH START for:', currentWorkspace.name);
+        fetchUserTasks();
+        fetchUserProfile();
+      }, 50);
     } else {
-      console.log('❌ Conditions not met, clearing tasks');
-      // Clear tasks when no workspace is selected or user not available
-      setTasks([]);
+      console.log('❌ Conditions not met:', {user: !!user, workspace: !!currentWorkspace});
     }
-  }, [user?.id, currentWorkspace]); // Watch the entire currentWorkspace object, not just ID
+  }, [user?.id, currentWorkspace?.id, currentWorkspace?.name]); // Watch ID and name separately
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
