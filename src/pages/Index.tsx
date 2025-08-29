@@ -228,7 +228,8 @@ const Index = () => {
     console.log('📡 Index useEffect triggered:', {
       user: !!user,
       currentWorkspace: currentWorkspace?.name,
-      workspaceId: currentWorkspace?.id
+      workspaceId: currentWorkspace?.id,
+      timestamp: new Date().toISOString()
     });
     
     if (user && currentWorkspace) {
@@ -240,7 +241,7 @@ const Index = () => {
       // Clear tasks when no workspace is selected or user not available
       setTasks([]);
     }
-  }, [user?.id, currentWorkspace?.id]); // Removed isWorkspaceAdmin function from deps
+  }, [user?.id, currentWorkspace]); // Watch the entire currentWorkspace object, not just ID
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
