@@ -63,11 +63,15 @@ const AdminPanel = () => {
   const { toast } = useToast();
 
   useEffect(() => {
-    if (currentWorkspace && isWorkspaceAdmin()) {
+    if (currentWorkspace && isWorkspaceAdmin(currentWorkspace.id)) {
       fetchUsers();
       fetchTasks();
+    } else {
+      // Clear data when switching to a workspace where user is not admin
+      setUsers([]);
+      setTasks([]);
     }
-  }, [currentWorkspace]);
+  }, [currentWorkspace?.id, isWorkspaceAdmin]);
 
   const fetchUsers = async () => {
     if (!currentWorkspace) return;
