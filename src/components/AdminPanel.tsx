@@ -67,7 +67,7 @@ const AdminPanel = () => {
       fetchUsers();
       fetchTasks();
     }
-  }, [currentWorkspace, isWorkspaceAdmin]);
+  }, [currentWorkspace]);
 
   const fetchUsers = async () => {
     if (!currentWorkspace) return;
