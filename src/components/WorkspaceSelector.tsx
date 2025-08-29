@@ -46,13 +46,16 @@ export const WorkspaceSelector = () => {
 
   const handleSwitchWorkspace = (workspace: any) => {
     console.log('🔄 WorkspaceSelector: Starting switch to:', workspace.name);
+    console.log('🔄 WorkspaceSelector: Target workspace ID:', workspace.id);
     setSwitchingToId(workspace.id);
     
-    // Add small delay for visual feedback
+    // Immediately call switchWorkspace without delay
+    switchWorkspace(workspace);
+    
+    // Clear switching state after a short delay
     setTimeout(() => {
-      switchWorkspace(workspace);
       setSwitchingToId(null);
-    }, 300);
+    }, 500);
   };
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {

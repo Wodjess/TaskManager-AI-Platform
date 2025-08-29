@@ -190,7 +190,8 @@ const Index = () => {
     console.log('🔄 WORKSPACE CHANGE DETECTED:', {
       workspace: currentWorkspace?.name,
       id: currentWorkspace?.id,
-      user: !!user
+      user: !!user,
+      timestamp: new Date().toISOString()
     });
     
     // IMMEDIATELY clear tasks and show loading
