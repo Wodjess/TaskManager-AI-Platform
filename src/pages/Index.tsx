@@ -114,6 +114,14 @@ const Index = () => {
       }
 
       console.log('📡 EXECUTING DB QUERY for workspace:', workspaceId);
+      
+      // Debug: Test RLS function directly
+      const { data: rlsTest } = await supabase.rpc('user_is_workspace_admin', {
+        _user_id: user.id,
+        _workspace_id: workspaceId
+      });
+      console.log('🔐 RLS TEST - user_is_workspace_admin result:', rlsTest);
+      
       const { data, error } = await query
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
