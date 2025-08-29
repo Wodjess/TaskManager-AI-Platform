@@ -62,11 +62,8 @@ export const WorkspaceManagement = () => {
     if (currentWorkspace) {
       fetchWorkspaceMembers();
       fetchAvailableUsers();
-    } else {
-      // Clear members when workspace is being switched
-      setMembers([]);
     }
-  }, [currentWorkspace]);
+  }, [currentWorkspace?.id, currentWorkspace?.name]); // Watch multiple workspace properties
 
   const fetchAvailableUsers = async () => {
     if (!currentWorkspace) return;
