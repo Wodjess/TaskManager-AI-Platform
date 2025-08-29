@@ -107,6 +107,16 @@ const Index = () => {
       }
 
       console.log('📊 RAW RESULTS:', data?.length || 0, 'tasks for', workspaceName);
+      console.log('👤 Current user ID:', user.id);
+      console.log('🔍 Is admin?', isWorkspaceAdmin(workspaceId));
+      console.log('📝 DETAILED RESULTS:', data?.map(t => ({ 
+        title: t.title.substring(0, 50), 
+        assigned_to: t.assigned_to,
+        workspace: t.workspace_id,
+        current_user: user.id,
+        matches_workspace: t.workspace_id === workspaceId,
+        assigned_to_current_user: t.assigned_to === user.id
+      })));
       
       // CRITICAL: Verify we're still on the same workspace
       if (currentWorkspace?.id !== workspaceId) {
