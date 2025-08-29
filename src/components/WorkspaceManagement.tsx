@@ -62,8 +62,12 @@ export const WorkspaceManagement = () => {
     if (currentWorkspace) {
       fetchWorkspaceMembers();
       fetchAvailableUsers();
+    } else {
+      setMembers([]);
+      setAvailableUsers([]);
+      setLoading(false);
     }
-  }, [currentWorkspace?.id, currentWorkspace?.name]); // Watch multiple workspace properties
+  }, [currentWorkspace?.id]); // Only watch workspace ID for changes
 
   const fetchAvailableUsers = async () => {
     if (!currentWorkspace) return;
