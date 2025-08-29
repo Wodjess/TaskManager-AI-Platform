@@ -61,7 +61,7 @@ const Index = () => {
     if (!user || !currentWorkspace) return;
 
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('tasks')
         .select(`
           id,
@@ -74,8 +74,14 @@ const Index = () => {
           assigned_to,
           workspace_id
         `)
-        .eq('assigned_to', user.id)
-        .eq('workspace_id', currentWorkspace.id)
+        .eq('workspace_id', currentWorkspace.id);
+
+      // If user is not an admin, only show tasks assigned to them
+      if (!isWorkspaceAdmin()) {
+        query = query.eq('assigned_to', user.id);
+      }
+
+      const { data, error } = await query
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
@@ -121,7 +127,7 @@ const Index = () => {
   };
 
   useEffect(() => {
-    if (user && currentWorkspace && !isWorkspaceAdmin()) {
+    if (user && currentWorkspace) {
       fetchUserTasks();
       fetchUserProfile();
     }
