@@ -58,51 +58,23 @@ const Index = () => {
   };
 
   const fetchUserTasks = async () => {
-    console.log('🚀 fetchUserTasks called with:', {
-      user: !!user,
-      currentWorkspace: currentWorkspace?.name,
-      workspaceId: currentWorkspace?.id
-    });
-
+    // Immediate check and clear
     if (!user || !currentWorkspace) {
-      console.log('❌ Cannot fetch tasks - missing user or workspace');
+      console.log('❌ No user or workspace, clearing tasks');
       setTasks([]);
       return;
     }
     
-    console.log('📋 Fetching tasks for workspace:', currentWorkspace.name, 'ID:', currentWorkspace.id);
-    console.log('👤 Is workspace admin:', isWorkspaceAdmin(currentWorkspace.id));
-    console.log('🏢 Available workspaces:', workspaces.map(w => w.name));
+    const workspaceId = currentWorkspace.id;
+    const workspaceName = currentWorkspace.name;
     
-    // Store current workspace ID to prevent race conditions
-    const currentWorkspaceId = currentWorkspace.id;
+    console.log('🎯 FETCH START:', workspaceName, 'ID:', workspaceId);
     
-    // Always clear tasks first to prevent showing stale data
-    console.log('🧹 Clearing tasks immediately');
+    // CRITICAL: Clear tasks immediately and force re-render
     setTasks([]);
-
-    // Check if user has access to this workspace
-    const userWorkspace = workspaces.find(w => w.id === currentWorkspaceId);
-    console.log('🔍 User workspace access check:', {
-      targetWorkspaceId: currentWorkspaceId,
-      targetWorkspaceName: currentWorkspace.name,
-      hasAccess: !!userWorkspace,
-      userRole: userWorkspace?.user_role
-    });
     
-    if (!userWorkspace) {
-      console.log('❌ User does not have access to workspace:', currentWorkspace.name);
-      toast({
-        variant: "destructive",
-        title: "Нет доступа",
-        description: `У вас нет доступа к рабочему пространству "${currentWorkspace.name}"`
-      });
-      return;
-    }
-
     try {
-      console.log('🎯 Building database query for workspace:', currentWorkspaceId);
-      
+      // Build query for specific workspace only
       let query = supabase
         .from('tasks')
         .select(`
@@ -116,102 +88,78 @@ const Index = () => {
           assigned_to,
           workspace_id
         `)
-        .eq('workspace_id', currentWorkspaceId);
+        .eq('workspace_id', workspaceId);
 
-      // If user is not an admin, only show tasks assigned to them
-      const isAdmin = isWorkspaceAdmin(currentWorkspaceId);
-      console.log('👑 Admin status for query:', isAdmin);
-      
-      if (!isAdmin) {
+      // Admin sees all tasks, user sees only their tasks
+      if (!isWorkspaceAdmin(workspaceId)) {
         query = query.eq('assigned_to', user.id);
-        console.log('👤 Non-admin: filtering tasks to user ID:', user.id);
       }
 
-      console.log('📡 Executing database query...');
+      console.log('📡 DB QUERY for workspace:', workspaceName);
       const { data, error } = await query
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.error('💥 Database query error:', error);
+        console.error('💥 DB ERROR:', error);
         throw error;
       }
 
-      console.log('📊 Raw tasks from database:', {
-        count: data?.length || 0,
-        workspaceId: currentWorkspaceId,
-        tasks: data?.map(t => ({ id: t.id, title: t.title, workspace_id: t.workspace_id }))
-      });
-
-      // Double-check we're still on the same workspace before setting tasks
-      if (currentWorkspace?.id !== currentWorkspaceId) {
-        console.log('🚫 Workspace changed during fetch, ignoring results');
-        console.log('🚫 Expected:', currentWorkspaceId, 'Current:', currentWorkspace?.id);
+      console.log('📊 RAW RESULTS:', data?.length || 0, 'tasks for', workspaceName);
+      
+      // CRITICAL: Verify we're still on the same workspace
+      if (currentWorkspace?.id !== workspaceId) {
+        console.log('🚫 WORKSPACE CHANGED DURING FETCH - ABORTING');
         return;
       }
 
-      // Get profiles for assigned users - handle failures gracefully
-      const tasksWithProfiles = await Promise.all((data || []).map(async (task) => {
-        // Extra safety check - ensure task belongs to current workspace
-        if (task.workspace_id !== currentWorkspaceId) {
-          console.warn('⚠️ Task from wrong workspace filtered out:', {
-            taskId: task.id,
-            taskWorkspace: task.workspace_id,
-            expectedWorkspace: currentWorkspaceId,
-            taskTitle: task.title
-          });
-          return null;
-        }
-        
-        if (task.assigned_to) {
-          try {
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('username, full_name')
-              .eq('user_id', task.assigned_to)
-              .maybeSingle();
-            return { ...task, profiles: profile };
-          } catch (profileError) {
-            console.warn('Failed to fetch profile for user:', task.assigned_to, profileError);
-            // Return task without profile info if profile fetch fails
-            return { ...task, profiles: { username: 'Unknown', full_name: 'Unknown User' } };
+      // Process tasks with profiles
+      const processedTasks = await Promise.all(
+        (data || []).map(async (task) => {
+          // Double-check workspace ID
+          if (task.workspace_id !== workspaceId) {
+            console.warn('⚠️ WRONG WORKSPACE TASK DETECTED:', task.id, task.workspace_id, 'vs', workspaceId);
+            return null;
           }
-        }
-        return task;
-      }));
 
-      // Filter out any null values and ensure all tasks belong to current workspace
-      const validTasks = tasksWithProfiles.filter(task => 
-        task && task.workspace_id === currentWorkspaceId
+          if (task.assigned_to) {
+            try {
+              const { data: profile } = await supabase
+                .from('profiles')
+                .select('username, full_name')
+                .eq('user_id', task.assigned_to)
+                .maybeSingle();
+              return { ...task, profiles: profile };
+            } catch (err) {
+              console.warn('Profile fetch failed:', err);
+              return { ...task, profiles: { username: 'Unknown', full_name: 'Unknown User' } };
+            }
+          }
+          return task;
+        })
+      );
+
+      // Filter out null values and ensure workspace consistency
+      const validTasks = processedTasks.filter(task => 
+        task && task.workspace_id === workspaceId
       ) as Task[];
 
-      console.log('✅ Processed tasks:', {
-        originalCount: data?.length || 0,
-        filteredCount: validTasks.length,
-        validTasks: validTasks.map(t => ({ id: t.id, title: t.title, workspace_id: t.workspace_id }))
-      });
-
-      // Final check before setting state
-      if (currentWorkspace?.id === currentWorkspaceId) {
+      // FINAL CHECK: Only set if still on same workspace
+      if (currentWorkspace?.id === workspaceId) {
+        console.log('✅ SETTING TASKS:', validTasks.length, 'for', workspaceName);
         setTasks(validTasks);
-        console.log('✅ Tasks set in state for workspace:', currentWorkspace.name, 'Count:', validTasks.length);
-        
-        if (validTasks.length === 0) {
-          console.log('ℹ️ No tasks found in workspace:', currentWorkspace.name);
-        }
       } else {
-        console.log('🚫 Final check failed - workspace changed during processing');
-        console.log('Expected:', currentWorkspaceId, 'Current:', currentWorkspace?.id);
+        console.log('🚫 FINAL CHECK FAILED - workspace changed');
       }
+
     } catch (error) {
-      console.error('💥 Error fetching tasks:', error);
+      console.error('💥 FETCH ERROR:', error);
+      setTasks([]); // Ensure cleared on error
       toast({
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить задачи"
       });
-      // Ensure tasks are cleared on error
-      setTasks([]);
     }
   };
 
@@ -225,31 +173,25 @@ const Index = () => {
   };
 
   useEffect(() => {
-    console.log('🔥 CRITICAL DEBUG - Index useEffect triggered:', {
-      user: !!user,
-      userId: user?.id,
-      currentWorkspace: currentWorkspace?.name,
-      workspaceId: currentWorkspace?.id,
-      timestamp: new Date().toISOString(),
-      effectTrigger: Math.random() // This will help us see if effect actually runs
+    console.log('🔄 WORKSPACE CHANGE DETECTED:', {
+      workspace: currentWorkspace?.name,
+      id: currentWorkspace?.id,
+      user: !!user
     });
     
-    // Force immediate task clearing
-    console.log('🧹 FORCE CLEARING TASKS');
+    // Always clear tasks first
     setTasks([]);
     
     if (user && currentWorkspace) {
-      console.log('✅ Conditions met, fetching tasks for:', currentWorkspace.name);
-      // Add small delay to ensure state is cleared first
-      setTimeout(() => {
-        console.log('🚀 DELAYED FETCH START for:', currentWorkspace.name);
+      // Use timeout to ensure state is cleared first
+      const timeoutId = setTimeout(() => {
         fetchUserTasks();
         fetchUserProfile();
-      }, 50);
-    } else {
-      console.log('❌ Conditions not met:', {user: !!user, workspace: !!currentWorkspace});
+      }, 100);
+      
+      return () => clearTimeout(timeoutId);
     }
-  }, [user?.id, currentWorkspace?.id, currentWorkspace?.name]); // Watch ID and name separately
+  }, [currentWorkspace?.id]); // Only watch workspace ID
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
