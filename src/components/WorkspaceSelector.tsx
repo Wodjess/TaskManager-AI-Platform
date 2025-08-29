@@ -17,19 +17,31 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { ChevronDown, Plus, Building2 } from 'lucide-react';
+import { ChevronDown, Plus, Building2, Trash2 } from 'lucide-react';
 
 export const WorkspaceSelector = () => {
-  const { workspaces, currentWorkspace, loading, createWorkspace, switchWorkspace } = useWorkspace();
+  const { workspaces, currentWorkspace, loading, createWorkspace, deleteWorkspace, switchWorkspace, isWorkspaceAdmin } = useWorkspace();
   const { toast } = useToast();
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
   const [newWorkspaceDescription, setNewWorkspaceDescription] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,6 +66,25 @@ export const WorkspaceSelector = () => {
       setNewWorkspaceDescription('');
     }
     setIsCreating(false);
+  };
+
+  const handleDeleteWorkspace = async (workspaceId: string, workspaceName: string) => {
+    setIsDeleting(true);
+    const { error } = await deleteWorkspace(workspaceId);
+    
+    if (error) {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to delete workspace",
+        variant: "destructive",
+      });
+    } else {
+      toast({
+        title: "Success",
+        description: `Workspace "${workspaceName}" deleted successfully`,
+      });
+    }
+    setIsDeleting(false);
   };
 
   if (loading) {
@@ -81,18 +112,51 @@ export const WorkspaceSelector = () => {
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           <DropdownMenuSeparator />
           {workspaces.map((workspace) => (
-            <DropdownMenuItem
-              key={workspace.id}
-              onClick={() => switchWorkspace(workspace)}
-              className={currentWorkspace?.id === workspace.id ? 'bg-muted' : ''}
-            >
-              <div className="flex flex-col">
-                <span>{workspace.name}</span>
-                <span className="text-xs text-muted-foreground">
-                  {workspace.user_role}
-                </span>
-              </div>
-            </DropdownMenuItem>
+            <div key={workspace.id} className="flex items-center justify-between">
+              <DropdownMenuItem
+                onClick={() => switchWorkspace(workspace)}
+                className={`flex-1 ${currentWorkspace?.id === workspace.id ? 'bg-muted' : ''}`}
+              >
+                <div className="flex flex-col">
+                  <span>{workspace.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {workspace.user_role}
+                  </span>
+                </div>
+              </DropdownMenuItem>
+              {isWorkspaceAdmin(workspace.id) && workspaces.length > 1 && (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Delete Workspace</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Are you sure you want to delete "{workspace.name}"? This action cannot be undone and will permanently delete all tasks and data in this workspace.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() => handleDeleteWorkspace(workspace.id, workspace.name)}
+                        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        disabled={isDeleting}
+                      >
+                        {isDeleting ? 'Deleting...' : 'Delete Workspace'}
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
+            </div>
           ))}
           <DropdownMenuSeparator />
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>

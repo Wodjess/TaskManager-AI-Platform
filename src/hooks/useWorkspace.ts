@@ -85,6 +85,7 @@ export const useWorkspace = () => {
         .single();
 
       if (workspaceError) {
+        console.error('Workspace creation error:', workspaceError);
         return { error: workspaceError };
       }
 
@@ -155,6 +156,61 @@ export const useWorkspace = () => {
     }
   };
 
+  const deleteWorkspace = async (workspaceId: string) => {
+    if (!user) return { error: { message: 'User not authenticated' } };
+
+    try {
+      // Check if user is admin of this workspace
+      const workspace = workspaces.find(w => w.id === workspaceId);
+      if (!workspace || workspace.user_role !== 'admin') {
+        return { error: { message: 'Insufficient permissions' } };
+      }
+
+      // Delete all workspace members first
+      const { error: membersError } = await supabase
+        .from('workspace_members')
+        .delete()
+        .eq('workspace_id', workspaceId);
+
+      if (membersError) {
+        return { error: membersError };
+      }
+
+      // Delete all tasks in the workspace
+      const { error: tasksError } = await supabase
+        .from('tasks')
+        .delete()
+        .eq('workspace_id', workspaceId);
+
+      if (tasksError) {
+        return { error: tasksError };
+      }
+
+      // Delete the workspace itself
+      const { error: workspaceError } = await supabase
+        .from('workspaces')
+        .delete()
+        .eq('id', workspaceId);
+
+      if (workspaceError) {
+        return { error: workspaceError };
+      }
+
+      // Remove from local state
+      setWorkspaces(prev => prev.filter(w => w.id !== workspaceId));
+      
+      // If deleting current workspace, switch to another one
+      if (currentWorkspace?.id === workspaceId) {
+        const remainingWorkspaces = workspaces.filter(w => w.id !== workspaceId);
+        setCurrentWorkspace(remainingWorkspaces.length > 0 ? remainingWorkspaces[0] : null);
+      }
+
+      return { error: null };
+    } catch (error) {
+      return { error: { message: 'Failed to delete workspace' } };
+    }
+  };
+
   const isWorkspaceAdmin = (workspaceId?: string) => {
     if (!workspaceId) return currentWorkspace?.user_role === 'admin';
     const workspace = workspaces.find(w => w.id === workspaceId);
@@ -166,6 +222,7 @@ export const useWorkspace = () => {
     currentWorkspace,
     loading,
     createWorkspace,
+    deleteWorkspace,
     switchWorkspace,
     inviteUserToWorkspace,
     isWorkspaceAdmin
