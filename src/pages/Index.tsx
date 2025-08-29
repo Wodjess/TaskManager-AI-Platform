@@ -58,12 +58,7 @@ const Index = () => {
   };
 
   const fetchUserTasks = async () => {
-    if (!user || !currentWorkspace) {
-      console.log('DEBUG: Cannot fetch tasks - user:', !!user, 'currentWorkspace:', !!currentWorkspace);
-      return;
-    }
-
-    console.log('DEBUG: Fetching tasks for user:', user.id, 'in workspace:', currentWorkspace.id);
+    if (!user || !currentWorkspace) return;
 
     try {
       const { data, error } = await supabase
@@ -84,8 +79,6 @@ const Index = () => {
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
-      console.log('DEBUG: Tasks query result:', { data, error });
-
       if (error) throw error;
 
       // Get profiles for assigned users (though it should be current user)
@@ -101,7 +94,6 @@ const Index = () => {
         return task;
       }));
 
-      console.log('DEBUG: Final tasks with profiles:', tasksWithProfiles);
       setTasks(tasksWithProfiles as Task[]);
     } catch (error) {
       console.error('Error fetching tasks:', error);
@@ -123,14 +115,7 @@ const Index = () => {
   };
 
   useEffect(() => {
-    console.log('DEBUG: Index useEffect triggered', { 
-      user: !!user, 
-      currentWorkspace: !!currentWorkspace, 
-      isWorkspaceAdmin: isWorkspaceAdmin() 
-    });
-    
     if (user && currentWorkspace && !isWorkspaceAdmin()) {
-      console.log('DEBUG: Calling fetchUserTasks');
       fetchUserTasks();
       fetchUserProfile();
     }
