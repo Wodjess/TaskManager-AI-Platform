@@ -58,12 +58,10 @@ const Index = () => {
   };
 
   const fetchUserTasks = async () => {
-    if (!user || !currentWorkspace) {
-      console.log('fetchUserTasks: Missing user or workspace', { user: !!user, currentWorkspace: !!currentWorkspace });
-      return;
-    }
-
-    console.log('fetchUserTasks: Fetching tasks for workspace:', currentWorkspace.id, 'isAdmin:', isWorkspaceAdmin());
+    if (!user || !currentWorkspace) return;
+    
+    // Reset tasks to show loading state
+    setTasks([]);
 
     try {
       let query = supabase
@@ -84,9 +82,6 @@ const Index = () => {
       // If user is not an admin, only show tasks assigned to them
       if (!isWorkspaceAdmin()) {
         query = query.eq('assigned_to', user.id);
-        console.log('fetchUserTasks: Filtering for user tasks only');
-      } else {
-        console.log('fetchUserTasks: Fetching all tasks (admin view)');
       }
 
       const { data, error } = await query
@@ -94,8 +89,6 @@ const Index = () => {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-
-      console.log('fetchUserTasks: Found', data?.length || 0, 'tasks');
 
       // Get profiles for assigned users - handle failures gracefully
       const tasksWithProfiles = await Promise.all((data || []).map(async (task) => {
@@ -137,13 +130,11 @@ const Index = () => {
   };
 
   useEffect(() => {
-    console.log('Index: currentWorkspace changed to:', currentWorkspace?.name);
     if (user && currentWorkspace) {
-      console.log('Index: Fetching tasks for workspace:', currentWorkspace.id);
       fetchUserTasks();
       fetchUserProfile();
     }
-  }, [user, currentWorkspace]);
+  }, [user, currentWorkspace?.id]); // Watch workspace.id specifically
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
