@@ -64,7 +64,7 @@ export const useWorkspace = () => {
     };
 
     fetchWorkspaces();
-  }, [user, currentWorkspace]);
+  }, [user]);
 
   const createWorkspace = async (name: string, description?: string) => {
     if (!user) return { error: { message: 'User not authenticated' } };
