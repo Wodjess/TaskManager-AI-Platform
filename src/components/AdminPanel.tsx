@@ -63,44 +63,80 @@ const AdminPanel = () => {
   const { toast } = useToast();
 
   useEffect(() => {
+    console.log('🔥 ADMIN PANEL - useEffect triggered:', {
+      currentWorkspace: currentWorkspace?.name,
+      workspaceId: currentWorkspace?.id,
+      isAdmin: currentWorkspace ? isWorkspaceAdmin(currentWorkspace.id) : false,
+      timestamp: new Date().toISOString()
+    });
+    
     // Clear data immediately when workspace changes
+    console.log('🧹 ADMIN - Clearing users and tasks');
     setUsers([]);
     setTasks([]);
     
     if (currentWorkspace && isWorkspaceAdmin(currentWorkspace.id)) {
-      fetchUsers();
-      fetchTasks();
+      console.log('✅ ADMIN - Fetching data for workspace:', currentWorkspace.name);
+      setTimeout(() => {
+        console.log('🚀 ADMIN - DELAYED FETCH START');
+        fetchUsers();
+        fetchTasks();
+      }, 100);
+    } else {
+      console.log('❌ ADMIN - No access or no workspace:', {
+        workspace: !!currentWorkspace,
+        isAdmin: currentWorkspace ? isWorkspaceAdmin(currentWorkspace.id) : false
+      });
     }
-  }, [currentWorkspace?.id]); // Only depend on workspace ID
+  }, [currentWorkspace?.id, currentWorkspace?.name]); // Watch both ID and name
 
   const fetchUsers = async () => {
-    if (!currentWorkspace) return;
+    if (!currentWorkspace) {
+      console.log('❌ ADMIN - Cannot fetch users, no workspace');
+      return;
+    }
+
+    console.log('👥 ADMIN - Fetching users for workspace:', currentWorkspace.name, 'ID:', currentWorkspace.id);
 
     try {
       // First get workspace members
+      console.log('📡 ADMIN - Querying workspace_members...');
       const { data: members, error: membersError } = await supabase
         .from('workspace_members')
         .select('user_id, role')
         .eq('workspace_id', currentWorkspace.id);
 
-      if (membersError) throw membersError;
+      if (membersError) {
+        console.error('💥 ADMIN - Members query error:', membersError);
+        throw membersError;
+      }
+
+      console.log('📊 ADMIN - Found members:', members?.length || 0, members);
 
       if (!members || members.length === 0) {
+        console.log('⚠️ ADMIN - No members found in workspace');
         setUsers([]);
         return;
       }
 
       // Get profiles for workspace members
       const userIds = members.map(m => m.user_id);
+      console.log('👤 ADMIN - Fetching profiles for user IDs:', userIds);
+      
       const { data: profiles, error: profilesError } = await supabase
         .from('profiles')
         .select('user_id, username, full_name')
         .in('user_id', userIds);
 
-      if (profilesError) throw profilesError;
+      if (profilesError) {
+        console.error('💥 ADMIN - Profiles query error:', profilesError);
+        throw profilesError;
+      }
+
+      console.log('📊 ADMIN - Found profiles:', profiles?.length || 0, profiles);
 
       // Combine data
-      const usersData = profiles.map((profile) => {
+      const usersData = profiles?.map((profile) => {
         const member = members.find(m => m.user_id === profile.user_id);
         return {
           id: profile.user_id,
@@ -109,16 +145,18 @@ const AdminPanel = () => {
           email: 'Hidden', // Email hidden for privacy
           role: (member?.role || 'user') as 'admin' | 'user',
         };
-      });
+      }) || [];
 
+      console.log('✅ ADMIN - Final users data:', usersData);
       setUsers(usersData);
     } catch (error) {
-      console.error('Error fetching users:', error);
+      console.error('💥 ADMIN - Error fetching users:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить пользователей",
       });
+      setUsers([]);
     }
   };
 
