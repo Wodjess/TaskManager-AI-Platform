@@ -123,6 +123,7 @@ export const useWorkspace = () => {
   };
 
   const switchWorkspace = (workspace: Workspace) => {
+    console.log('Switching workspace to:', workspace.name, workspace.id);
     setCurrentWorkspace(workspace);
   };
 
