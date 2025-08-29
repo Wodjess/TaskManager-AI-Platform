@@ -40,6 +40,7 @@ const Index = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [profile, setProfile] = useState<any>(null);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(false);
   const { toast } = useToast();
 
   const fetchUserProfile = async () => {
@@ -148,13 +149,16 @@ const Index = () => {
       if (currentWorkspace?.id === workspaceId) {
         console.log('✅ SETTING TASKS:', validTasks.length, 'for', workspaceName);
         setTasks(validTasks);
+        setIsWorkspaceLoading(false);
       } else {
         console.log('🚫 FINAL CHECK FAILED - workspace changed');
+        setIsWorkspaceLoading(false);
       }
 
     } catch (error) {
       console.error('💥 FETCH ERROR:', error);
       setTasks([]); // Ensure cleared on error
+      setIsWorkspaceLoading(false);
       toast({
         variant: "destructive",
         title: "Ошибка",
@@ -179,17 +183,25 @@ const Index = () => {
       user: !!user
     });
     
-    // Always clear tasks first
+    // IMMEDIATELY clear tasks and show loading
+    console.log('🧹 CLEARING TASKS IMMEDIATELY for:', currentWorkspace?.name);
     setTasks([]);
+    setIsWorkspaceLoading(true);
     
     if (user && currentWorkspace) {
+      console.log('🚀 STARTING FETCH for:', currentWorkspace.name);
       // Use timeout to ensure state is cleared first
       const timeoutId = setTimeout(() => {
         fetchUserTasks();
         fetchUserProfile();
-      }, 100);
+      }, 10);
       
-      return () => clearTimeout(timeoutId);
+      return () => {
+        clearTimeout(timeoutId);
+        setIsWorkspaceLoading(false);
+      };
+    } else {
+      setIsWorkspaceLoading(false);
     }
   }, [currentWorkspace?.id]); // Only watch workspace ID
 
@@ -309,6 +321,11 @@ const Index = () => {
             <div>
               <h1 className="font-bold text-4xl text-foreground">
                 Задачи в {currentWorkspace.name}
+                {isWorkspaceLoading && (
+                  <span className="ml-3 text-lg text-muted-foreground animate-pulse">
+                    загрузка...
+                  </span>
+                )}
               </h1>
               <p className="text-muted-foreground">
                 Управляйте своими назначенными задачами
