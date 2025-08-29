@@ -59,12 +59,15 @@ export const WorkspaceManagement = () => {
   const [isInviting, setIsInviting] = useState(false);
 
   useEffect(() => {
+    // Clear data immediately when workspace changes
+    setMembers([]);
+    setAvailableUsers([]);
+    setLoading(true);
+    
     if (currentWorkspace) {
       fetchWorkspaceMembers();
       fetchAvailableUsers();
     } else {
-      setMembers([]);
-      setAvailableUsers([]);
       setLoading(false);
     }
   }, [currentWorkspace?.id]); // Only watch workspace ID for changes
