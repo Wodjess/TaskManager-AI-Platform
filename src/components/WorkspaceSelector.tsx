@@ -32,7 +32,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
-import { ChevronDown, Plus, Building2, Trash2 } from 'lucide-react';
+import { ChevronDown, Plus, Building2, Trash2, Loader2 } from 'lucide-react';
 
 export const WorkspaceSelector = () => {
   const { workspaces, currentWorkspace, loading, createWorkspace, deleteWorkspace, switchWorkspace, isWorkspaceAdmin } = useWorkspace();
@@ -42,6 +42,18 @@ export const WorkspaceSelector = () => {
   const [newWorkspaceDescription, setNewWorkspaceDescription] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [switchingToId, setSwitchingToId] = useState<string | null>(null);
+
+  const handleSwitchWorkspace = (workspace: any) => {
+    console.log('🔄 WorkspaceSelector: Starting switch to:', workspace.name);
+    setSwitchingToId(workspace.id);
+    
+    // Add small delay for visual feedback
+    setTimeout(() => {
+      switchWorkspace(workspace);
+      setSwitchingToId(null);
+    }, 300);
+  };
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,8 +102,8 @@ export const WorkspaceSelector = () => {
   if (loading) {
     return (
       <Button variant="outline" disabled>
-        <Building2 className="mr-2 h-4 w-4" />
-        Loading...
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        Loading workspaces...
       </Button>
     );
   }
@@ -103,7 +115,12 @@ export const WorkspaceSelector = () => {
           <Button variant="outline" className="min-w-[200px] justify-between">
             <div className="flex items-center">
               <Building2 className="mr-2 h-4 w-4" />
-              {currentWorkspace?.name || 'Select Workspace'}
+              <span className="truncate">
+                {currentWorkspace?.name || 'Select Workspace'}
+              </span>
+              {switchingToId && (
+                <Loader2 className="ml-2 h-3 w-3 animate-spin" />
+              )}
             </div>
             <ChevronDown className="h-4 w-4" />
           </Button>
@@ -114,14 +131,25 @@ export const WorkspaceSelector = () => {
           {workspaces.length > 0 ? workspaces.map((workspace) => (
             <div key={workspace.id} className="flex items-center justify-between">
               <DropdownMenuItem
-                onClick={() => switchWorkspace(workspace)}
-                className={`flex-1 ${currentWorkspace?.id === workspace.id ? 'bg-muted' : ''}`}
+                onClick={() => handleSwitchWorkspace(workspace)}
+                className={`flex-1 cursor-pointer ${currentWorkspace?.id === workspace.id ? 'bg-muted' : ''}`}
               >
-                <div className="flex flex-col">
-                  <span>{workspace.name}</span>
-                  <span className="text-xs text-muted-foreground">
-                    {workspace.user_role}
-                  </span>
+                <div className="flex items-center gap-2">
+                  {switchingToId === workspace.id ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Building2 className="h-3 w-3" />
+                  )}
+                  <div className="flex flex-col">
+                    <span className="font-medium">{workspace.name}</span>
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <span>{workspace.user_role}</span>
+                      <span>•</span>
+                      <span className="bg-primary/10 px-1.5 py-0.5 rounded text-xs">
+                        ID: {workspace.id.slice(0, 8)}...
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </DropdownMenuItem>
               {isWorkspaceAdmin(workspace.id) && workspaces.length > 1 && (
@@ -150,7 +178,14 @@ export const WorkspaceSelector = () => {
                         className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                         disabled={isDeleting}
                       >
-                        {isDeleting ? 'Deleting...' : 'Delete Workspace'}
+                        {isDeleting ? (
+                          <>
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            Deleting...
+                          </>
+                        ) : (
+                          'Delete Workspace'
+                        )}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
@@ -207,7 +242,17 @@ export const WorkspaceSelector = () => {
                     Cancel
                   </Button>
                   <Button type="submit" disabled={isCreating}>
-                    {isCreating ? 'Creating...' : 'Create Workspace'}
+                    {isCreating ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Creating...
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="mr-2 h-4 w-4" />
+                        Create Workspace
+                      </>
+                    )}
                   </Button>
                 </div>
               </form>
