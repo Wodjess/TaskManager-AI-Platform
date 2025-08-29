@@ -20,11 +20,14 @@ export const useWorkspace = () => {
   useEffect(() => {
     const fetchWorkspaces = async () => {
       if (!user) {
+        console.log('DEBUG: No user found, clearing workspaces');
         setWorkspaces([]);
         setCurrentWorkspace(null);
         setLoading(false);
         return;
       }
+
+      console.log('DEBUG: Fetching workspaces for user:', user.id);
 
       try {
         const { data, error } = await supabase
@@ -34,6 +37,8 @@ export const useWorkspace = () => {
             role
           `)
           .eq('user_id', user.id);
+
+        console.log('DEBUG: Workspace query result:', { data, error });
 
         if (error) {
           console.error('Error fetching workspaces:', error);
@@ -50,10 +55,12 @@ export const useWorkspace = () => {
           user_role: item.role
         }));
 
+        console.log('DEBUG: User workspaces:', userWorkspaces);
         setWorkspaces(userWorkspaces);
         
         // Set first workspace as current if none selected
         if (userWorkspaces.length > 0 && !currentWorkspace) {
+          console.log('DEBUG: Setting current workspace to:', userWorkspaces[0]);
           setCurrentWorkspace(userWorkspaces[0]);
         }
       } catch (error) {
