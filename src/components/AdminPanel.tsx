@@ -665,7 +665,6 @@ const AdminPanel = () => {
       <Tabs defaultValue="tasks" className="space-y-6">
         <TabsList>
           <TabsTrigger value="tasks">Задачи</TabsTrigger>
-          <TabsTrigger value="workspace">Рабочее пространство</TabsTrigger>
         </TabsList>
 
         <TabsContent value="tasks" className="space-y-6">
@@ -1073,9 +1072,6 @@ const AdminPanel = () => {
       </Card>
         </TabsContent>
 
-        <TabsContent value="workspace">
-          <WorkspaceManagement />
-        </TabsContent>
       </Tabs>
     </div>
   );
