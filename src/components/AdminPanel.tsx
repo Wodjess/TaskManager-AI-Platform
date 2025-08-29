@@ -13,9 +13,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key } from 'lucide-react';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, Building2 } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import TaskCard from './TaskCard';
+import { WorkspaceManagement } from './WorkspaceManagement';
 
 interface User {
   id: string;
@@ -34,6 +37,7 @@ interface Task {
   deadline?: string;
   created_at: string;
   assigned_to?: string;
+  workspace_id?: string;
   profiles?: {
     username: string;
     full_name: string;
@@ -41,6 +45,7 @@ interface Task {
 }
 
 const AdminPanel = () => {
+  const { currentWorkspace, isWorkspaceAdmin } = useWorkspace();
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
@@ -58,39 +63,47 @@ const AdminPanel = () => {
   const { toast } = useToast();
 
   useEffect(() => {
-    fetchUsers();
-    fetchTasks();
-  }, []);
+    if (currentWorkspace && isWorkspaceAdmin()) {
+      fetchUsers();
+      fetchTasks();
+    }
+  }, [currentWorkspace, isWorkspaceAdmin]);
 
   const fetchUsers = async () => {
+    if (!currentWorkspace) return;
+
     try {
-      // Сначала получаем все профили
+      // First get workspace members
+      const { data: members, error: membersError } = await supabase
+        .from('workspace_members')
+        .select('user_id, role')
+        .eq('workspace_id', currentWorkspace.id);
+
+      if (membersError) throw membersError;
+
+      if (!members || members.length === 0) {
+        setUsers([]);
+        return;
+      }
+
+      // Get profiles for workspace members
+      const userIds = members.map(m => m.user_id);
       const { data: profiles, error: profilesError } = await supabase
         .from('profiles')
-        .select(`
-          user_id,
-          username,
-          full_name
-        `);
+        .select('user_id, username, full_name')
+        .in('user_id', userIds);
 
       if (profilesError) throw profilesError;
 
-      // Затем получаем роли для всех пользователей
-      const { data: roles, error: rolesError } = await supabase
-        .from('user_roles')
-        .select('user_id, role');
-
-      if (rolesError) throw rolesError;
-
-      // Объединяем данные
+      // Combine data
       const usersData = profiles.map((profile) => {
-        const userRole = roles.find(role => role.user_id === profile.user_id);
+        const member = members.find(m => m.user_id === profile.user_id);
         return {
           id: profile.user_id,
           username: profile.username || 'Unknown',
           full_name: profile.full_name || 'Unknown',
           email: 'Hidden', // Email hidden for privacy
-          role: (userRole?.role || 'user') as 'admin' | 'user',
+          role: (member?.role || 'user') as 'admin' | 'user',
         };
       });
 
@@ -106,10 +119,13 @@ const AdminPanel = () => {
   };
 
   const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
+    if (!currentWorkspace) return;
+
     try {
       const { error } = await supabase
-        .from('user_roles')
+        .from('workspace_members')
         .update({ role: newRole })
+        .eq('workspace_id', currentWorkspace.id)
         .eq('user_id', userId);
 
       if (error) throw error;
@@ -230,6 +246,8 @@ const AdminPanel = () => {
   };
 
   const fetchTasks = async () => {
+    if (!currentWorkspace) return;
+
     try {
       const { data, error } = await supabase
         .from('tasks')
@@ -241,8 +259,10 @@ const AdminPanel = () => {
           priority,
           deadline,
           created_at,
-          assigned_to
+          assigned_to,
+          workspace_id
         `)
+        .eq('workspace_id', currentWorkspace.id)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
@@ -280,6 +300,8 @@ const AdminPanel = () => {
 
   const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!currentWorkspace) return;
+    
     setIsLoading(true);
 
     const formData = new FormData(e.currentTarget);
@@ -303,6 +325,7 @@ const AdminPanel = () => {
           deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
+          workspace_id: currentWorkspace.id,
         });
 
       if (error) throw error;
@@ -449,7 +472,9 @@ const AdminPanel = () => {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold">Административная панель</h1>
-          <p className="text-muted-foreground">Управление задачами и пользователями</p>
+          <p className="text-muted-foreground">
+            Управление задачами и пользователями в {currentWorkspace?.name}
+          </p>
         </div>
         <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
           <DialogTrigger asChild>
@@ -628,7 +653,14 @@ const AdminPanel = () => {
         </Dialog>
       </div>
 
-      {/* Statistics Cards */}
+      <Tabs defaultValue="tasks" className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="tasks">Задачи</TabsTrigger>
+          <TabsTrigger value="workspace">Рабочее пространство</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="tasks" className="space-y-6">
+          {/* Statistics Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -1030,6 +1062,12 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="workspace">
+          <WorkspaceManagement />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };
