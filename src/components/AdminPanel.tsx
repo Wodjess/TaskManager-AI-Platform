@@ -250,7 +250,14 @@ const AdminPanel = () => {
   };
 
   const fetchTasks = async () => {
-    if (!currentWorkspace) return;
+    if (!currentWorkspace) {
+      setTasks([]);
+      return;
+    }
+
+    // Store current workspace ID to prevent race conditions
+    const currentWorkspaceId = currentWorkspace.id;
+    console.log('🔧 Admin fetching tasks for workspace:', currentWorkspace.name, 'ID:', currentWorkspaceId);
 
     try {
       const { data, error } = await supabase
@@ -266,15 +273,27 @@ const AdminPanel = () => {
           assigned_to,
           workspace_id
         `)
-        .eq('workspace_id', currentWorkspace.id)
+        .eq('workspace_id', currentWorkspaceId)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
       if (error) throw error;
 
+      // Double-check we're still on the same workspace before processing
+      if (currentWorkspace?.id !== currentWorkspaceId) {
+        console.log('🚫 Admin: Workspace changed during fetch, ignoring results');
+        return;
+      }
+
       // Get profiles for assigned users - handle failures gracefully  
       const tasksWithProfiles = await Promise.all(
         (data || []).map(async (task) => {
+          // Extra safety check - ensure task belongs to current workspace
+          if (task.workspace_id !== currentWorkspaceId) {
+            console.warn('⚠️ Admin: Task from wrong workspace filtered out:', task.id);
+            return null;
+          }
+          
           if (task.assigned_to) {
             try {
               const { data: profile } = await supabase
@@ -300,7 +319,16 @@ const AdminPanel = () => {
         })
       );
 
-      setTasks(tasksWithProfiles as Task[]);
+      // Filter out any null values and ensure all tasks belong to current workspace
+      const validTasks = tasksWithProfiles.filter(task => 
+        task && task.workspace_id === currentWorkspaceId
+      ) as Task[];
+
+      // Final check before setting state
+      if (currentWorkspace?.id === currentWorkspaceId) {
+        setTasks(validTasks);
+        console.log('✅ Admin tasks loaded for workspace:', currentWorkspace.name, 'Count:', validTasks.length);
+      }
     } catch (error) {
       console.error('Error fetching tasks:', error);
       toast({
