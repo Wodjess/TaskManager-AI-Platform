@@ -124,6 +124,11 @@ export const useWorkspace = () => {
 
   const switchWorkspace = (workspace: Workspace) => {
     console.log('🔄 Switching workspace from:', currentWorkspace?.name, 'to:', workspace.name);
+    console.log('🔄 Old workspace ID:', currentWorkspace?.id);
+    console.log('🔄 New workspace ID:', workspace.id);
+    console.log('🔄 New workspace data:', JSON.stringify(workspace, null, 2));
+    
+    // Force immediate update
     setCurrentWorkspace(workspace);
     console.log('✅ Workspace switch completed to:', workspace.name);
   };
