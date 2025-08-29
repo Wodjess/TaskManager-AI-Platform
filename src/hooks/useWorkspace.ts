@@ -123,8 +123,10 @@ export const useWorkspace = () => {
   };
 
   const switchWorkspace = (workspace: Workspace) => {
-    console.log('Switching workspace to:', workspace.name, workspace.id);
     setCurrentWorkspace(workspace);
+    // Force a re-render by updating the workspace object with a timestamp
+    const workspaceWithTimestamp = { ...workspace, _switchedAt: Date.now() };
+    setCurrentWorkspace(workspaceWithTimestamp);
   };
 
   const inviteUserToWorkspace = async (email: string, workspaceId: string, role: 'admin' | 'user' = 'user') => {
