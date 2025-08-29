@@ -51,8 +51,9 @@ export const WorkspaceManagement = () => {
   const { currentWorkspace, isWorkspaceAdmin } = useWorkspace();
   const { toast } = useToast();
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [availableUsers, setAvailableUsers] = useState<{id: string, username: string, full_name: string}[]>([]);
   const [loading, setLoading] = useState(true);
-  const [inviteEmail, setInviteEmail] = useState('');
+  const [selectedUserId, setSelectedUserId] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('user');
   const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false);
   const [isInviting, setIsInviting] = useState(false);
@@ -60,8 +61,50 @@ export const WorkspaceManagement = () => {
   useEffect(() => {
     if (currentWorkspace) {
       fetchWorkspaceMembers();
+      fetchAvailableUsers();
     }
   }, [currentWorkspace]);
+
+  const fetchAvailableUsers = async () => {
+    if (!currentWorkspace) return;
+
+    try {
+      // Get all registered users
+      const { data: allUsers, error: usersError } = await supabase
+        .from('profiles')
+        .select('user_id, username, full_name');
+
+      if (usersError) {
+        console.error('Error fetching users:', usersError);
+        return;
+      }
+
+      // Get current workspace members
+      const { data: currentMembers, error: membersError } = await supabase
+        .from('workspace_members')
+        .select('user_id')
+        .eq('workspace_id', currentWorkspace.id);
+
+      if (membersError) {
+        console.error('Error fetching current members:', membersError);
+        return;
+      }
+
+      // Filter out users who are already members
+      const memberIds = new Set(currentMembers?.map(m => m.user_id) || []);
+      const availableUsers = (allUsers || [])
+        .filter(user => !memberIds.has(user.user_id))
+        .map(user => ({
+          id: user.user_id,
+          username: user.username,
+          full_name: user.full_name
+        }));
+
+      setAvailableUsers(availableUsers);
+    } catch (error) {
+      console.error('Error fetching available users:', error);
+    }
+  };
 
   const fetchWorkspaceMembers = async () => {
     if (!currentWorkspace) return;
@@ -105,53 +148,20 @@ export const WorkspaceManagement = () => {
 
   const handleInviteUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentWorkspace || !inviteEmail.trim()) return;
+    if (!currentWorkspace || !selectedUserId) return;
 
     setIsInviting(true);
     try {
-      // First check if user exists by email/username
-      const { data: profiles, error: profileError } = await supabase
-        .from('profiles')
-        .select('user_id, username, full_name')
-        .or(`username.eq.${inviteEmail},full_name.ilike.%${inviteEmail}%`);
-
-      if (profileError || !profiles || profiles.length === 0) {
-        toast({
-          title: "Пользователь не найден",
-          description: "Пользователь с таким именем или email не найден",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      if (profiles.length > 1) {
-        toast({
-          title: "Неоднозначный запрос",
-          description: "Найдено несколько пользователей. Уточните запрос",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      const userProfile = profiles[0];
-
-      // Check if user is already in workspace
-      const existingMember = members.find(m => m.user_id === userProfile.user_id);
-      if (existingMember) {
-        toast({
-          title: "Пользователь уже в рабочем пространстве",
-          description: "Этот пользователь уже является участником рабочего пространства",
-          variant: "destructive",
-        });
-        return;
-      }
+      // Find the selected user
+      const selectedUser = availableUsers.find(u => u.id === selectedUserId);
+      if (!selectedUser) return;
 
       // Add user to workspace
       const { error } = await supabase
         .from('workspace_members')
         .insert({
           workspace_id: currentWorkspace.id,
-          user_id: userProfile.user_id,
+          user_id: selectedUserId,
           role: inviteRole
         });
 
@@ -167,13 +177,14 @@ export const WorkspaceManagement = () => {
 
       toast({
         title: "Пользователь приглашен",
-        description: `${userProfile.username || userProfile.full_name} добавлен в рабочее пространство`,
+        description: `${selectedUser.username || selectedUser.full_name} добавлен в рабочее пространство`,
       });
 
       setIsInviteDialogOpen(false);
-      setInviteEmail('');
+      setSelectedUserId('');
       setInviteRole('user');
       fetchWorkspaceMembers();
+      fetchAvailableUsers(); // Refresh available users
     } catch (error) {
       console.error('Error inviting user:', error);
       toast({
@@ -306,14 +317,27 @@ export const WorkspaceManagement = () => {
                 </DialogHeader>
                 <form onSubmit={handleInviteUser} className="space-y-4">
                   <div>
-                    <Label htmlFor="invite-email">Имя пользователя или email</Label>
-                    <Input
-                      id="invite-email"
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                      placeholder="Введите имя пользователя"
-                      required
-                    />
+                    <Label htmlFor="select-user">Выберите пользователя</Label>
+                    <Select value={selectedUserId} onValueChange={setSelectedUserId}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Выберите пользователя для приглашения" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableUsers.map((user) => (
+                          <SelectItem key={user.id} value={user.id}>
+                            {user.username || user.full_name || 'Неизвестно'}
+                            {user.full_name && user.username && (
+                              <span className="text-muted-foreground ml-2">({user.full_name})</span>
+                            )}
+                          </SelectItem>
+                        ))}
+                        {availableUsers.length === 0 && (
+                          <SelectItem value="" disabled>
+                            Нет доступных пользователей
+                          </SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div>
                     <Label htmlFor="invite-role">Роль</Label>
@@ -335,7 +359,7 @@ export const WorkspaceManagement = () => {
                     >
                       Отмена
                     </Button>
-                    <Button type="submit" disabled={isInviting}>
+                    <Button type="submit" disabled={isInviting || !selectedUserId}>
                       {isInviting ? 'Приглашаю...' : 'Пригласить'}
                     </Button>
                   </div>
