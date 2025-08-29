@@ -80,7 +80,7 @@ const Index = () => {
         .eq('workspace_id', currentWorkspace.id);
 
       // If user is not an admin, only show tasks assigned to them
-      if (!isWorkspaceAdmin()) {
+      if (!isWorkspaceAdmin(currentWorkspace.id)) {
         query = query.eq('assigned_to', user.id);
       }
 
@@ -134,7 +134,7 @@ const Index = () => {
       fetchUserTasks();
       fetchUserProfile();
     }
-  }, [user, currentWorkspace?.id, currentWorkspace?.name]); // Watch multiple workspace properties
+  }, [user?.id, currentWorkspace?.id, isWorkspaceAdmin]); // Watch admin status changes
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
     try {
