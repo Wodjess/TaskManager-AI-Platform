@@ -124,12 +124,16 @@ export const useWorkspace = () => {
 
   const switchWorkspace = (workspace: Workspace) => {
     console.log('🔄 Switching workspace from:', currentWorkspace?.name, 'to:', workspace.name);
+    console.log('🔄 Workspace data:', workspace);
+    console.log('🔄 Available workspaces:', workspaces.map(w => ({ id: w.id, name: w.name, role: w.user_role })));
     
-    // Force immediate state update with a slight delay to ensure React processes the change
+    // Immediately clear current workspace and set loading state
     setCurrentWorkspace(null);
+    
+    // Set the new workspace after a brief delay to ensure React processes the change
     setTimeout(() => {
       setCurrentWorkspace(workspace);
-      console.log('✅ Workspace switch completed');
+      console.log('✅ Workspace switch completed to:', workspace.name);
     }, 10);
   };
 
