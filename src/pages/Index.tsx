@@ -81,15 +81,21 @@ const Index = () => {
 
       if (error) throw error;
 
-      // Get profiles for assigned users (though it should be current user)
+      // Get profiles for assigned users - handle failures gracefully
       const tasksWithProfiles = await Promise.all((data || []).map(async (task) => {
         if (task.assigned_to) {
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('username, full_name')
-            .eq('user_id', task.assigned_to)
-            .single();
-          return { ...task, profiles: profile };
+          try {
+            const { data: profile } = await supabase
+              .from('profiles')
+              .select('username, full_name')
+              .eq('user_id', task.assigned_to)
+              .single();
+            return { ...task, profiles: profile };
+          } catch (profileError) {
+            console.warn('Failed to fetch profile for user:', task.assigned_to, profileError);
+            // Return task without profile info if profile fetch fails
+            return { ...task, profiles: { username: 'Unknown', full_name: 'Unknown User' } };
+          }
         }
         return task;
       }));
