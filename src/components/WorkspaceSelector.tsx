@@ -111,7 +111,7 @@ export const WorkspaceSelector = () => {
         <DropdownMenuContent align="start" className="w-[200px]">
           <DropdownMenuLabel>Workspaces</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {workspaces.map((workspace) => (
+          {workspaces.length > 0 ? workspaces.map((workspace) => (
             <div key={workspace.id} className="flex items-center justify-between">
               <DropdownMenuItem
                 onClick={() => switchWorkspace(workspace)}
@@ -157,7 +157,11 @@ export const WorkspaceSelector = () => {
                 </AlertDialog>
               )}
             </div>
-          ))}
+          )) : (
+            <DropdownMenuItem disabled>
+              <span className="text-muted-foreground">No workspaces available</span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
             <DialogTrigger asChild>

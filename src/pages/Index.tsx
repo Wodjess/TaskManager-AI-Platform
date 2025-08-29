@@ -35,7 +35,7 @@ interface Task {
 
 const Index = () => {
   const { user, loading: authLoading, signOut } = useAuth();
-  const { currentWorkspace, loading: workspaceLoading, isWorkspaceAdmin } = useWorkspace();
+  const { currentWorkspace, workspaces, loading: workspaceLoading, isWorkspaceAdmin } = useWorkspace();
   const { isAdmin, loading: roleLoading } = useUserRole(currentWorkspace?.id);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [profile, setProfile] = useState<any>(null);
@@ -70,8 +70,20 @@ const Index = () => {
     // Store current workspace ID to prevent race conditions
     const currentWorkspaceId = currentWorkspace.id;
     
-    // Reset tasks to show loading state
+    // Always clear tasks first to prevent showing stale data
     setTasks([]);
+
+    // Check if user has access to this workspace
+    const userWorkspace = workspaces.find(w => w.id === currentWorkspaceId);
+    if (!userWorkspace) {
+      console.log('❌ User does not have access to workspace:', currentWorkspace.name);
+      toast({
+        variant: "destructive",
+        title: "Нет доступа",
+        description: `У вас нет доступа к рабочему пространству "${currentWorkspace.name}"`
+      });
+      return;
+    }
 
     try {
       let query = supabase
@@ -106,11 +118,13 @@ const Index = () => {
         return;
       }
 
+      console.log('📊 Raw tasks from database:', data?.length || 0);
+
       // Get profiles for assigned users - handle failures gracefully
       const tasksWithProfiles = await Promise.all((data || []).map(async (task) => {
         // Extra safety check - ensure task belongs to current workspace
         if (task.workspace_id !== currentWorkspaceId) {
-          console.warn('⚠️ Task from wrong workspace filtered out:', task.id);
+          console.warn('⚠️ Task from wrong workspace filtered out:', task.id, 'expected:', currentWorkspaceId, 'got:', task.workspace_id);
           return null;
         }
         
@@ -140,6 +154,10 @@ const Index = () => {
       if (currentWorkspace?.id === currentWorkspaceId) {
         setTasks(validTasks);
         console.log('✅ Tasks loaded for workspace:', currentWorkspace.name, 'Count:', validTasks.length);
+        
+        if (validTasks.length === 0) {
+          console.log('ℹ️ No tasks found in workspace:', currentWorkspace.name);
+        }
       }
     } catch (error) {
       console.error('Error fetching tasks:', error);
@@ -148,6 +166,8 @@ const Index = () => {
         title: "Ошибка",
         description: "Не удалось загрузить задачи"
       });
+      // Ensure tasks are cleared on error
+      setTasks([]);
     }
   };
 
