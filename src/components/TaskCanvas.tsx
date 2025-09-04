@@ -164,7 +164,7 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
   }
 
   return (
-    <div className="w-full h-96 border rounded-lg">
+    <div className="w-full h-64 border rounded-lg relative">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -174,6 +174,7 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         nodeTypes={nodeTypes}
         fitView
         attributionPosition="bottom-left"
+        style={{ pointerEvents: isEditable ? 'auto' : 'none' }}
       >
         <Background />
         <Controls />
@@ -246,7 +247,7 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
       </ReactFlow>
 
       {nodes.length === 0 && isEditable && (
-        <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">
+        <div className="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none bg-background/50 rounded-lg">
           <div className="text-center">
             <p>Canvas пуст</p>
             <p className="text-sm">Добавьте карточки для начала работы</p>
