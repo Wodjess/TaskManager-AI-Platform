@@ -34,7 +34,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
       if (part.startsWith('"') && part.endsWith('"') && part.length > 2) {
         const quotedText = part.slice(1, -1);
         return (
-          <span key={partIndex} className="bg-primary/20 text-primary px-2 py-1 rounded-md font-medium border border-primary/30">
+          <span key={partIndex} className="inline-block bg-primary/10 text-primary px-1.5 py-0.5 rounded font-medium mx-0.5 my-0.5">
             {quotedText}
           </span>
         );
@@ -82,7 +82,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
           if (line.trim().startsWith('~')) {
             const headingText = line.trim().slice(1).trim();
             return (
-              <h3 key={`${index}-${lineIndex}`} className="text-xl font-bold text-primary mt-6 mb-3 first:mt-2 border-b border-primary/30 pb-1">
+              <h3 key={`${index}-${lineIndex}`} className="text-lg font-semibold text-foreground mt-4 mb-2 first:mt-0">
                 {headingText}
               </h3>
             );
@@ -102,7 +102,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
             // It's a heading - flush current text group first
             if (currentTextGroup.length > 0) {
               groupedContent.push(
-                <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-foreground leading-relaxed">
+                <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
                   {parseQuotedText(currentTextGroup.join('\n'))}
                 </div>
               );
@@ -115,7 +115,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
         // Flush remaining text
         if (currentTextGroup.length > 0) {
           groupedContent.push(
-            <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-foreground leading-relaxed">
+            <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
               {parseQuotedText(currentTextGroup.join('\n'))}
             </div>
           );
