@@ -103,9 +103,9 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
   return (
     <Card className="w-full">
       <CardHeader className="pb-3">
-        <div className="flex items-start justify-between">
-          <div className="flex-1">
-            <CardTitle className="text-lg">{task.title}</CardTitle>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <CardTitle className="text-lg break-words">{task.title}</CardTitle>
             {task.description && (
               <div className="mt-3">
                 <TaskDescription description={task.description} />
@@ -122,73 +122,81 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
               </div>
             )}
           </div>
-          <Badge 
-            variant="outline" 
-            className={`ml-2 ${getStatusColor(task.status)}`}
-          >
-            <div className="flex items-center gap-1">
-              {getStatusIcon(task.status)}
-              {getStatusText(task.status)}
-            </div>
-          </Badge>
-          {isAdmin && (
-            <div className="flex ml-2 gap-1">
-              {onEditTask && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onEditTask(task)}
-                >
-                  <Edit className="w-4 h-4" />
-                </Button>
-              )}
-              {onDeleteTask && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => onDeleteTask(task)}
-                  className="text-destructive hover:text-destructive"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </Button>
-              )}
-            </div>
-          )}
+          
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 shrink-0">
+            <Badge 
+              variant="outline" 
+              className={`${getStatusColor(task.status)} whitespace-nowrap`}
+            >
+              <div className="flex items-center gap-1">
+                {getStatusIcon(task.status)}
+                {getStatusText(task.status)}
+              </div>
+            </Badge>
+            
+            {isAdmin && (
+              <div className="flex gap-1">
+                {onEditTask && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onEditTask(task)}
+                    className="shrink-0"
+                  >
+                    <Edit className="w-4 h-4" />
+                  </Button>
+                )}
+                {onDeleteTask && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onDeleteTask(task)}
+                    className="text-destructive hover:text-destructive shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </CardHeader>
       <CardContent className="pt-0">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-4 text-sm text-muted-foreground flex-wrap">
-            <div className="flex items-center gap-1">
-              <Calendar className="w-4 h-4" />
-              {new Date(task.created_at).toLocaleDateString('ru-RU')}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+            <div className="flex items-center gap-1 whitespace-nowrap">
+              <Calendar className="w-4 h-4 shrink-0" />
+              <span>{new Date(task.created_at).toLocaleDateString('ru-RU')}</span>
             </div>
-            <div className={`flex items-center gap-1 ${getPriorityColor(task.priority)}`}>
-              <AlertTriangle className="w-4 h-4" />
-              Приоритет: {task.priority} ({getPriorityText(task.priority)})
+            <div className={`flex items-center gap-1 whitespace-nowrap ${getPriorityColor(task.priority)}`}>
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Приоритет: {task.priority} ({getPriorityText(task.priority)})</span>
             </div>
             {task.deadline && (
-              <div className={`flex items-center gap-1 ${getDeadlineColor(task.deadline, task.status)}`}>
-                <CalendarDays className="w-4 h-4" />
-                До: {new Date(task.deadline).toLocaleDateString('ru-RU')}
-                {isOverdue(task.deadline) && task.status !== 'completed' && ' (просрочено)'}
+              <div className={`flex items-center gap-1 whitespace-nowrap ${getDeadlineColor(task.deadline, task.status)}`}>
+                <CalendarDays className="w-4 h-4 shrink-0" />
+                <span>
+                  До: {new Date(task.deadline).toLocaleDateString('ru-RU')}
+                  {isOverdue(task.deadline) && task.status !== 'completed' && ' (просрочено)'}
+                </span>
               </div>
             )}
             {showAssignee && task.profiles && (
-              <div className="flex items-center gap-1">
-                <User className="w-4 h-4" />
-                {task.profiles.username}
+              <div className="flex items-center gap-1 whitespace-nowrap">
+                <User className="w-4 h-4 shrink-0" />
+                <span>{task.profiles.username}</span>
               </div>
             )}
           </div>
           
           {canUpdateStatus && (
-            <div className="flex gap-2">
+            <div className="flex gap-2 shrink-0">
               {task.status === 'pending' && (
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => onStatusChange?.(task.id, 'in_progress')}
+                  className="whitespace-nowrap"
                 >
                   Начать
                 </Button>
@@ -197,6 +205,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
                 <Button
                   size="sm"
                   onClick={() => onStatusChange?.(task.id, 'completed')}
+                  className="whitespace-nowrap"
                 >
                   Завершить
                 </Button>
