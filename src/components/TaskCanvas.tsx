@@ -21,7 +21,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Plus, X, Edit } from 'lucide-react';
+import { Plus, X, Edit, ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 
 interface TaskCanvasProps {
@@ -37,46 +37,43 @@ interface NodeData {
 }
 
 // Компонент кастомной ноды
-const CustomNode = ({ data, selected }: { data: NodeData; selected: boolean }) => {
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
+const CustomNode = ({ data, selected, id }: { data: NodeData; selected: boolean; id: string }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
 
   return (
-    <>
-      <Card className={`min-w-48 shadow-lg cursor-pointer transition-all ${
-        selected ? 'ring-2 ring-primary' : ''
-      }`}>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm font-medium">{data.label}</CardTitle>
-        </CardHeader>
-        {data.description && (
-          <CardContent className="pt-0">
+    <Card className={`min-w-48 shadow-lg cursor-pointer transition-all bg-card border-border ${
+      selected ? 'ring-2 ring-primary' : ''
+    }`}>
+      <CardHeader className="pb-2">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-sm font-medium text-card-foreground">{data.label}</CardTitle>
+          {data.description && (
             <Button
               variant="ghost"
               size="sm"
-              className="p-0 h-auto text-muted-foreground hover:text-foreground"
-              onClick={() => setIsDialogOpen(true)}
+              className="p-1 h-auto"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsExpanded(!isExpanded);
+              }}
             >
-              Подробнее
+              {isExpanded ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
             </Button>
-          </CardContent>
-        )}
-      </Card>
-
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{data.label}</DialogTitle>
-          </DialogHeader>
-          {data.description && (
-            <div className="mt-4">
-              <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-                {data.description}
-              </p>
-            </div>
           )}
-        </DialogContent>
-      </Dialog>
-    </>
+        </div>
+      </CardHeader>
+      {data.description && isExpanded && (
+        <CardContent className="pt-0">
+          <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+            {data.description}
+          </p>
+        </CardContent>
+      )}
+    </Card>
   );
 };
 
@@ -114,7 +111,15 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
   const onConnect = useCallback(
     (params: Connection) => {
       if (!isEditable) return;
-      setEdges((eds) => addEdge(params, eds));
+      setEdges((eds) => addEdge({
+        ...params,
+        type: 'smoothstep',
+        style: { stroke: 'hsl(var(--primary))' },
+        markerEnd: {
+          type: 'arrowclosed',
+          color: 'hsl(var(--primary))',
+        },
+      }, eds));
     },
     [isEditable, setEdges]
   );
@@ -141,11 +146,13 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
     const newNode: Node = {
       id: `node-${Date.now()}`,
       type: 'custom',
-      position: { x: Math.random() * 300, y: Math.random() * 300 },
+      position: { x: Math.random() * 200 + 50, y: Math.random() * 150 + 50 },
       data: {
         label: newNodeLabel,
         description: newNodeDescription || undefined,
       },
+      sourcePosition: 'right' as any,
+      targetPosition: 'left' as any,
     };
 
     setNodes((nds) => [...nds, newNode]);
@@ -164,7 +171,54 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
   }
 
   return (
-    <div className="w-full h-64 border rounded-lg relative">
+    <div className="w-full h-64 border rounded-lg relative overflow-hidden bg-background">
+      <style dangerouslySetInnerHTML={{
+        __html: `
+          .react-flow__attribution {
+            display: none !important;
+          }
+          .react-flow__controls {
+            background: hsl(var(--card)) !important;
+            border: 1px solid hsl(var(--border)) !important;
+            border-radius: 8px !important;
+          }
+          .react-flow__controls-button {
+            background: hsl(var(--card)) !important;
+            color: hsl(var(--card-foreground)) !important;
+            border-bottom: 1px solid hsl(var(--border)) !important;
+          }
+          .react-flow__controls-button:hover {
+            background: hsl(var(--accent)) !important;
+          }
+          .react-flow__controls-button:last-child {
+            border-bottom: none !important;
+          }
+          .react-flow__minimap {
+            background: hsl(var(--card)) !important;
+            border: 1px solid hsl(var(--border)) !important;
+            border-radius: 8px !important;
+          }
+          .react-flow__minimap-mask {
+            fill: hsl(var(--primary) / 0.2) !important;
+            stroke: hsl(var(--primary)) !important;
+          }
+          .react-flow__minimap-node {
+            fill: hsl(var(--muted)) !important;
+            stroke: hsl(var(--muted-foreground)) !important;
+          }
+          .react-flow__edge-path {
+            stroke: hsl(var(--primary)) !important;
+          }
+          .react-flow__connection-path {
+            stroke: hsl(var(--primary)) !important;
+          }
+          .react-flow__handle {
+            background: hsl(var(--primary)) !important;
+            border: 2px solid hsl(var(--background)) !important;
+          }
+        `
+      }} />
+      
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -173,15 +227,26 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         onConnect={onConnect}
         nodeTypes={nodeTypes}
         fitView
-        attributionPosition="bottom-left"
         style={{ pointerEvents: isEditable ? 'auto' : 'none' }}
+        defaultEdgeOptions={{
+          type: 'smoothstep',
+          style: { stroke: 'hsl(var(--primary))' },
+          markerEnd: {
+            type: 'arrowclosed',
+            color: 'hsl(var(--primary))',
+          },
+        }}
       >
-        <Background />
-        <Controls />
-        <MiniMap />
+        <Background color="hsl(var(--muted-foreground))" />
+        <Controls showZoom={true} showFitView={true} showInteractive={false} />
+        <MiniMap 
+          style={{ width: 80, height: 60 }}
+          pannable 
+          zoomable
+        />
         
         {isEditable && (
-          <Panel position="top-right" className="space-x-2">
+          <Panel position="top-right" className="space-x-2 mr-24">
             <Dialog open={isAddNodeDialogOpen} onOpenChange={setIsAddNodeDialogOpen}>
               <DialogTrigger asChild>
                 <Button size="sm" variant="outline">
@@ -247,7 +312,7 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
       </ReactFlow>
 
       {nodes.length === 0 && isEditable && (
-        <div className="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none bg-background/50 rounded-lg">
+        <div className="absolute inset-0 flex items-center justify-center text-muted-foreground pointer-events-none bg-background/90 rounded-lg">
           <div className="text-center">
             <p>Canvas пуст</p>
             <p className="text-sm">Добавьте карточки для начала работы</p>
