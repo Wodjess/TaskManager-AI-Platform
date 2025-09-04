@@ -70,45 +70,25 @@ const Index = () => {
     if (!user) return;
     try {
       const {
-          data,
-          error
-        } = await supabase.from('tasks').select(`
-          *,
-          profiles (
-            username,
-            full_name
-          )
-        `).eq('assigned_to', user.id).order('priority', {
-        ascending: false
-      }).order('created_at', {
-        ascending: false
-      });
+        data,
+        error
+      } = await supabase.from('tasks').select('*')
+        .eq('assigned_to', user.id)
+        .order('priority', { ascending: false })
+        .order('created_at', { ascending: false });
+      
       if (error) throw error;
 
-      // Get profiles for assigned users (though it should be current user)
-      const tasksWithProfiles = await Promise.all((data || []).map(async task => {
-        if (task.assigned_to) {
-          const {
-            data: profile
-          } = await supabase.from('profiles').select('username, full_name').eq('user_id', task.assigned_to).single();
-          return {
-            ...task,
-            profiles: profile
-          };
-        }
-        return task;
-      }));
-      setTasks(tasksWithProfiles as Task[]);
+      setTasks(data as Task[]);
     } catch (error) {
-      console.error('Error fetching tasks:', error);
+      console.error('Error fetching user tasks:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось загрузить задачи"
+        description: "Не удалось загрузить задачи",
       });
     }
   };
-
   const getActiveTasks = () => {
     return tasks.filter(task => task.status !== 'completed');
   };

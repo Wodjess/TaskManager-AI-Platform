@@ -245,7 +245,8 @@ const AdminPanel = () => {
 
   const fetchTasks = async () => {
     try {
-      const { data, error } = await supabase
+      // Получаем все задачи
+      const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select(`
           id,
@@ -262,26 +263,43 @@ const AdminPanel = () => {
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
-      if (error) throw error;
+      if (tasksError) throw tasksError;
 
-      // Get profiles for assigned users
-      const tasksWithProfiles = await Promise.all(
-        (data || []).map(async (task) => {
-          if (task.assigned_to) {
-            const { data: profile } = await supabase
-              .from('profiles')
-              .select('username, full_name')
-              .eq('user_id', task.assigned_to)
-              .single();
-            
-            return {
-              ...task,
-              profiles: profile,
-            };
-          }
-          return task;
-        })
-      );
+      if (!tasksData || tasksData.length === 0) {
+        setTasks([]);
+        return;
+      }
+
+      // Получаем все уникальные ID назначенных пользователей
+      const assignedUserIds = [...new Set(tasksData
+        .map(task => task.assigned_to)
+        .filter(Boolean))] as string[];
+
+      // Если есть назначенные пользователи, получаем их профили одним запросом
+      const profilesMap: Record<string, { username: string; full_name: string }> = {};
+      
+      if (assignedUserIds.length > 0) {
+        const { data: profiles, error: profilesError } = await supabase
+          .from('profiles')
+          .select('user_id, username, full_name')
+          .in('user_id', assignedUserIds);
+
+        if (profilesError) throw profilesError;
+
+        // Создаем карту профилей для быстрого доступа
+        profiles?.forEach(profile => {
+          profilesMap[profile.user_id] = {
+            username: profile.username || 'Unknown',
+            full_name: profile.full_name || 'Unknown',
+          };
+        });
+      }
+
+      // Объединяем задачи с профилями
+      const tasksWithProfiles = tasksData.map(task => ({
+        ...task,
+        profiles: task.assigned_to ? profilesMap[task.assigned_to] : undefined,
+      }));
 
       setTasks(tasksWithProfiles as Task[]);
     } catch (error) {
