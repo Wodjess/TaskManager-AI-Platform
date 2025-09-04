@@ -252,7 +252,7 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         fitView
         nodesDraggable={isEditable}
         nodesConnectable={isEditable}
-        elementsSelectable={isEditable}
+        elementsSelectable={true}
         panOnDrag={true}
         zoomOnScroll={true}
         zoomOnPinch={true}
