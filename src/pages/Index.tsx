@@ -23,6 +23,8 @@ interface Task {
   deadline?: string;
   created_at: string;
   assigned_to?: string;
+  canvas_nodes?: any[];
+  canvas_edges?: any[];
   profiles?: {
     username: string;
     full_name: string;
@@ -68,17 +70,14 @@ const Index = () => {
     if (!user) return;
     try {
       const {
-        data,
-        error
-      } = await supabase.from('tasks').select(`
-          id,
-          title,
-          description,
-          status,
-          priority,
-          deadline,
-          created_at,
-          assigned_to
+          data,
+          error
+        } = await supabase.from('tasks').select(`
+          *,
+          profiles (
+            username,
+            full_name
+          )
         `).eq('assigned_to', user.id).order('priority', {
         ascending: false
       }).order('created_at', {

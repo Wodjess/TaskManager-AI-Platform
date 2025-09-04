@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
+import TaskCanvas from './TaskCanvas';
 
 interface User {
   id: string;
@@ -34,6 +35,8 @@ interface Task {
   deadline?: string;
   created_at: string;
   assigned_to?: string;
+  canvas_nodes?: any[];
+  canvas_edges?: any[];
   profiles?: {
     username: string;
     full_name: string;
@@ -57,6 +60,8 @@ const AdminPanel = () => {
   const [filterUser, setFilterUser] = useState('all');
   const [sortBy, setSortBy] = useState('priority');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [newTaskCanvas, setNewTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
+  const [editTaskCanvas, setEditTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -250,7 +255,9 @@ const AdminPanel = () => {
           priority,
           deadline,
           created_at,
-          assigned_to
+          assigned_to,
+          canvas_nodes,
+          canvas_edges
         `)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
@@ -312,6 +319,8 @@ const AdminPanel = () => {
           deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
+          canvas_nodes: newTaskCanvas.nodes.length > 0 ? newTaskCanvas.nodes : null,
+          canvas_edges: newTaskCanvas.edges.length > 0 ? newTaskCanvas.edges : null,
         });
 
       if (error) throw error;
@@ -322,6 +331,7 @@ const AdminPanel = () => {
       });
 
       setIsCreateDialogOpen(false);
+      setNewTaskCanvas({ nodes: [], edges: [] });
       fetchTasks();
       (e.target as HTMLFormElement).reset();
     } catch (error) {
@@ -359,6 +369,8 @@ const AdminPanel = () => {
           priority,
           deadline,
           assigned_to: assignedTo || null,
+          canvas_nodes: editTaskCanvas.nodes.length > 0 ? editTaskCanvas.nodes : null,
+          canvas_edges: editTaskCanvas.edges.length > 0 ? editTaskCanvas.edges : null,
         })
         .eq('id', editingTask.id);
 
@@ -371,6 +383,7 @@ const AdminPanel = () => {
 
       setIsEditDialogOpen(false);
       setEditingTask(null);
+      setEditTaskCanvas({ nodes: [], edges: [] });
       fetchTasks();
     } catch (error) {
       console.error('Error updating task:', error);
@@ -564,6 +577,17 @@ const AdminPanel = () => {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="space-y-2">
+                <Label>Canvas (необязательно)</Label>
+                <TaskCanvas
+                  canvasNodes={[]}
+                  canvasEdges={[]}
+                  isEditable={true}
+                  onCanvasChange={(nodes, edges) => {
+                    setNewTaskCanvas({ nodes, edges });
+                  }}
+                />
+              </div>
               <div className="flex justify-end gap-2">
                 <Button 
                   type="button" 
@@ -650,6 +674,17 @@ const AdminPanel = () => {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Canvas (необязательно)</Label>
+                  <TaskCanvas
+                    canvasNodes={editingTask.canvas_nodes || []}
+                    canvasEdges={editingTask.canvas_edges || []}
+                    isEditable={true}
+                    onCanvasChange={(nodes, edges) => {
+                      setEditTaskCanvas({ nodes, edges });
+                    }}
+                  />
                 </div>
                 <div className="flex justify-end gap-2">
                   <Button 
@@ -996,6 +1031,10 @@ const AdminPanel = () => {
                   isAdmin={true}
                   onEditTask={(task) => {
                     setEditingTask(task);
+                    setEditTaskCanvas({ 
+                      nodes: task.canvas_nodes || [], 
+                      edges: task.canvas_edges || [] 
+                    });
                     setIsEditDialogOpen(true);
                   }}
                   onDeleteTask={(task) => {
