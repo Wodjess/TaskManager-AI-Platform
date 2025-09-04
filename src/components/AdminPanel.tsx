@@ -512,7 +512,7 @@ const AdminPanel = () => {
               Создать задачу
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Создать новую задачу</DialogTitle>
               <DialogDescription>
@@ -606,7 +606,7 @@ const AdminPanel = () => {
 
         {/* Edit Task Dialog */}
         <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-          <DialogContent>
+          <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Редактировать задачу</DialogTitle>
               <DialogDescription>
