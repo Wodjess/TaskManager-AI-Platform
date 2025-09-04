@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2 } from 'lucide-react';
 import TaskDescription from './TaskDescription';
+import TaskCanvas from './TaskCanvas';
 
 interface Task {
   id: string;
@@ -13,6 +14,8 @@ interface Task {
   deadline?: string;
   created_at: string;
   assigned_to?: string;
+  canvas_nodes?: any[];
+  canvas_edges?: any[];
   profiles?: {
     username: string;
     full_name: string;
@@ -106,6 +109,16 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
             {task.description && (
               <div className="mt-3">
                 <TaskDescription description={task.description} />
+              </div>
+            )}
+            {(task.canvas_nodes && task.canvas_nodes.length > 0) && (
+              <div className="mt-4">
+                <h4 className="text-sm font-medium mb-2">Canvas</h4>
+                <TaskCanvas
+                  canvasNodes={task.canvas_nodes}
+                  canvasEdges={task.canvas_edges || []}
+                  isEditable={false}
+                />
               </div>
             )}
           </div>
