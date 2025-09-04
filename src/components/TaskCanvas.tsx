@@ -13,6 +13,8 @@ import {
   type EdgeChange,
   MiniMap,
   Panel,
+  Handle,
+  Position,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -41,39 +43,62 @@ const CustomNode = ({ data, selected, id }: { data: NodeData; selected: boolean;
   const [isExpanded, setIsExpanded] = useState(false);
 
   return (
-    <Card className={`min-w-48 shadow-lg cursor-pointer transition-all bg-card border-border ${
-      selected ? 'ring-2 ring-primary' : ''
-    }`}>
-      <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-sm font-medium text-card-foreground">{data.label}</CardTitle>
-          {data.description && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="p-1 h-auto"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsExpanded(!isExpanded);
-              }}
-            >
-              {isExpanded ? (
-                <ChevronUp className="w-3 h-3" />
-              ) : (
-                <ChevronDown className="w-3 h-3" />
-              )}
-            </Button>
-          )}
-        </div>
-      </CardHeader>
-      {data.description && isExpanded && (
-        <CardContent className="pt-0">
-          <p className="text-xs text-muted-foreground whitespace-pre-wrap">
-            {data.description}
-          </p>
-        </CardContent>
-      )}
-    </Card>
+    <>
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{
+          background: 'hsl(var(--primary))',
+          border: '2px solid hsl(var(--background))',
+          width: '8px',
+          height: '8px',
+        }}
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        style={{
+          background: 'hsl(var(--primary))',
+          border: '2px solid hsl(var(--background))',
+          width: '8px',
+          height: '8px',
+        }}
+      />
+      
+      <Card className={`min-w-48 shadow-lg cursor-pointer transition-all bg-card border-border ${
+        selected ? 'ring-2 ring-primary' : ''
+      }`}>
+        <CardHeader className="pb-2">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-sm font-medium text-card-foreground">{data.label}</CardTitle>
+            {data.description && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="p-1 h-auto"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsExpanded(!isExpanded);
+                }}
+              >
+                {isExpanded ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        {data.description && isExpanded && (
+          <CardContent className="pt-0">
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap">
+              {data.description}
+            </p>
+          </CardContent>
+        )}
+      </Card>
+    </>
   );
 };
 
@@ -151,8 +176,6 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         label: newNodeLabel,
         description: newNodeDescription || undefined,
       },
-      sourcePosition: 'right' as any,
-      targetPosition: 'left' as any,
     };
 
     setNodes((nds) => [...nds, newNode]);
@@ -227,7 +250,13 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         onConnect={onConnect}
         nodeTypes={nodeTypes}
         fitView
-        style={{ pointerEvents: isEditable ? 'auto' : 'none' }}
+        nodesDraggable={isEditable}
+        nodesConnectable={isEditable}
+        elementsSelectable={isEditable}
+        panOnDrag={true}
+        zoomOnScroll={true}
+        zoomOnPinch={true}
+        panOnScroll={false}
         defaultEdgeOptions={{
           type: 'smoothstep',
           style: { stroke: 'hsl(var(--primary))' },
@@ -239,11 +268,20 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
       >
         <Background color="hsl(var(--muted-foreground))" />
         <Controls showZoom={true} showFitView={true} showInteractive={false} />
-        <MiniMap 
-          style={{ width: 80, height: 60 }}
-          pannable 
-          zoomable
-        />
+        {!isEditable && (
+          <MiniMap 
+            style={{ width: 80, height: 60 }}
+            pannable 
+            zoomable
+          />
+        )}
+        {isEditable && (
+          <MiniMap 
+            style={{ width: 80, height: 60 }}
+            pannable 
+            zoomable
+          />
+        )}
         
         {isEditable && (
           <Panel position="top-right" className="space-x-2 mr-24">
