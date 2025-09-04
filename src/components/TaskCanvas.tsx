@@ -139,10 +139,10 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
       setEdges((eds) => addEdge({
         ...params,
         type: 'smoothstep',
-        style: { stroke: 'hsl(var(--primary))' },
+        style: { stroke: '#fbbf24' },
         markerEnd: {
           type: 'arrowclosed',
-          color: 'hsl(var(--primary))',
+          color: '#fbbf24',
         },
       }, eds));
     },
@@ -230,10 +230,10 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
             stroke: hsl(var(--muted-foreground)) !important;
           }
           .react-flow__edge-path {
-            stroke: hsl(var(--primary)) !important;
+            stroke: #fbbf24 !important;
           }
           .react-flow__connection-path {
-            stroke: hsl(var(--primary)) !important;
+            stroke: #fbbf24 !important;
           }
           .react-flow__handle {
             background: hsl(var(--primary)) !important;
@@ -259,10 +259,10 @@ const TaskCanvas: React.FC<TaskCanvasProps> = ({
         panOnScroll={false}
         defaultEdgeOptions={{
           type: 'smoothstep',
-          style: { stroke: 'hsl(var(--primary))' },
+          style: { stroke: '#fbbf24' },
           markerEnd: {
             type: 'arrowclosed',
-            color: 'hsl(var(--primary))',
+            color: '#fbbf24',
           },
         }}
       >
