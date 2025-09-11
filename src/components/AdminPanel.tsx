@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -441,6 +441,37 @@ const AdminPanel = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось удалить задачу",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleStatusChange = async (taskId: string, newStatus: string) => {
+    try {
+      setIsLoading(true);
+      const { error } = await supabase
+        .from('tasks')
+        .update({ 
+          status: newStatus,
+          completed_at: newStatus === 'completed' ? new Date().toISOString() : null
+        })
+        .eq('id', taskId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Статус изменен",
+        description: "Статус задачи успешно изменен",
+      });
+
+      await fetchTasks(); // Refresh tasks to update the view
+    } catch (error) {
+      console.error('Error updating task status:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось изменить статус задачи",
       });
     } finally {
       setIsLoading(false);
@@ -1095,71 +1126,110 @@ const AdminPanel = () => {
                   Нет выполненных задач
                 </p>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Задача</TableHead>
-                      <TableHead>Исполнитель</TableHead>
-                      <TableHead>Приоритет</TableHead>
-                      <TableHead>Дата создания</TableHead>
-                      <TableHead>Дедлайн</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {completedTasks.map((task) => (
-                      <TableRow key={task.id}>
-                        <TableCell>
-                          <div>
-                            <div className="font-medium">{task.title}</div>
-                            {task.description && (
-                              <div className="text-sm text-muted-foreground mt-1">
-                                {task.description.length > 100 
-                                  ? `${task.description.substring(0, 100)}...`
-                                  : task.description
-                                }
-                              </div>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          {task.profiles ? (
-                            <div>
-                              <div className="font-medium">{task.profiles.username}</div>
-                              <div className="text-sm text-muted-foreground">
-                                {task.profiles.full_name}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground">Не назначен</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={
-                            task.priority >= 8 ? 'destructive' : 
-                            task.priority >= 6 ? 'default' : 
-                            'secondary'
-                          }>
-                            {task.priority}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          {format(new Date(task.created_at), 'dd.MM.yyyy HH:mm')}
-                        </TableCell>
-                        <TableCell>
-                          {task.deadline ? (
-                            <span className={cn(
-                              new Date(task.deadline) < new Date() ? 'text-destructive' : 'text-muted-foreground'
-                            )}>
-                              {format(new Date(task.deadline), 'dd.MM.yyyy HH:mm')}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">Не установлен</span>
-                          )}
-                        </TableCell>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Задача</TableHead>
+                        <TableHead>Исполнитель</TableHead>
+                        <TableHead>Приоритет</TableHead>
+                        <TableHead>Дата создания</TableHead>
+                        <TableHead>Дедлайн</TableHead>
+                        <TableHead className="text-right">Действия</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {completedTasks.map((task) => (
+                        <TableRow key={task.id}>
+                          <TableCell>
+                            <div>
+                              <div className="font-medium">{task.title}</div>
+                              {task.description && (
+                                <div className="text-sm text-muted-foreground mt-1">
+                                  {task.description.length > 100 
+                                    ? `${task.description.substring(0, 100)}...`
+                                    : task.description
+                                  }
+                                </div>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {task.profiles ? (
+                              <div>
+                                <div className="font-medium">{task.profiles.username}</div>
+                                <div className="text-sm text-muted-foreground">
+                                  {task.profiles.full_name}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">Не назначен</span>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={
+                              task.priority >= 8 ? 'destructive' : 
+                              task.priority >= 6 ? 'default' : 
+                              'secondary'
+                            }>
+                              {task.priority}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            {format(new Date(task.created_at), 'dd.MM.yyyy HH:mm')}
+                          </TableCell>
+                          <TableCell>
+                            {task.deadline ? (
+                              <span className={cn(
+                                new Date(task.deadline) < new Date() ? 'text-destructive' : 'text-muted-foreground'
+                              )}>
+                                {format(new Date(task.deadline), 'dd.MM.yyyy HH:mm')}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">Не установлен</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleStatusChange(task.id, 'pending')}
+                                disabled={isLoading}
+                              >
+                                <RotateCcw className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setEditingTask(task);
+                                  setEditTaskCanvas({ 
+                                    nodes: task.canvas_nodes || [], 
+                                    edges: task.canvas_edges || [] 
+                                  });
+                                  setIsEditDialogOpen(true);
+                                }}
+                                disabled={isLoading}
+                              >
+                                <Edit className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setDeletingTask(task);
+                                  setIsDeleteDialogOpen(true);
+                                }}
+                                disabled={isLoading}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
               )}
             </CardContent>
           </CollapsibleContent>
