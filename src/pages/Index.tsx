@@ -14,6 +14,7 @@ import { format } from 'date-fns';
 import TaskCard from '@/components/TaskCard';
 import AdminPanel from '@/components/AdminPanel';
 import { LogOut, User, CheckCircle2, ChevronDown } from 'lucide-react';
+import logo from '@/assets/SwiftTask.png';
 interface Task {
   id: string;
   title: string;
@@ -154,8 +155,8 @@ const Index = () => {
         <header className="border-b bg-card">
           <div className="container mx-auto px-4 py-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <User className="w-6 h-6" />
+              <div className="flex items-center gap-3">
+                <img src={logo} alt="SwiftTask" className="h-8 w-auto" />
                 <span className="font-semibold">SwiftTask</span>
               </div>
               <Button variant="outline" onClick={signOut}>
@@ -174,10 +175,9 @@ const Index = () => {
       <header className="border-b bg-card">
         <div className="container mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <User className="w-6 h-6" />
+            <div className="flex items-center gap-3">
+              <img src={logo} alt="SwiftTask" className="h-8 w-auto" />
               <div>
-                <span className="font-semibold"></span>
                 {profile && <p className="text-base text-slate-100">
                     Добро пожаловать, {profile.username}!
                   </p>}
