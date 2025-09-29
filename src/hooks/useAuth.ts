@@ -56,7 +56,7 @@ export const useAuth = () => {
 
       toast({
         title: "Регистрация успешна",
-        description: "Добро пожаловать! Вы автоматически авторизованы",
+        description: "Проверьте email для подтверждения аккаунта",
       });
 
       return { error: null };
@@ -79,10 +79,13 @@ export const useAuth = () => {
       });
 
       if (error) {
+        const isEmailNotConfirmed = error.message.includes('Email not confirmed');
         toast({
           variant: "destructive",
           title: "Ошибка входа",
-          description: error.message,
+          description: isEmailNotConfirmed 
+            ? "Пожалуйста, подтвердите ваш email перед входом. Проверьте почту."
+            : error.message,
         });
         return { error };
       }
