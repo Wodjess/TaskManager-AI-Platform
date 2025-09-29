@@ -33,7 +33,7 @@ serve(async (req) => {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "o4-mini-2025-04-16",
+        model: "gpt-5-2025-08-07",
         messages: [
           {
             role: "system",
