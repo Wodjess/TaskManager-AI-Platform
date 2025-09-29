@@ -378,6 +378,10 @@ const AdminPanel = () => {
     const deadlineStr = formData.get('deadline') as string;
     const deadline = deadlineStr ? new Date(deadlineStr).toISOString() : null;
 
+    const wasAssigneeChanged = editingTask.assigned_to !== assignedTo;
+    const oldAssignee = editingTask.profiles?.username;
+    const newAssignee = users.find(u => u.id === assignedTo)?.username;
+
     try {
       const { error } = await supabase
         .from('tasks')
@@ -394,9 +398,20 @@ const AdminPanel = () => {
 
       if (error) throw error;
 
+      let toastMessage = "Задача успешно изменена";
+      if (wasAssigneeChanged) {
+        if (oldAssignee && newAssignee) {
+          toastMessage = `Задача переназначена с ${oldAssignee} на ${newAssignee}`;
+        } else if (newAssignee) {
+          toastMessage = `Задача назначена пользователю ${newAssignee}`;
+        } else if (oldAssignee) {
+          toastMessage = `Задача снята с пользователя ${oldAssignee}`;
+        }
+      }
+
       toast({
         title: "Задача обновлена",
-        description: "Задача успешно изменена",
+        description: toastMessage,
       });
 
       setIsEditDialogOpen(false);
