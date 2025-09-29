@@ -51,6 +51,7 @@ export type Database = {
           created_at: string
           deadline: string | null
           description: string | null
+          estimated_hours: number | null
           id: string
           priority: number
           status: string
@@ -66,6 +67,7 @@ export type Database = {
           created_at?: string
           deadline?: string | null
           description?: string | null
+          estimated_hours?: number | null
           id?: string
           priority?: number
           status?: string
@@ -81,6 +83,7 @@ export type Database = {
           created_at?: string
           deadline?: string | null
           description?: string | null
+          estimated_hours?: number | null
           id?: string
           priority?: number
           status?: string

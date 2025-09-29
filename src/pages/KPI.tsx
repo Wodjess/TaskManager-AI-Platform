@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
@@ -8,12 +9,21 @@ import { useToast } from '@/hooks/use-toast';
 import UserLayout from '@/components/UserLayout';
 import { TrendingUp, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
 
+interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  estimated_hours?: number;
+}
+
 interface TaskStats {
   total: number;
   completed: number;
   inProgress: number;
   pending: number;
   completionRate: number;
+  totalEstimatedHours: number;
 }
 
 const KPI = () => {
@@ -21,15 +31,17 @@ const KPI = () => {
   const { isAdmin, loading: roleLoading } = useUserRole();
   const { toast } = useToast();
   const [profile, setProfile] = useState<any>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
     total: 0,
     completed: 0,
     inProgress: 0,
     pending: 0,
     completionRate: 0,
+    totalEstimatedHours: 0,
   });
   const [loading, setLoading] = useState(true);
-
+  const [estimating, setEstimating] = useState(false);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -47,13 +59,6 @@ const KPI = () => {
     }
   };
 
-  useEffect(() => {
-    if (user && !isAdmin) {
-      fetchTaskStats();
-      fetchUserProfile();
-    }
-  }, [user, isAdmin]);
-
   const fetchTaskStats = async () => {
     if (!user) return;
     
@@ -61,16 +66,19 @@ const KPI = () => {
       setLoading(true);
       const { data, error } = await supabase
         .from('tasks')
-        .select('status')
+        .select('id, title, description, status, estimated_hours')
         .eq('assigned_to', user.id);
 
       if (error) throw error;
+
+      setTasks(data as Task[]);
 
       const total = data.length;
       const completed = data.filter(t => t.status === 'completed').length;
       const inProgress = data.filter(t => t.status === 'in_progress').length;
       const pending = data.filter(t => t.status === 'pending').length;
       const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+      const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
 
       setStats({
         total,
@@ -78,6 +86,7 @@ const KPI = () => {
         inProgress,
         pending,
         completionRate,
+        totalEstimatedHours,
       });
     } catch (error) {
       console.error('Error fetching task stats:', error);
@@ -91,6 +100,78 @@ const KPI = () => {
     }
   };
 
+  const estimateAllTasks = async () => {
+    if (!user) return;
+    
+    setEstimating(true);
+    const tasksToEstimate = tasks.filter(t => !t.estimated_hours);
+    
+    if (tasksToEstimate.length === 0) {
+      toast({
+        title: "Все задачи уже оценены",
+        description: "У всех задач уже есть AI-оценка времени выполнения",
+      });
+      setEstimating(false);
+      return;
+    }
+
+    toast({
+      title: "Начинаем оценку",
+      description: `Оцениваем ${tasksToEstimate.length} задач...`,
+    });
+
+    let successCount = 0;
+    let errorCount = 0;
+
+    for (const task of tasksToEstimate) {
+      try {
+        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
+          body: {
+            title: task.title,
+            description: task.description,
+            taskId: task.id
+          }
+        });
+
+        if (error) throw error;
+
+        // Update task in database
+        await supabase
+          .from('tasks')
+          .update({ estimated_hours: data.hours })
+          .eq('id', task.id);
+
+        successCount++;
+      } catch (error) {
+        console.error(`Error estimating task ${task.id}:`, error);
+        errorCount++;
+      }
+    }
+
+    setEstimating(false);
+
+    if (successCount > 0) {
+      toast({
+        title: "Оценка завершена",
+        description: `Успешно оценено задач: ${successCount}${errorCount > 0 ? `, ошибок: ${errorCount}` : ''}`,
+      });
+      // Refresh data
+      fetchTaskStats();
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Ошибка оценки",
+        description: "Не удалось оценить задачи. Попробуйте позже.",
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (user && !isAdmin) {
+      fetchTaskStats();
+      fetchUserProfile();
+    }
+  }, [user, isAdmin]);
 
   // Authentication redirect check
   if (!authLoading && !user) {
@@ -184,6 +265,63 @@ const KPI = () => {
             </CardContent>
           </Card>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>AI-оценка времени выполнения</CardTitle>
+            <CardDescription>
+              Используйте AI для оценки времени выполнения задач
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-muted-foreground">
+                  Всего часов на выполнение: <span className="font-bold text-lg text-foreground">{stats.totalEstimatedHours.toFixed(1)}</span>
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {tasks.filter(t => t.estimated_hours).length} из {tasks.length} задач оценено
+                </p>
+              </div>
+              <Button 
+                onClick={estimateAllTasks}
+                disabled={estimating || tasks.length === 0}
+              >
+                {estimating ? 'Оцениваем...' : 'Оценить задачи'}
+              </Button>
+            </div>
+
+            {tasks.length > 0 && (
+              <div className="space-y-2 mt-4">
+                <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
+                {tasks
+                  .filter(t => t.estimated_hours)
+                  .map(task => (
+                    <div 
+                      key={task.id}
+                      className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
+                    >
+                      <div className="flex-1">
+                        <p className="font-medium text-sm">{task.title}</p>
+                        {task.description && (
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {task.description.length > 50 
+                              ? `${task.description.substring(0, 50)}...`
+                              : task.description
+                            }
+                          </p>
+                        )}
+                      </div>
+                      <div className="ml-4 text-right">
+                        <p className="font-bold text-primary">{task.estimated_hours?.toFixed(1)} ч</p>
+                        <p className="text-xs text-muted-foreground">оценка AI</p>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader>
