@@ -6,7 +6,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
-import logo from '@/assets/SwiftTask.png';
 
 const Auth = () => {
   const { user, signIn, signUp } = useAuth();
@@ -47,10 +46,7 @@ const Auth = () => {
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
-          <div className="flex justify-center mb-4">
-            <img src={logo} alt="SwiftTask" className="h-16 w-auto" />
-          </div>
-          <CardTitle className="text-2xl">SwiftTask</CardTitle>
+          <CardTitle className="text-2xl">Task Manager</CardTitle>
           <CardDescription>
             Войдите в свой аккаунт или создайте новый
           </CardDescription>
