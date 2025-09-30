@@ -219,8 +219,8 @@ const AdminKPI = () => {
       // Sort by expected salary descending
       kpis.sort((a, b) => b.expectedSalary - a.expectedSalary);
       
-      // Filter out employees with zero salary (on vacation or sick leave)
-      const filteredKpis = kpis.filter(kpi => kpi.salary > 0);
+      // Filter out employees with zero salary or zero expected salary
+      const filteredKpis = kpis.filter(kpi => kpi.salary > 0 && kpi.expectedSalary > 0);
       setEmployeeKPIs(filteredKpis);
     } catch (error) {
       console.error('Error fetching employee KPIs:', error);
