@@ -58,6 +58,7 @@ const AdminPanel = () => {
   const [newPassword, setNewPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isUsersTableOpen, setIsUsersTableOpen] = useState(true);
+  const [isAllTasksOpen, setIsAllTasksOpen] = useState(true);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const [filterUser, setFilterUser] = useState('all');
   const [sortBy, setSortBy] = useState('priority');
@@ -1033,93 +1034,110 @@ const AdminPanel = () => {
 
       {/* Tasks List */}
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>Все задачи</CardTitle>
-              <CardDescription>
-                Список всех созданных задач с их статусами
-              </CardDescription>
-            </div>
-            <div className="flex items-center gap-4">
-              {/* Filters and Sorting */}
-              <div className="flex items-center gap-2">
-                <Filter className="h-4 w-4 text-muted-foreground" />
-                <Select value={filterUser} onValueChange={setFilterUser}>
-                  <SelectTrigger className="w-48">
-                    <SelectValue placeholder="Фильтр по пользователю" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Все пользователи</SelectItem>
-                    <SelectItem value="unassigned">Не назначенные</SelectItem>
-                    {users.map((user) => (
-                      <SelectItem key={user.id} value={user.id}>
-                        {user.username} ({user.full_name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+        <Collapsible open={isAllTasksOpen} onOpenChange={setIsAllTasksOpen}>
+          <CollapsibleTrigger asChild>
+            <CardHeader className="cursor-pointer hover:bg-muted/50 transition-colors">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Все задачи</CardTitle>
+                  <CardDescription>
+                    Список всех созданных задач с их статусами
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-4">
+                  {/* Filters and Sorting */}
+                  {isAllTasksOpen && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Filter className="h-4 w-4 text-muted-foreground" />
+                        <Select value={filterUser} onValueChange={setFilterUser}>
+                          <SelectTrigger className="w-48">
+                            <SelectValue placeholder="Фильтр по пользователю" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">Все пользователи</SelectItem>
+                            <SelectItem value="unassigned">Не назначенные</SelectItem>
+                            {users.map((user) => (
+                              <SelectItem key={user.id} value={user.id}>
+                                {user.username} ({user.full_name})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      
+                      <div className="flex items-center gap-2">
+                        <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
+                        <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
+                          <SelectTrigger className="w-40">
+                            <SelectValue placeholder="Сортировка" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="priority">По приоритету</SelectItem>
+                            <SelectItem value="created_at">По дате создания</SelectItem>
+                            <SelectItem value="deadline">По дедлайну</SelectItem>
+                            <SelectItem value="assignee">По исполнителю</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+                          }}
+                        >
+                          {sortOrder === 'asc' ? '↑' : '↓'}
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                  <ChevronDown className={cn(
+                    "w-5 h-5 transition-transform duration-200",
+                    isAllTasksOpen && "rotate-180"
+                  )} />
+                </div>
               </div>
-              
-              <div className="flex items-center gap-2">
-                <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
-                <Select value={sortBy} onValueChange={(value: any) => setSortBy(value)}>
-                  <SelectTrigger className="w-40">
-                    <SelectValue placeholder="Сортировка" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="priority">По приоритету</SelectItem>
-                    <SelectItem value="created_at">По дате создания</SelectItem>
-                    <SelectItem value="deadline">По дедлайну</SelectItem>
-                    <SelectItem value="assignee">По исполнителю</SelectItem>
-                  </SelectContent>
-                </Select>
-                
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
-                >
-                  {sortOrder === 'asc' ? '↑' : '↓'}
-                </Button>
+            </CardHeader>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <CardContent>
+              <div className="space-y-4">
+                {tasks.length === 0 ? (
+                  <p className="text-center text-muted-foreground py-8">
+                    Задач пока нет. Создайте первую задачу!
+                  </p>
+                ) : filteredAndSortedTasks.length === 0 ? (
+                  <p className="text-center text-muted-foreground py-8">
+                    Задачи не найдены с выбранными фильтрами.
+                  </p>
+                ) : (
+                  filteredAndSortedTasks.map((task) => (
+                    <TaskCard 
+                      key={task.id} 
+                      task={task} 
+                      showAssignee={true}
+                      isAdmin={true}
+                      onEditTask={(task) => {
+                        setEditingTask(task);
+                        setEditTaskCanvas({ 
+                          nodes: task.canvas_nodes || [], 
+                          edges: task.canvas_edges || [] 
+                        });
+                        setIsEditDialogOpen(true);
+                      }}
+                      onDeleteTask={(task) => {
+                        setDeletingTask(task);
+                        setIsDeleteDialogOpen(true);
+                      }}
+                    />
+                  ))
+                )}
               </div>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="space-y-4">
-            {tasks.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">
-                Задач пока нет. Создайте первую задачу!
-              </p>
-            ) : filteredAndSortedTasks.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8">
-                Задачи не найдены с выбранными фильтрами.
-              </p>
-            ) : (
-              filteredAndSortedTasks.map((task) => (
-                <TaskCard 
-                  key={task.id} 
-                  task={task} 
-                  showAssignee={true}
-                  isAdmin={true}
-                  onEditTask={(task) => {
-                    setEditingTask(task);
-                    setEditTaskCanvas({ 
-                      nodes: task.canvas_nodes || [], 
-                      edges: task.canvas_edges || [] 
-                    });
-                    setIsEditDialogOpen(true);
-                  }}
-                  onDeleteTask={(task) => {
-                    setDeletingTask(task);
-                    setIsDeleteDialogOpen(true);
-                  }}
-                />
-              ))
-            )}
-          </div>
-        </CardContent>
+            </CardContent>
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
 
       {/* Completed Tasks Table */}
