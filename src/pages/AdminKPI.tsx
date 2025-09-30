@@ -57,6 +57,8 @@ const AdminKPI = () => {
   });
   const [loading, setLoading] = useState(true);
   const [estimatingTaskId, setEstimatingTaskId] = useState<string | null>(null);
+  const [estimatingAll, setEstimatingAll] = useState(false);
+  const [estimationProgress, setEstimationProgress] = useState({ current: 0, total: 0 });
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>('');
 
@@ -174,6 +176,74 @@ const AdminKPI = () => {
     }
   };
 
+  const estimateAllTasks = async () => {
+    const tasksToEstimate = tasks.filter(t => !t.estimated_hours);
+    
+    if (tasksToEstimate.length === 0) {
+      toast({
+        title: "Все задачи оценены",
+        description: "У всех задач уже есть оценка времени выполнения",
+      });
+      return;
+    }
+
+    setEstimatingAll(true);
+    setEstimationProgress({ current: 0, total: tasksToEstimate.length });
+
+    toast({
+      title: "Начинаем массовую оценку",
+      description: `Оцениваем ${tasksToEstimate.length} задач...`,
+    });
+
+    let successCount = 0;
+    let errorCount = 0;
+
+    for (let i = 0; i < tasksToEstimate.length; i++) {
+      const task = tasksToEstimate[i];
+      setEstimationProgress({ current: i + 1, total: tasksToEstimate.length });
+      
+      try {
+        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
+          body: {
+            title: task.title,
+            description: task.description,
+            taskId: task.id
+          }
+        });
+
+        if (error) throw error;
+
+        // Update task in database
+        await supabase
+          .from('tasks')
+          .update({ estimated_hours: data.hours })
+          .eq('id', task.id);
+
+        successCount++;
+      } catch (error) {
+        console.error(`Error estimating task ${task.id}:`, error);
+        errorCount++;
+      }
+    }
+
+    setEstimatingAll(false);
+    setEstimationProgress({ current: 0, total: 0 });
+
+    if (successCount > 0) {
+      toast({
+        title: "Оценка завершена",
+        description: `Успешно оценено: ${successCount} задач${errorCount > 0 ? `, ошибок: ${errorCount}` : ''}`,
+      });
+      fetchTaskStats();
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Ошибка оценки",
+        description: "Не удалось оценить задачи. Попробуйте позже.",
+      });
+    }
+  };
+
   const startEditing = (task: Task) => {
     setEditingTaskId(task.id);
     setEditValue(task.estimated_hours?.toString() || '');
@@ -287,12 +357,31 @@ const AdminKPI = () => {
                 Управление оценками времени выполнения задач
               </p>
             </div>
-            <Button 
-              variant="outline" 
-              onClick={() => navigate('/')}
-            >
-              Вернуться к задачам
-            </Button>
+            <div className="flex gap-2">
+              <Button 
+                variant="default"
+                onClick={estimateAllTasks}
+                disabled={estimatingAll || tasks.filter(t => !t.estimated_hours).length === 0}
+              >
+                {estimatingAll ? (
+                  <>
+                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
+                    Оцениваем {estimationProgress.current}/{estimationProgress.total}...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4 mr-2" />
+                    Оценить все задачи
+                  </>
+                )}
+              </Button>
+              <Button 
+                variant="outline" 
+                onClick={() => navigate('/')}
+              >
+                Вернуться к задачам
+              </Button>
+            </div>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
@@ -469,7 +558,7 @@ const AdminKPI = () => {
                           size="sm"
                           variant="outline"
                           onClick={() => estimateTask(task)}
-                          disabled={estimatingTaskId === task.id}
+                          disabled={estimatingTaskId === task.id || estimatingAll}
                         >
                           {estimatingTaskId === task.id ? (
                             <>
