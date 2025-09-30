@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,6 +45,7 @@ interface Task {
 }
 
 const AdminPanel = () => {
+  const navigate = useNavigate();
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
@@ -572,7 +574,7 @@ const AdminPanel = () => {
         <div className="flex gap-2">
           <Button 
             variant="outline" 
-            onClick={() => window.location.href = '/admin/kpi'}
+            onClick={() => navigate('/admin/kpi')}
           >
             KPI и оценка задач
           </Button>
