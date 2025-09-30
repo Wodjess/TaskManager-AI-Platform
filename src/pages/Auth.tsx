@@ -42,9 +42,7 @@ const Auth = () => {
       <Card className="w-full max-w-md">
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Swift Task</CardTitle>
-          <CardDescription>
-            Войдите в свой аккаунт или создайте новый
-          </CardDescription>
+          <CardDescription>Войдите в свой аккаунт</CardDescription>
         </CardHeader>
         <CardContent>
           <Tabs defaultValue="signin" className="w-full">
