@@ -41,7 +41,6 @@ const KPI = () => {
     totalEstimatedHours: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [estimating, setEstimating] = useState(false);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -100,71 +99,6 @@ const KPI = () => {
     }
   };
 
-  const estimateAllTasks = async () => {
-    if (!user) return;
-    
-    setEstimating(true);
-    const tasksToEstimate = tasks.filter(t => !t.estimated_hours);
-    
-    if (tasksToEstimate.length === 0) {
-      toast({
-        title: "Все задачи уже оценены",
-        description: "У всех задач уже есть AI-оценка времени выполнения",
-      });
-      setEstimating(false);
-      return;
-    }
-
-    toast({
-      title: "Начинаем оценку",
-      description: `Оцениваем ${tasksToEstimate.length} задач...`,
-    });
-
-    let successCount = 0;
-    let errorCount = 0;
-
-    for (const task of tasksToEstimate) {
-      try {
-        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
-          body: {
-            title: task.title,
-            description: task.description,
-            taskId: task.id
-          }
-        });
-
-        if (error) throw error;
-
-        // Update task in database
-        await supabase
-          .from('tasks')
-          .update({ estimated_hours: data.hours })
-          .eq('id', task.id);
-
-        successCount++;
-      } catch (error) {
-        console.error(`Error estimating task ${task.id}:`, error);
-        errorCount++;
-      }
-    }
-
-    setEstimating(false);
-
-    if (successCount > 0) {
-      toast({
-        title: "Оценка завершена",
-        description: `Успешно оценено задач: ${successCount}${errorCount > 0 ? `, ошибок: ${errorCount}` : ''}`,
-      });
-      // Refresh data
-      fetchTaskStats();
-    } else {
-      toast({
-        variant: "destructive",
-        title: "Ошибка оценки",
-        description: "Не удалось оценить задачи. Попробуйте позже.",
-      });
-    }
-  };
 
   useEffect(() => {
     if (user && !isAdmin) {
@@ -268,30 +202,22 @@ const KPI = () => {
 
         <Card>
           <CardHeader>
-            <CardTitle>AI-оценка времени выполнения</CardTitle>
+            <CardTitle>Оценка времени выполнения</CardTitle>
             <CardDescription>
-              Используйте AI для оценки времени выполнения задач
+              Ваши задачи с оценкой времени выполнения
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground">
-                  Всего часов на выполнение: <span className="font-bold text-lg text-foreground">{stats.totalEstimatedHours.toFixed(1)}</span>
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  {tasks.filter(t => t.estimated_hours).length} из {tasks.length} задач оценено
-                </p>
-              </div>
-              <Button 
-                onClick={estimateAllTasks}
-                disabled={estimating || tasks.length === 0}
-              >
-                {estimating ? 'Оцениваем...' : 'Оценить задачи'}
-              </Button>
+            <div>
+              <p className="text-sm text-muted-foreground">
+                Всего часов на выполнение: <span className="font-bold text-lg text-foreground">{stats.totalEstimatedHours.toFixed(1)}</span>
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {tasks.filter(t => t.estimated_hours).length} из {tasks.length} задач оценено
+              </p>
             </div>
 
-            {tasks.length > 0 && (
+            {tasks.filter(t => t.estimated_hours).length > 0 ? (
               <div className="space-y-2 mt-4">
                 <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
                 {tasks
@@ -318,6 +244,11 @@ const KPI = () => {
                       </div>
                     </div>
                   ))}
+              </div>
+            ) : (
+              <div className="text-center py-8 text-muted-foreground">
+                <p>Пока нет задач с оценкой времени</p>
+                <p className="text-sm mt-1">Администратор может оценить ваши задачи</p>
               </div>
             )}
           </CardContent>
