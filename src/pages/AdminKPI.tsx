@@ -939,9 +939,19 @@ const AdminKPI = () => {
                                     </Button>
                                   </>
                                 ) : (
-                                  <span className="text-muted-foreground text-sm">
-                                    Не оценено
-                                  </span>
+                                  <>
+                                    <span className="text-muted-foreground text-sm mr-2">
+                                      Не оценено
+                                    </span>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => startEditing(task)}
+                                      title="Установить часы вручную"
+                                    >
+                                      <Edit2 className="h-4 w-4" />
+                                    </Button>
+                                  </>
                                 )}
                               </div>
                             )}
