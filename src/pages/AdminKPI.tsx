@@ -178,10 +178,10 @@ const AdminKPI = () => {
   };
 
   // Calculate final hours with overdue penalty and early completion bonus
-  const calculateFinalHours = (task: Task): number => {
+  const calculateFinalHours = (task: Task, multiplier: number): number => {
     if (!task.estimated_hours) return 0;
     
-    let hours = task.estimated_hours * hoursMultiplier;
+    let hours = task.estimated_hours * multiplier;
     
     // Apply bonus/penalty if task has deadline and completion time
     if (task.deadline && task.completed_at) {
@@ -244,7 +244,7 @@ const AdminKPI = () => {
         });
 
         const completedTasksCount = userTasks.length;
-        let totalHours = userTasks.reduce((sum, t) => sum + calculateFinalHours(t as Task), 0);
+        let totalHours = userTasks.reduce((sum, t) => sum + calculateFinalHours(t as Task, hoursMultiplier), 0);
         
         // Apply penalty and bonus percentages from profile
         const penaltyPercent = user.penalty_percentage || 0;
@@ -1454,7 +1454,7 @@ const AdminKPI = () => {
                   {employeeTasks.map((task) => {
                     const baseHours = task.estimated_hours || 0;
                     const withMultiplier = baseHours * hoursMultiplier;
-                    const finalHours = calculateFinalHours(task);
+                    const finalHours = calculateFinalHours(task, hoursMultiplier);
                     const hasOverduePenalty = task.deadline && task.completed_at && 
                       new Date(task.completed_at) > new Date(task.deadline);
                     
