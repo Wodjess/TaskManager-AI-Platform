@@ -713,7 +713,7 @@ const AdminKPI = () => {
       fetchUsers();
       fetchEmployeeKPIs();
     }
-  }, [user, isAdmin]);
+  }, [user, isAdmin, hoursMultiplier]);
 
   useEffect(() => {
     if (activeTab === 'employee-kpi') {
