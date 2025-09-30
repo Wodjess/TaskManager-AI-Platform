@@ -87,6 +87,9 @@ const AdminKPI = () => {
   const [salaryValue, setSalaryValue] = useState<string>('');
   const [employeeKPIs, setEmployeeKPIs] = useState<EmployeeKPI[]>([]);
   const [activeTab, setActiveTab] = useState<string>('tasks');
+  const [selectedEmployee, setSelectedEmployee] = useState<EmployeeKPI | null>(null);
+  const [employeeTasks, setEmployeeTasks] = useState<Task[]>([]);
+  const [employeeDetailsOpen, setEmployeeDetailsOpen] = useState(false);
 
   const fetchUsers = async () => {
     try {
@@ -172,6 +175,54 @@ const AdminKPI = () => {
         description: "Не удалось загрузить KPI сотрудников",
       });
     }
+  };
+
+  const fetchEmployeeTasks = async (userId: string) => {
+    try {
+      // Get current month start and end dates for filtering
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
+      const { data: tasksData, error } = await supabase
+        .from('tasks')
+        .select(`
+          id,
+          title,
+          description,
+          status,
+          estimated_hours,
+          assigned_to,
+          completed_at,
+          updated_at
+        `)
+        .eq('assigned_to', userId)
+        .eq('status', 'completed')
+        .order('completed_at', { ascending: false });
+
+      if (error) throw error;
+
+      // Filter by current month
+      const filteredTasks = (tasksData || []).filter(t => {
+        const taskDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
+        return taskDate >= monthStart && taskDate <= monthEnd;
+      });
+
+      setEmployeeTasks(filteredTasks as Task[]);
+    } catch (error) {
+      console.error('Error fetching employee tasks:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить задачи сотрудника",
+      });
+    }
+  };
+
+  const handleEmployeeClick = async (employee: EmployeeKPI) => {
+    setSelectedEmployee(employee);
+    setEmployeeDetailsOpen(true);
+    await fetchEmployeeTasks(employee.user_id);
   };
 
   const fetchTaskStats = async () => {
@@ -919,7 +970,11 @@ const AdminKPI = () => {
                         </TableRow>
                       ) : (
                         employeeKPIs.map((kpi) => (
-                          <TableRow key={kpi.user_id}>
+                          <TableRow 
+                            key={kpi.user_id} 
+                            className="cursor-pointer hover:bg-muted/50 transition-colors"
+                            onClick={() => handleEmployeeClick(kpi)}
+                          >
                             <TableCell>
                               <div className="flex items-center gap-2">
                                 <User className="h-4 w-4 text-muted-foreground" />
@@ -971,6 +1026,87 @@ const AdminKPI = () => {
           </Tabs>
         </div>
       </main>
+
+      {/* Employee Details Dialog */}
+      <Dialog open={employeeDetailsOpen} onOpenChange={setEmployeeDetailsOpen}>
+        <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Детали выполненных задач</DialogTitle>
+            <DialogDescription>
+              {selectedEmployee && (
+                <>
+                  Сотрудник: <strong>{selectedEmployee.username}</strong> | 
+                  Выполнено задач: <strong>{selectedEmployee.completedTasksCount}</strong> | 
+                  Всего часов: <strong>{selectedEmployee.totalHours.toFixed(1)}</strong>
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="mt-4">
+            {employeeTasks.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground">
+                Нет выполненных задач за этот месяц
+              </div>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Задача</TableHead>
+                    <TableHead className="text-right">Часы</TableHead>
+                    <TableHead className="text-right">С множителем</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {employeeTasks.map((task) => (
+                    <TableRow key={task.id}>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium">{task.title}</p>
+                          {task.description && (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              {task.description.length > 80 
+                                ? `${task.description.substring(0, 80)}...`
+                                : task.description
+                              }
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className="text-sm text-muted-foreground">
+                          {task.estimated_hours?.toFixed(1) || '0'} ч
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <span className="font-bold text-primary">
+                          {((task.estimated_hours || 0) * hoursMultiplier).toFixed(1)} ч
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+            <div className="mt-4 p-4 bg-muted/50 rounded-lg">
+              <div className="flex justify-between items-center">
+                <span className="text-sm font-medium">Итого часов с множителем:</span>
+                <span className="text-lg font-bold text-primary">
+                  {selectedEmployee?.totalHours.toFixed(1)} ч
+                </span>
+              </div>
+              <div className="flex justify-between items-center mt-2">
+                <span className="text-sm font-medium">Ожидаемая зарплата:</span>
+                <div className="flex items-center gap-2">
+                  <Coins className="h-5 w-5 text-green-500" />
+                  <span className="text-xl font-bold text-green-600">
+                    {selectedEmployee?.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
