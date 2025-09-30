@@ -7,7 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import UserLayout from '@/components/UserLayout';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, RussianRuble } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, RussianRuble, Shield } from 'lucide-react';
 interface Task {
   id: string;
   title: string;
@@ -205,7 +205,7 @@ const KPI = () => {
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
@@ -232,6 +232,21 @@ const KPI = () => {
               <div className="text-2xl font-bold">{stats.totalEstimatedHours.toFixed(1)} ч</div>
               <p className="text-xs text-muted-foreground">
                 С учетом бонусов и штрафов
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <CardTitle className="text-sm font-medium">
+                Балл Безопасности
+              </CardTitle>
+              <Shield className="h-4 w-4 text-purple-500" />
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{profile?.safety_score || 0}</div>
+              <p className="text-xs text-muted-foreground">
+                Обновляется каждый месяц
               </p>
             </CardContent>
           </Card>
