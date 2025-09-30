@@ -114,7 +114,18 @@ const KPI = () => {
       const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
       
       // Calculate total hours using calculateFinalHours for each task
-      const totalEstimatedHours = data.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
+      let totalEstimatedHours = data.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
+      
+      // Apply penalty and bonus percentages from profile
+      const penaltyPercent = profile?.penalty_percentage || 0;
+      const bonusPercent = profile?.bonus_percentage || 0;
+      
+      // Store hours before penalties/bonuses for display
+      const hoursBeforeAdjustments = totalEstimatedHours;
+      
+      // Apply penalty first, then bonus
+      totalEstimatedHours = totalEstimatedHours * (1 - penaltyPercent / 100);
+      totalEstimatedHours = totalEstimatedHours * (1 + bonusPercent / 100);
 
       // Calculate salary based on profile salary and hours
       const salary = profile?.salary || 0;
@@ -338,6 +349,29 @@ const KPI = () => {
                 <p className="text-xs text-muted-foreground">Всего часов</p>
                 <p className="text-lg font-semibold">{stats.totalEstimatedHours.toFixed(1)} ч</p>
               </div>
+              
+              {/* Show penalty and bonus if they exist */}
+              {(profile?.penalty_percentage > 0 || profile?.bonus_percentage > 0) && (
+                <div className="pt-2 space-y-2 border-t">
+                  {profile?.penalty_percentage > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-red-500">Штраф ({profile.penalty_percentage}%):</span>
+                      <span className="font-medium text-red-500">
+                        -{(stats.totalEstimatedHours / ((1 - profile.penalty_percentage / 100) * (1 + (profile.bonus_percentage || 0) / 100)) * profile.penalty_percentage / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                  {profile?.bonus_percentage > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-green-600">Награда (+{profile.bonus_percentage}%):</span>
+                      <span className="font-medium text-green-600">
+                        +{(stats.totalEstimatedHours / ((1 - (profile.penalty_percentage || 0) / 100) * (1 + profile.bonus_percentage / 100)) * (1 - (profile.penalty_percentage || 0) / 100) * profile.bonus_percentage / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+              
               <div className="pt-3 border-t">
                 <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
                 <p className="text-2xl font-bold text-green-600">
