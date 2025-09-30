@@ -569,104 +569,112 @@ const AdminPanel = () => {
           <h1 className="text-3xl font-bold">Административная панель</h1>
           <p className="text-muted-foreground">Управление задачами и пользователями</p>
         </div>
-        <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-          <DialogTrigger asChild>
-            <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
-              <Plus className="w-4 h-4 mr-2" />
-              Создать задачу
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Создать новую задачу</DialogTitle>
-              <DialogDescription>
-                Заполните информацию для создания новой задачи
-              </DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleCreateTask} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="title">Название задачи</Label>
-                <Input
-                  id="title"
-                  name="title"
-                  placeholder="Введите название задачи"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="description">Описание</Label>
-                <Textarea
-                  id="description"
-                  name="description"
-                  placeholder="Введите описание задачи (необязательно)"
-                  rows={3}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="priority">Приоритет (0-10)</Label>
-                <Select name="priority" defaultValue="5">
-                  <SelectTrigger>
-                    <SelectValue placeholder="Выберите приоритет" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((priority) => (
-                      <SelectItem key={priority} value={priority.toString()}>
-                        {priority} - {priority >= 8 ? 'Высокий' : priority >= 6 ? 'Средний' : priority >= 4 ? 'Низкий' : 'Очень низкий'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="deadline">Дедлайн</Label>
-                <Input
-                  id="deadline"
-                  name="deadline"
-                  type="datetime-local"
-                  placeholder="Выберите дедлайн (необязательно)"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="assignedTo">Назначить пользователю</Label>
-                <Select name="assignedTo">
-                  <SelectTrigger>
-                    <SelectValue placeholder="Выберите пользователя (необязательно)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {users.map((user) => (
-                      <SelectItem key={user.id} value={user.id}>
-                        {user.username} ({user.full_name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Canvas (необязательно)</Label>
-                <TaskCanvas
-                  canvasNodes={[]}
-                  canvasEdges={[]}
-                  isEditable={true}
-                  onCanvasChange={(nodes, edges) => {
-                    setNewTaskCanvas({ nodes, edges });
-                  }}
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  onClick={() => setIsCreateDialogOpen(false)}
-                >
-                  Отмена
-                </Button>
-                <Button type="submit" disabled={isLoading}>
-                  {isLoading ? 'Создание...' : 'Создать задачу'}
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <div className="flex gap-2">
+          <Button 
+            variant="outline" 
+            onClick={() => window.location.href = '/admin/kpi'}
+          >
+            KPI и оценка задач
+          </Button>
+          <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
+            <DialogTrigger asChild>
+              <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
+                <Plus className="w-4 h-4 mr-2" />
+                Создать задачу
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Создать новую задачу</DialogTitle>
+                <DialogDescription>
+                  Заполните информацию для создания новой задачи
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleCreateTask} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="title">Название задачи</Label>
+                  <Input
+                    id="title"
+                    name="title"
+                    placeholder="Введите название задачи"
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="description">Описание</Label>
+                  <Textarea
+                    id="description"
+                    name="description"
+                    placeholder="Введите описание задачи (необязательно)"
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="priority">Приоритет (0-10)</Label>
+                  <Select name="priority" defaultValue="5">
+                    <SelectTrigger>
+                      <SelectValue placeholder="Выберите приоритет" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((priority) => (
+                        <SelectItem key={priority} value={priority.toString()}>
+                          {priority} - {priority >= 8 ? 'Высокий' : priority >= 6 ? 'Средний' : priority >= 4 ? 'Низкий' : 'Очень низкий'}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="deadline">Дедлайн</Label>
+                  <Input
+                    id="deadline"
+                    name="deadline"
+                    type="datetime-local"
+                    placeholder="Выберите дедлайн (необязательно)"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="assignedTo">Назначить пользователю</Label>
+                  <Select name="assignedTo">
+                    <SelectTrigger>
+                      <SelectValue placeholder="Выберите пользователя (необязательно)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {users.map((user) => (
+                        <SelectItem key={user.id} value={user.id}>
+                          {user.username} ({user.full_name})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Canvas (необязательно)</Label>
+                  <TaskCanvas
+                    canvasNodes={[]}
+                    canvasEdges={[]}
+                    isEditable={true}
+                    onCanvasChange={(nodes, edges) => {
+                      setNewTaskCanvas({ nodes, edges });
+                    }}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button 
+                    type="button" 
+                    variant="outline" 
+                    onClick={() => setIsCreateDialogOpen(false)}
+                  >
+                    Отмена
+                  </Button>
+                  <Button type="submit" disabled={isLoading}>
+                    {isLoading ? 'Создание...' : 'Создать задачу'}
+                  </Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </div>
 
         {/* Edit Task Dialog */}
         <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>

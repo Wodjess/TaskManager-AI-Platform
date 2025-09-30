@@ -1,0 +1,478 @@
+import { useState, useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import { useUserRole } from '@/hooks/useUserRole';
+import { useToast } from '@/hooks/use-toast';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut } from 'lucide-react';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+
+interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  estimated_hours?: number;
+  assigned_to?: string;
+  profiles?: {
+    username?: string;
+  };
+}
+
+interface TaskStats {
+  total: number;
+  completed: number;
+  inProgress: number;
+  pending: number;
+  completionRate: number;
+  totalEstimatedHours: number;
+  estimatedTasks: number;
+}
+
+const AdminKPI = () => {
+  const { user, loading: authLoading, signOut } = useAuth();
+  const { isAdmin, loading: roleLoading } = useUserRole();
+  const { toast } = useToast();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [stats, setStats] = useState<TaskStats>({
+    total: 0,
+    completed: 0,
+    inProgress: 0,
+    pending: 0,
+    completionRate: 0,
+    totalEstimatedHours: 0,
+    estimatedTasks: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [estimatingTaskId, setEstimatingTaskId] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState<string>('');
+
+  const fetchTaskStats = async () => {
+    try {
+      setLoading(true);
+      const { data, error } = await supabase
+        .from('tasks')
+        .select(`
+          id, 
+          title, 
+          description, 
+          status, 
+          estimated_hours,
+          assigned_to,
+          profiles:assigned_to(username)
+        `)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      setTasks(data as Task[]);
+
+      const total = data.length;
+      const completed = data.filter(t => t.status === 'completed').length;
+      const inProgress = data.filter(t => t.status === 'in_progress').length;
+      const pending = data.filter(t => t.status === 'pending').length;
+      const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+      const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
+      const estimatedTasks = data.filter(t => t.estimated_hours).length;
+
+      setStats({
+        total,
+        completed,
+        inProgress,
+        pending,
+        completionRate,
+        totalEstimatedHours,
+        estimatedTasks,
+      });
+    } catch (error) {
+      console.error('Error fetching task stats:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить статистику",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const estimateTask = async (task: Task) => {
+    setEstimatingTaskId(task.id);
+    
+    try {
+      toast({
+        title: "Начинаем оценку",
+        description: `Оцениваем задачу "${task.title}"...`,
+      });
+
+      const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
+        body: {
+          title: task.title,
+          description: task.description,
+          taskId: task.id
+        }
+      });
+
+      if (error) throw error;
+
+      // Update task in database
+      const { error: updateError } = await supabase
+        .from('tasks')
+        .update({ estimated_hours: data.hours })
+        .eq('id', task.id);
+
+      if (updateError) throw updateError;
+
+      toast({
+        title: "Оценка завершена",
+        description: `Задача оценена: ${data.hours.toFixed(1)} часов`,
+      });
+
+      // Refresh data
+      fetchTaskStats();
+    } catch (error) {
+      console.error(`Error estimating task ${task.id}:`, error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка оценки",
+        description: "Не удалось оценить задачу. Попробуйте позже.",
+      });
+    } finally {
+      setEstimatingTaskId(null);
+    }
+  };
+
+  const startEditing = (task: Task) => {
+    setEditingTaskId(task.id);
+    setEditValue(task.estimated_hours?.toString() || '');
+  };
+
+  const cancelEditing = () => {
+    setEditingTaskId(null);
+    setEditValue('');
+  };
+
+  const saveEstimation = async (taskId: string) => {
+    const hours = parseFloat(editValue);
+    
+    if (isNaN(hours) || hours < 0) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Введите корректное число часов",
+      });
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .update({ estimated_hours: hours })
+        .eq('id', taskId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Оценка обновлена",
+        description: `Установлено ${hours.toFixed(1)} часов`,
+      });
+
+      setEditingTaskId(null);
+      setEditValue('');
+      fetchTaskStats();
+    } catch (error) {
+      console.error('Error updating estimation:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось обновить оценку",
+      });
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    const variants: Record<string, { variant: "default" | "secondary" | "destructive" | "outline", label: string }> = {
+      pending: { variant: "outline", label: "Ожидает" },
+      in_progress: { variant: "default", label: "В работе" },
+      completed: { variant: "secondary", label: "Выполнено" }
+    };
+    
+    const { variant, label } = variants[status] || variants.pending;
+    return <Badge variant={variant}>{label}</Badge>;
+  };
+
+  useEffect(() => {
+    if (user && isAdmin) {
+      fetchTaskStats();
+    }
+  }, [user, isAdmin]);
+
+  // Authentication redirect check
+  if (!authLoading && !user) {
+    return <Navigate to="/auth" replace />;
+  }
+
+  // Redirect non-admins to their KPI page
+  if (!roleLoading && !isAdmin) {
+    return <Navigate to="/kpi" replace />;
+  }
+
+  if (authLoading || roleLoading || loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Загрузка...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="border-b bg-card">
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <User className="w-6 h-6" />
+              <span className="font-semibold">SwiftTask - Панель администратора</span>
+            </div>
+            <Button variant="outline" onClick={signOut}>
+              <LogOut className="w-4 h-4 mr-2" />
+              Выйти
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <main className="container mx-auto px-4 py-8">
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="font-bold text-4xl text-slate-100">KPI и оценка задач</h1>
+              <p className="text-muted-foreground">
+                Управление оценками времени выполнения задач
+              </p>
+            </div>
+            <Button 
+              variant="outline" 
+              onClick={() => window.location.href = '/'}
+            >
+              Вернуться к задачам
+            </Button>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Всего задач
+                </CardTitle>
+                <TrendingUp className="h-4 w-4 text-muted-foreground" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.total}</div>
+                <p className="text-xs text-muted-foreground">
+                  В системе
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Выполнено
+                </CardTitle>
+                <CheckCircle2 className="h-4 w-4 text-green-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.completed}</div>
+                <p className="text-xs text-muted-foreground">
+                  Завершенных задач
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  В работе
+                </CardTitle>
+                <Clock className="h-4 w-4 text-blue-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.inProgress}</div>
+                <p className="text-xs text-muted-foreground">
+                  Активных задач
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Ожидают
+                </CardTitle>
+                <AlertCircle className="h-4 w-4 text-yellow-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.pending}</div>
+                <p className="text-xs text-muted-foreground">
+                  В очереди
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">
+                  Оценено AI
+                </CardTitle>
+                <Sparkles className="h-4 w-4 text-purple-500" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{stats.estimatedTasks}</div>
+                <p className="text-xs text-muted-foreground">
+                  {stats.totalEstimatedHours.toFixed(1)} часов
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Оценка задач</CardTitle>
+              <CardDescription>
+                Используйте AI для автоматической оценки или установите время вручную
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Задача</TableHead>
+                    <TableHead>Исполнитель</TableHead>
+                    <TableHead>Статус</TableHead>
+                    <TableHead className="text-right">Оценка (часы)</TableHead>
+                    <TableHead className="text-right">Действия</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {tasks.map((task) => (
+                    <TableRow key={task.id}>
+                      <TableCell>
+                        <div>
+                          <p className="font-medium">{task.title}</p>
+                          {task.description && (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              {task.description.length > 60 
+                                ? `${task.description.substring(0, 60)}...`
+                                : task.description
+                              }
+                            </p>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className="text-sm">
+                          {task.profiles?.username || 'Не назначен'}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        {getStatusBadge(task.status)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {editingTaskId === task.id ? (
+                          <div className="flex items-center justify-end gap-2">
+                            <Input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              value={editValue}
+                              onChange={(e) => setEditValue(e.target.value)}
+                              className="w-20 text-right"
+                              autoFocus
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => saveEstimation(task.id)}
+                            >
+                              <Save className="h-4 w-4 text-green-500" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={cancelEditing}
+                            >
+                              <X className="h-4 w-4 text-red-500" />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-end gap-2">
+                            {task.estimated_hours ? (
+                              <>
+                                <span className="font-bold text-primary">
+                                  {task.estimated_hours.toFixed(1)}
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => startEditing(task)}
+                                >
+                                  <Edit2 className="h-4 w-4" />
+                                </Button>
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground text-sm">
+                                Не оценено
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => estimateTask(task)}
+                          disabled={estimatingTaskId === task.id}
+                        >
+                          {estimatingTaskId === task.id ? (
+                            <>
+                              <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary mr-2" />
+                              Оцениваем...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-4 w-4 mr-2" />
+                              Оценить AI
+                            </>
+                          )}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </div>
+      </main>
+    </div>
+  );
+};
+
+export default AdminKPI;
