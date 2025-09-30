@@ -16,6 +16,7 @@ interface Task {
   estimated_hours?: number;
   deadline?: string;
   completed_at?: string;
+  updated_at?: string;
 }
 interface TaskStats {
   total: number;
@@ -107,16 +108,16 @@ const KPI = () => {
       const {
         data,
         error
-      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at').eq('assigned_to', user.id);
+      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at, updated_at').eq('assigned_to', user.id);
       if (error) throw error;
       
       // Filter only completed tasks from current month
       const completedTasksThisMonth = (data as Task[]).filter(t => {
         if (t.status !== 'completed') return false;
-        if (!t.completed_at) return false;
         
-        const completedDate = new Date(t.completed_at);
-        return completedDate >= monthStart && completedDate <= monthEnd;
+        // Use completed_at if available, otherwise use updated_at
+        const taskDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
+        return taskDate >= monthStart && taskDate <= monthEnd;
       });
       
       setTasks(completedTasksThisMonth);
