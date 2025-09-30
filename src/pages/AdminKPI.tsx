@@ -7,7 +7,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import {
   Table,
   TableBody,
@@ -61,6 +63,9 @@ const AdminKPI = () => {
   const [estimationProgress, setEstimationProgress] = useState({ current: 0, total: 0 });
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>('');
+  const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
+  const [tempMultiplier, setTempMultiplier] = useState<string>('1');
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const fetchTaskStats = async () => {
     try {
@@ -292,6 +297,27 @@ const AdminKPI = () => {
     }
   };
 
+  const saveSettings = () => {
+    const value = parseFloat(tempMultiplier);
+    if (isNaN(value) || value <= 0) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Введите корректное положительное число",
+      });
+      return;
+    }
+    
+    setHoursMultiplier(value);
+    localStorage.setItem('kpi-hours-multiplier', value.toString());
+    setSettingsOpen(false);
+    
+    toast({
+      title: "Настройки сохранены",
+      description: `Множитель часов: ${value}`,
+    });
+  };
+
   const getStatusBadge = (status: string) => {
     const variants: Record<string, { variant: "default" | "secondary" | "destructive" | "outline", label: string }> = {
       pending: { variant: "outline", label: "Ожидает" },
@@ -302,6 +328,18 @@ const AdminKPI = () => {
     const { variant, label } = variants[status] || variants.pending;
     return <Badge variant={variant}>{label}</Badge>;
   };
+
+  useEffect(() => {
+    // Load multiplier from localStorage
+    const savedMultiplier = localStorage.getItem('kpi-hours-multiplier');
+    if (savedMultiplier) {
+      const value = parseFloat(savedMultiplier);
+      if (!isNaN(value) && value > 0) {
+        setHoursMultiplier(value);
+        setTempMultiplier(savedMultiplier);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (user && isAdmin) {
@@ -358,6 +396,47 @@ const AdminKPI = () => {
               </p>
             </div>
             <div className="flex gap-2">
+              <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+                <DialogTrigger asChild>
+                  <Button variant="outline">
+                    <Settings className="h-4 w-4 mr-2" />
+                    Настройки
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Настройки KPI</DialogTitle>
+                    <DialogDescription>
+                      Настройте параметры отображения задач
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="space-y-4 py-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="multiplier">Множитель часов</Label>
+                      <Input
+                        id="multiplier"
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        value={tempMultiplier}
+                        onChange={(e) => setTempMultiplier(e.target.value)}
+                        placeholder="1.0"
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        Все часы в задачах будут умножены на это значение
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button variant="outline" onClick={() => setSettingsOpen(false)}>
+                      Отмена
+                    </Button>
+                    <Button onClick={saveSettings}>
+                      Сохранить
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
               <Button 
                 variant="default"
                 onClick={estimateAllTasks}
@@ -455,7 +534,7 @@ const AdminKPI = () => {
               <CardContent>
                 <div className="text-2xl font-bold">{stats.estimatedTasks}</div>
                 <p className="text-xs text-muted-foreground">
-                  {stats.totalEstimatedHours.toFixed(1)} часов
+                  {(stats.totalEstimatedHours * hoursMultiplier).toFixed(1)} часов
                 </p>
               </CardContent>
             </Card>
@@ -535,7 +614,7 @@ const AdminKPI = () => {
                             {task.estimated_hours ? (
                               <>
                                 <span className="font-bold text-primary">
-                                  {task.estimated_hours.toFixed(1)}
+                                  {(task.estimated_hours * hoursMultiplier).toFixed(1)}
                                 </span>
                                 <Button
                                   size="sm"
