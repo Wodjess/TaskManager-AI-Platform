@@ -7,7 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import UserLayout from '@/components/UserLayout';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, DollarSign } from 'lucide-react';
 
 interface Task {
   id: string;
@@ -24,6 +24,8 @@ interface TaskStats {
   pending: number;
   completionRate: number;
   totalEstimatedHours: number;
+  estimatedSalary: number;
+  hourlyRate: number;
 }
 
 const KPI = () => {
@@ -39,6 +41,8 @@ const KPI = () => {
     pending: 0,
     completionRate: 0,
     totalEstimatedHours: 0,
+    estimatedSalary: 0,
+    hourlyRate: 0,
   });
   const [loading, setLoading] = useState(true);
 
@@ -79,13 +83,24 @@ const KPI = () => {
       const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
       const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
 
+      // Get hourly rate from localStorage multiplier
+      const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
+      const adjustedHours = totalEstimatedHours * multiplier;
+
+      // Calculate salary based on profile salary and hours
+      const salary = profile?.salary || 0;
+      const hourlyRate = salary / 160;
+      const estimatedSalary = adjustedHours * hourlyRate;
+
       setStats({
         total,
         completed,
         inProgress,
         pending,
         completionRate,
-        totalEstimatedHours,
+        totalEstimatedHours: adjustedHours,
+        estimatedSalary,
+        hourlyRate,
       });
     } catch (error) {
       console.error('Error fetching task stats:', error);
@@ -102,10 +117,15 @@ const KPI = () => {
 
   useEffect(() => {
     if (user && !isAdmin) {
-      fetchTaskStats();
       fetchUserProfile();
     }
   }, [user, isAdmin]);
+
+  useEffect(() => {
+    if (user && !isAdmin && profile) {
+      fetchTaskStats();
+    }
+  }, [user, isAdmin, profile]);
 
   // Authentication redirect check
   if (!authLoading && !user) {
@@ -254,31 +274,69 @@ const KPI = () => {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Процент выполнения</CardTitle>
-            <CardDescription>
-              Отношение выполненных задач к общему количеству
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium">Выполнено задач</span>
-                <span className="text-2xl font-bold">{stats.completionRate}%</span>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Процент выполнения</CardTitle>
+              <CardDescription>
+                Отношение выполненных задач к общему количеству
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium">Выполнено задач</span>
+                  <span className="text-2xl font-bold">{stats.completionRate}%</span>
+                </div>
+                <div className="w-full bg-secondary rounded-full h-4 overflow-hidden">
+                  <div 
+                    className="h-full bg-primary transition-all duration-300"
+                    style={{ width: `${stats.completionRate}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {stats.completed} из {stats.total} задач выполнено
+                </p>
               </div>
-              <div className="w-full bg-secondary rounded-full h-4 overflow-hidden">
-                <div 
-                  className="h-full bg-primary transition-all duration-300"
-                  style={{ width: `${stats.completionRate}%` }}
-                />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <div>
+                <CardTitle>Расчёт зарплаты</CardTitle>
+                <CardDescription className="mt-1.5">
+                  На основе отработанных часов
+                </CardDescription>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {stats.completed} из {stats.total} задач выполнено
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+              <DollarSign className="h-5 w-5 text-green-500" />
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">Ставка в час</p>
+                <p className="text-lg font-bold">{stats.hourlyRate.toFixed(2)} ₽/ч</p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">Всего часов</p>
+                <p className="text-lg font-semibold">{stats.totalEstimatedHours.toFixed(1)} ч</p>
+              </div>
+              <div className="pt-3 border-t">
+                <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
+                <p className="text-2xl font-bold text-green-600">
+                  {stats.estimatedSalary.toLocaleString('ru-RU', { 
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2 
+                  })} ₽
+                </p>
+              </div>
+              {profile?.salary === 0 && (
+                <p className="text-xs text-yellow-600 mt-2">
+                  ⚠️ Администратор еще не установил вашу зарплату
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </UserLayout>
   );

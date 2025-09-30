@@ -32,6 +32,12 @@ interface Task {
   };
 }
 
+interface UserProfile {
+  user_id: string;
+  username: string;
+  salary: number;
+}
+
 interface TaskStats {
   total: number;
   completed: number;
@@ -66,6 +72,28 @@ const AdminKPI = () => {
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
   const [tempMultiplier, setTempMultiplier] = useState<string>('1');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [editingSalaryUserId, setEditingSalaryUserId] = useState<string | null>(null);
+  const [salaryValue, setSalaryValue] = useState<string>('');
+
+  const fetchUsers = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('user_id, username, salary')
+        .order('username');
+
+      if (error) throw error;
+      setUsers(data as UserProfile[]);
+    } catch (error) {
+      console.error('Error fetching users:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить пользователей",
+      });
+    }
+  };
 
   const fetchTaskStats = async () => {
     try {
@@ -297,6 +325,54 @@ const AdminKPI = () => {
     }
   };
 
+  const startEditingSalary = (user: UserProfile) => {
+    setEditingSalaryUserId(user.user_id);
+    setSalaryValue(user.salary?.toString() || '0');
+  };
+
+  const cancelEditingSalary = () => {
+    setEditingSalaryUserId(null);
+    setSalaryValue('');
+  };
+
+  const saveSalary = async (userId: string) => {
+    const salary = parseFloat(salaryValue);
+    
+    if (isNaN(salary) || salary < 0) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Введите корректное значение зарплаты",
+      });
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ salary })
+        .eq('user_id', userId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Зарплата обновлена",
+        description: `Установлено ${salary.toLocaleString('ru-RU')} руб/мес`,
+      });
+
+      setEditingSalaryUserId(null);
+      setSalaryValue('');
+      fetchUsers();
+    } catch (error) {
+      console.error('Error updating salary:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось обновить зарплату",
+      });
+    }
+  };
+
   const saveSettings = () => {
     const value = parseFloat(tempMultiplier);
     if (isNaN(value) || value <= 0) {
@@ -344,6 +420,7 @@ const AdminKPI = () => {
   useEffect(() => {
     if (user && isAdmin) {
       fetchTaskStats();
+      fetchUsers();
     }
   }, [user, isAdmin]);
 
@@ -410,7 +487,7 @@ const AdminKPI = () => {
                       Настройте параметры отображения задач
                     </DialogDescription>
                   </DialogHeader>
-                  <div className="space-y-4 py-4">
+                  <div className="space-y-6 py-4">
                     <div className="space-y-2">
                       <Label htmlFor="multiplier">Множитель часов</Label>
                       <Input
@@ -425,6 +502,66 @@ const AdminKPI = () => {
                       <p className="text-sm text-muted-foreground">
                         Все часы в задачах будут умножены на это значение
                       </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      <Label>Зарплаты сотрудников</Label>
+                      <p className="text-sm text-muted-foreground">
+                        Стоимость часа = ЗП / 160
+                      </p>
+                      <div className="space-y-2 max-h-[300px] overflow-y-auto">
+                        {users.map((user) => (
+                          <div key={user.user_id} className="flex items-center justify-between p-3 rounded-lg border">
+                            <div className="flex-1">
+                              <p className="font-medium text-sm">{user.username || 'Без имени'}</p>
+                              <p className="text-xs text-muted-foreground">
+                                Стоимость часа: {((user.salary || 0) / 160).toFixed(2)} руб/ч
+                              </p>
+                            </div>
+                            {editingSalaryUserId === user.user_id ? (
+                              <div className="flex items-center gap-2 ml-4">
+                                <Input
+                                  type="number"
+                                  step="1000"
+                                  min="0"
+                                  value={salaryValue}
+                                  onChange={(e) => setSalaryValue(e.target.value)}
+                                  className="w-32 text-right"
+                                  placeholder="руб/мес"
+                                  autoFocus
+                                />
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => saveSalary(user.user_id)}
+                                >
+                                  <Save className="h-4 w-4 text-green-500" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={cancelEditingSalary}
+                                >
+                                  <X className="h-4 w-4 text-red-500" />
+                                </Button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-2 ml-4">
+                                <span className="font-bold text-sm">
+                                  {(user.salary || 0).toLocaleString('ru-RU')} ₽
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => startEditingSalary(user)}
+                                >
+                                  <Edit2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                   <div className="flex justify-end gap-2">
