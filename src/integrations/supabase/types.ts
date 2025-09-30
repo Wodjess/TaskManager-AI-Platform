@@ -16,27 +16,33 @@ export type Database = {
     Tables: {
       profiles: {
         Row: {
+          bonus_percentage: number | null
           created_at: string
           full_name: string | null
           id: string
+          penalty_percentage: number | null
           salary: number | null
           updated_at: string
           user_id: string
           username: string | null
         }
         Insert: {
+          bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
           id?: string
+          penalty_percentage?: number | null
           salary?: number | null
           updated_at?: string
           user_id: string
           username?: string | null
         }
         Update: {
+          bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
           id?: string
+          penalty_percentage?: number | null
           salary?: number | null
           updated_at?: string
           user_id?: string
