@@ -7,7 +7,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import UserLayout from '@/components/UserLayout';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, DollarSign } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, RussianRuble } from 'lucide-react';
 interface Task {
   id: string;
   title: string;
@@ -299,7 +299,7 @@ const KPI = () => {
                   За {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
                 </CardDescription>
               </div>
-              <DollarSign className="h-5 w-5 text-green-500" />
+              <RussianRuble className="h-5 w-5 text-green-500" />
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="space-y-1">
