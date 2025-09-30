@@ -140,10 +140,10 @@ const AdminKPI = () => {
         const penalty = 0.05 * overdueHours;
         hours = hours * (1 - penalty);
       } else if (completedAt < deadline) {
-        // Apply early completion bonus: 0.5% per hour early, max 50%
+        // Apply early completion bonus: 0.5% per hour early, max 25%
         const earlyMs = deadline.getTime() - completedAt.getTime();
         const earlyHours = earlyMs / (1000 * 60 * 60);
-        const bonus = Math.min(0.005 * earlyHours, 0.5);
+        const bonus = Math.min(0.005 * earlyHours, 0.25);
         hours = hours * (1 + bonus);
       }
     }
