@@ -7,7 +7,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings, DollarSign } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import {
@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface Task {
   id: string;
@@ -36,6 +37,15 @@ interface UserProfile {
   user_id: string;
   username: string;
   salary: number;
+}
+
+interface EmployeeKPI {
+  user_id: string;
+  username: string;
+  salary: number;
+  completedTasksCount: number;
+  totalHours: number;
+  expectedSalary: number;
 }
 
 interface TaskStats {
@@ -75,6 +85,8 @@ const AdminKPI = () => {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [editingSalaryUserId, setEditingSalaryUserId] = useState<string | null>(null);
   const [salaryValue, setSalaryValue] = useState<string>('');
+  const [employeeKPIs, setEmployeeKPIs] = useState<EmployeeKPI[]>([]);
+  const [activeTab, setActiveTab] = useState<string>('tasks');
 
   const fetchUsers = async () => {
     try {
@@ -91,6 +103,62 @@ const AdminKPI = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить пользователей",
+      });
+    }
+  };
+
+  const fetchEmployeeKPIs = async () => {
+    try {
+      // Get current month start and end dates
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
+      // Fetch all completed tasks for this month
+      const { data: tasksData, error: tasksError } = await supabase
+        .from('tasks')
+        .select('assigned_to, estimated_hours, completed_at')
+        .eq('status', 'completed')
+        .gte('completed_at', monthStart.toISOString())
+        .lte('completed_at', monthEnd.toISOString())
+        .not('assigned_to', 'is', null);
+
+      if (tasksError) throw tasksError;
+
+      // Fetch all users with their salaries
+      const { data: usersData, error: usersError } = await supabase
+        .from('profiles')
+        .select('user_id, username, salary');
+
+      if (usersError) throw usersError;
+
+      // Calculate KPIs for each employee
+      const kpis: EmployeeKPI[] = (usersData || []).map(user => {
+        const userTasks = (tasksData || []).filter(t => t.assigned_to === user.user_id);
+        const completedTasksCount = userTasks.length;
+        const totalHours = userTasks.reduce((sum, t) => sum + ((t.estimated_hours || 0) * hoursMultiplier), 0);
+        const hourlyRate = (user.salary || 0) / 160;
+        const expectedSalary = totalHours * hourlyRate;
+
+        return {
+          user_id: user.user_id,
+          username: user.username || 'Без имени',
+          salary: user.salary || 0,
+          completedTasksCount,
+          totalHours,
+          expectedSalary,
+        };
+      });
+
+      // Sort by expected salary descending
+      kpis.sort((a, b) => b.expectedSalary - a.expectedSalary);
+      setEmployeeKPIs(kpis);
+    } catch (error) {
+      console.error('Error fetching employee KPIs:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить KPI сотрудников",
       });
     }
   };
@@ -421,8 +489,15 @@ const AdminKPI = () => {
     if (user && isAdmin) {
       fetchTaskStats();
       fetchUsers();
+      fetchEmployeeKPIs();
     }
   }, [user, isAdmin]);
+
+  useEffect(() => {
+    if (activeTab === 'employee-kpi') {
+      fetchEmployeeKPIs();
+    }
+  }, [activeTab, hoursMultiplier]);
 
   // Loading first to avoid premature redirects while role is resolving
   if (authLoading || roleLoading || loading) {
@@ -677,124 +752,212 @@ const AdminKPI = () => {
             </Card>
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Оценка задач</CardTitle>
-              <CardDescription>
-                Используйте AI для автоматической оценки или установите время вручную
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Задача</TableHead>
-                    <TableHead>Исполнитель</TableHead>
-                    <TableHead>Статус</TableHead>
-                    <TableHead className="text-right">Оценка (часы)</TableHead>
-                    <TableHead className="text-right">Действия</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {tasks.map((task) => (
-                    <TableRow key={task.id}>
-                      <TableCell>
-                        <div>
-                          <p className="font-medium">{task.title}</p>
-                          {task.description && (
-                            <p className="text-xs text-muted-foreground mt-1">
-                              {task.description.length > 60 
-                                ? `${task.description.substring(0, 60)}...`
-                                : task.description
-                              }
-                            </p>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <span className="text-sm">
-                          {task.profiles?.username || 'Не назначен'}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {getStatusBadge(task.status)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {editingTaskId === task.id ? (
-                          <div className="flex items-center justify-end gap-2">
-                            <Input
-                              type="number"
-                              step="0.5"
-                              min="0"
-                              value={editValue}
-                              onChange={(e) => setEditValue(e.target.value)}
-                              className="w-20 text-right"
-                              autoFocus
-                            />
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => saveEstimation(task.id)}
-                            >
-                              <Save className="h-4 w-4 text-green-500" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={cancelEditing}
-                            >
-                              <X className="h-4 w-4 text-red-500" />
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-end gap-2">
-                            {task.estimated_hours ? (
-                              <>
-                                <span className="font-bold text-primary">
-                                  {(task.estimated_hours * hoursMultiplier).toFixed(1)}
-                                </span>
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="grid w-full grid-cols-2 max-w-[400px]">
+              <TabsTrigger value="tasks">Оценка задач</TabsTrigger>
+              <TabsTrigger value="employee-kpi">KPI сотрудников</TabsTrigger>
+            </TabsList>
+            
+            <TabsContent value="tasks">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Оценка задач</CardTitle>
+                  <CardDescription>
+                    Используйте AI для автоматической оценки или установите время вручную
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Задача</TableHead>
+                        <TableHead>Исполнитель</TableHead>
+                        <TableHead>Статус</TableHead>
+                        <TableHead className="text-right">Оценка (часы)</TableHead>
+                        <TableHead className="text-right">Действия</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {tasks.map((task) => (
+                        <TableRow key={task.id}>
+                          <TableCell>
+                            <div>
+                              <p className="font-medium">{task.title}</p>
+                              {task.description && (
+                                <p className="text-xs text-muted-foreground mt-1">
+                                  {task.description.length > 60 
+                                    ? `${task.description.substring(0, 60)}...`
+                                    : task.description
+                                  }
+                                </p>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <span className="text-sm">
+                              {task.profiles?.username || 'Не назначен'}
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {getStatusBadge(task.status)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {editingTaskId === task.id ? (
+                              <div className="flex items-center justify-end gap-2">
+                                <Input
+                                  type="number"
+                                  step="0.5"
+                                  min="0"
+                                  value={editValue}
+                                  onChange={(e) => setEditValue(e.target.value)}
+                                  className="w-20 text-right"
+                                  autoFocus
+                                />
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() => startEditing(task)}
+                                  onClick={() => saveEstimation(task.id)}
                                 >
-                                  <Edit2 className="h-4 w-4" />
+                                  <Save className="h-4 w-4 text-green-500" />
                                 </Button>
-                              </>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={cancelEditing}
+                                >
+                                  <X className="h-4 w-4 text-red-500" />
+                                </Button>
+                              </div>
                             ) : (
-                              <span className="text-muted-foreground text-sm">
-                                Не оценено
-                              </span>
+                              <div className="flex items-center justify-end gap-2">
+                                {task.estimated_hours ? (
+                                  <>
+                                    <span className="font-bold text-primary">
+                                      {(task.estimated_hours * hoursMultiplier).toFixed(1)}
+                                    </span>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => startEditing(task)}
+                                    >
+                                      <Edit2 className="h-4 w-4" />
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <span className="text-muted-foreground text-sm">
+                                    Не оценено
+                                  </span>
+                                )}
+                              </div>
                             )}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => estimateTask(task)}
-                          disabled={estimatingTaskId === task.id || estimatingAll}
-                        >
-                          {estimatingTaskId === task.id ? (
-                            <>
-                              <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary mr-2" />
-                              Оцениваем...
-                            </>
-                          ) : (
-                            <>
-                              <Sparkles className="h-4 w-4 mr-2" />
-                              Оценить AI
-                            </>
-                          )}
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => estimateTask(task)}
+                              disabled={estimatingTaskId === task.id || estimatingAll}
+                            >
+                              {estimatingTaskId === task.id ? (
+                                <>
+                                  <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary mr-2" />
+                                  Оцениваем...
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="h-4 w-4 mr-2" />
+                                  Оценить AI
+                                </>
+                              )}
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="employee-kpi">
+              <Card>
+                <CardHeader>
+                  <CardTitle>KPI сотрудников</CardTitle>
+                  <CardDescription>
+                    Ожидаемые зарплаты сотрудников за текущий месяц
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Сотрудник</TableHead>
+                        <TableHead className="text-right">Базовая ЗП</TableHead>
+                        <TableHead className="text-right">Стоимость часа</TableHead>
+                        <TableHead className="text-right">Выполнено задач</TableHead>
+                        <TableHead className="text-right">Часов отработано</TableHead>
+                        <TableHead className="text-right">Ожидаемая ЗП</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {employeeKPIs.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} className="text-center text-muted-foreground">
+                            Нет данных о выполненных задачах за этот месяц
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        employeeKPIs.map((kpi) => (
+                          <TableRow key={kpi.user_id}>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <User className="h-4 w-4 text-muted-foreground" />
+                                <span className="font-medium">{kpi.username}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <span className="text-sm">
+                                {kpi.salary.toLocaleString('ru-RU')} ₽
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <span className="text-sm text-muted-foreground">
+                                {(kpi.salary / 160).toFixed(2)} ₽/ч
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Badge variant="secondary">
+                                {kpi.completedTasksCount}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <span className="font-medium">
+                                {kpi.totalHours.toFixed(1)} ч
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-2">
+                                <DollarSign className="h-4 w-4 text-green-500" />
+                                <span className="font-bold text-lg text-green-600">
+                                  {kpi.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                                </span>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                  <div className="mt-4 p-4 bg-muted/50 rounded-lg">
+                    <p className="text-sm text-muted-foreground">
+                      <strong>Примечание:</strong> Ожидаемая зарплата рассчитывается на основе выполненных задач за текущий месяц. 
+                      Формула: (Часы × Множитель {hoursMultiplier}) × (Базовая ЗП / 160 часов)
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
         </div>
       </main>
     </div>
