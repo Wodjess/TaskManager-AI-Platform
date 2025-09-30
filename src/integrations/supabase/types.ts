@@ -21,6 +21,8 @@ export type Database = {
           full_name: string | null
           id: string
           penalty_percentage: number | null
+          safety_score: number | null
+          safety_score_last_updated: string | null
           salary: number | null
           updated_at: string
           user_id: string
@@ -32,6 +34,8 @@ export type Database = {
           full_name?: string | null
           id?: string
           penalty_percentage?: number | null
+          safety_score?: number | null
+          safety_score_last_updated?: string | null
           salary?: number | null
           updated_at?: string
           user_id: string
@@ -43,6 +47,8 @@ export type Database = {
           full_name?: string | null
           id?: string
           penalty_percentage?: number | null
+          safety_score?: number | null
+          safety_score_last_updated?: string | null
           salary?: number | null
           updated_at?: string
           user_id?: string
@@ -136,6 +142,10 @@ export type Database = {
               _workspace_id?: string
             }
         Returns: boolean
+      }
+      increment_monthly_safety_scores: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
       }
       is_admin: {
         Args: { _user_id?: string }
