@@ -7,7 +7,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings, DollarSign } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings, Coins } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import {
@@ -948,7 +948,7 @@ const AdminKPI = () => {
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex items-center justify-end gap-2">
-                                <DollarSign className="h-4 w-4 text-green-500" />
+                                <Coins className="h-4 w-4 text-green-500" />
                                 <span className="font-bold text-lg text-green-600">
                                   {kpi.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
                                 </span>
