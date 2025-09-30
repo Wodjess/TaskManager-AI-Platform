@@ -14,6 +14,27 @@ export type Database = {
   }
   public: {
     Tables: {
+      kpi_settings: {
+        Row: {
+          created_at: string
+          hours_multiplier: number
+          id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          hours_multiplier?: number
+          id?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          hours_multiplier?: number
+          id?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           bonus_percentage: number | null

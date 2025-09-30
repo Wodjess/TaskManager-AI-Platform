@@ -53,6 +53,7 @@ const KPI = () => {
     hourlyRate: 0
   });
   const [loading, setLoading] = useState(true);
+  const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
@@ -64,6 +65,24 @@ const KPI = () => {
       setProfile(data);
     } catch (error) {
       console.error('Error fetching profile:', error);
+    }
+  };
+
+  const fetchSettings = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('kpi_settings')
+        .select('hours_multiplier')
+        .limit(1)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (data) {
+        setHoursMultiplier(data.hours_multiplier);
+      }
+    } catch (error) {
+      console.error('Error fetching settings:', error);
     }
   };
   
@@ -127,11 +146,8 @@ const KPI = () => {
       const pending = 0;
       const completionRate = 100;
 
-      // Get hourly rate from localStorage multiplier
-      const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
-      
-      // Calculate total hours using calculateFinalHours for each task
-      let totalEstimatedHours = completedTasksThisMonth.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
+      // Calculate total hours using calculateFinalHours for each task with multiplier from database
+      let totalEstimatedHours = completedTasksThisMonth.reduce((sum, t) => sum + calculateFinalHours(t as Task, hoursMultiplier), 0);
       
       // Apply penalty and bonus percentages from profile
       const penaltyPercent = profile?.penalty_percentage || 0;
@@ -172,13 +188,14 @@ const KPI = () => {
   useEffect(() => {
     if (user && !isAdmin) {
       fetchUserProfile();
+      fetchSettings();
     }
   }, [user, isAdmin]);
   useEffect(() => {
     if (user && !isAdmin && profile) {
       fetchTaskStats();
     }
-  }, [user, isAdmin, profile]);
+  }, [user, isAdmin, profile, hoursMultiplier]);
 
   // Authentication redirect check
   if (!authLoading && !user) {
@@ -272,11 +289,9 @@ const KPI = () => {
 
             {tasks.filter(t => t.estimated_hours).length > 0 ? <div className="space-y-2 mt-4">
                 <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
-                {(() => {
-              const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
-              return tasks.filter(t => t.estimated_hours).map(task => {
-                const estimatedHours = (task.estimated_hours || 0) * multiplier;
-                const finalHours = calculateFinalHours(task, multiplier);
+                {tasks.filter(t => t.estimated_hours).map(task => {
+                const estimatedHours = (task.estimated_hours || 0) * hoursMultiplier;
+                const finalHours = calculateFinalHours(task, hoursMultiplier);
                 const hasBonusPenalty = task.status === 'completed' && task.deadline && task.completed_at;
                 
                 return <div key={task.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
@@ -296,9 +311,8 @@ const KPI = () => {
                               <p className="font-bold text-primary">{estimatedHours.toFixed(1)} ч</p>
                             )}
                           </div>
-                        </div>;
-              });
-            })()}
+                         </div>;
+              })}
               </div> : <div className="text-center py-8 text-muted-foreground">
                 <p>Пока нет задач с оценкой времени</p>
                 <p className="text-sm mt-1">Администратор может оценить ваши задачи</p>

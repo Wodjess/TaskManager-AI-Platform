@@ -663,7 +663,27 @@ const AdminKPI = () => {
     }
   };
 
-  const saveSettings = () => {
+  const fetchSettings = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('kpi_settings')
+        .select('hours_multiplier')
+        .limit(1)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (data) {
+        const value = data.hours_multiplier;
+        setHoursMultiplier(value);
+        setTempMultiplier(value.toString());
+      }
+    } catch (error) {
+      console.error('Error fetching settings:', error);
+    }
+  };
+
+  const saveSettings = async () => {
     const value = parseFloat(tempMultiplier);
     if (isNaN(value) || value <= 0) {
       toast({
@@ -674,14 +694,46 @@ const AdminKPI = () => {
       return;
     }
     
-    setHoursMultiplier(value);
-    localStorage.setItem('kpi-hours-multiplier', value.toString());
-    setSettingsOpen(false);
-    
-    toast({
-      title: "Настройки сохранены",
-      description: `Множитель часов: ${value}`,
-    });
+    try {
+      // Get existing settings
+      const { data: existingSettings } = await supabase
+        .from('kpi_settings')
+        .select('id')
+        .limit(1)
+        .maybeSingle();
+
+      if (existingSettings) {
+        // Update existing
+        const { error } = await supabase
+          .from('kpi_settings')
+          .update({ hours_multiplier: value })
+          .eq('id', existingSettings.id);
+
+        if (error) throw error;
+      } else {
+        // Insert new
+        const { error } = await supabase
+          .from('kpi_settings')
+          .insert({ hours_multiplier: value });
+
+        if (error) throw error;
+      }
+
+      setHoursMultiplier(value);
+      setSettingsOpen(false);
+      
+      toast({
+        title: "Настройки сохранены",
+        description: `Множитель часов: ${value}`,
+      });
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось сохранить настройки",
+      });
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -696,15 +748,8 @@ const AdminKPI = () => {
   };
 
   useEffect(() => {
-    // Load multiplier from localStorage
-    const savedMultiplier = localStorage.getItem('kpi-hours-multiplier');
-    if (savedMultiplier) {
-      const value = parseFloat(savedMultiplier);
-      if (!isNaN(value) && value > 0) {
-        setHoursMultiplier(value);
-        setTempMultiplier(savedMultiplier);
-      }
-    }
+    // Load multiplier from database
+    fetchSettings();
   }, []);
 
   useEffect(() => {
