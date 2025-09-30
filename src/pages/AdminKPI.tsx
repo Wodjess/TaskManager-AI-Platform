@@ -109,21 +109,16 @@ const AdminKPI = () => {
 
   const fetchEmployeeKPIs = async () => {
     try {
-      // Get current month start and end dates
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-
-      // Fetch all completed tasks for this month
+      // Fetch all completed tasks (not filtering by date since completed_at might be null)
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
-        .select('assigned_to, estimated_hours, completed_at')
+        .select('assigned_to, estimated_hours, completed_at, updated_at')
         .eq('status', 'completed')
-        .gte('completed_at', monthStart.toISOString())
-        .lte('completed_at', monthEnd.toISOString())
         .not('assigned_to', 'is', null);
 
       if (tasksError) throw tasksError;
+
+      console.log('Completed tasks:', tasksData);
 
       // Fetch all users with their salaries
       const { data: usersData, error: usersError } = await supabase
@@ -132,13 +127,29 @@ const AdminKPI = () => {
 
       if (usersError) throw usersError;
 
+      // Get current month start and end dates for filtering
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+
       // Calculate KPIs for each employee
       const kpis: EmployeeKPI[] = (usersData || []).map(user => {
-        const userTasks = (tasksData || []).filter(t => t.assigned_to === user.user_id);
+        const userTasks = (tasksData || []).filter(t => {
+          if (t.assigned_to !== user.user_id) return false;
+          
+          // Use completed_at if available, otherwise use updated_at
+          const taskDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
+          
+          // Filter by current month
+          return taskDate >= monthStart && taskDate <= monthEnd;
+        });
+
         const completedTasksCount = userTasks.length;
         const totalHours = userTasks.reduce((sum, t) => sum + ((t.estimated_hours || 0) * hoursMultiplier), 0);
         const hourlyRate = (user.salary || 0) / 160;
         const expectedSalary = totalHours * hourlyRate;
+
+        console.log(`User ${user.username}: ${completedTasksCount} tasks, ${totalHours.toFixed(1)} hours, ${expectedSalary.toFixed(2)} RUB`);
 
         return {
           user_id: user.user_id,
