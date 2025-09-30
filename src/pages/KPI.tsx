@@ -240,30 +240,36 @@ const KPI = () => {
             {tasks.filter(t => t.estimated_hours).length > 0 ? (
               <div className="space-y-2 mt-4">
                 <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
-                {tasks
-                  .filter(t => t.estimated_hours)
-                  .map(task => (
-                    <div 
-                      key={task.id}
-                      className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                    >
-                      <div className="flex-1">
-                        <p className="font-medium text-sm">{task.title}</p>
-                        {task.description && (
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {task.description.length > 50 
-                              ? `${task.description.substring(0, 50)}...`
-                              : task.description
-                            }
-                          </p>
-                        )}
-                      </div>
-                      <div className="ml-4 text-right">
-                        <p className="font-bold text-primary">{task.estimated_hours?.toFixed(1)} ч</p>
-                        <p className="text-xs text-muted-foreground">оценка AI</p>
-                      </div>
-                    </div>
-                  ))}
+                {(() => {
+                  const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
+                  return tasks
+                    .filter(t => t.estimated_hours)
+                    .map(task => {
+                      const adjustedHours = (task.estimated_hours || 0) * multiplier;
+                      return (
+                        <div 
+                          key={task.id}
+                          className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
+                        >
+                          <div className="flex-1">
+                            <p className="font-medium text-sm">{task.title}</p>
+                            {task.description && (
+                              <p className="text-xs text-muted-foreground mt-1">
+                                {task.description.length > 50 
+                                  ? `${task.description.substring(0, 50)}...`
+                                  : task.description
+                                }
+                              </p>
+                            )}
+                          </div>
+                          <div className="ml-4 text-right">
+                            <p className="font-bold text-primary">{adjustedHours.toFixed(1)} ч</p>
+                            <p className="text-xs text-muted-foreground">x{multiplier}</p>
+                          </div>
+                        </div>
+                      );
+                    });
+                })()}
               </div>
             ) : (
               <div className="text-center py-8 text-muted-foreground">
