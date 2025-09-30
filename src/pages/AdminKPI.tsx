@@ -28,6 +28,9 @@ interface Task {
   status: 'pending' | 'in_progress' | 'completed';
   estimated_hours?: number;
   assigned_to?: string;
+  deadline?: string;
+  completed_at?: string;
+  updated_at?: string;
   profiles?: {
     username?: string;
   };
@@ -110,12 +113,34 @@ const AdminKPI = () => {
     }
   };
 
+  // Calculate final hours with overdue penalty
+  const calculateFinalHours = (task: Task): number => {
+    if (!task.estimated_hours) return 0;
+    
+    let hours = task.estimated_hours * hoursMultiplier;
+    
+    // Apply overdue penalty if task was completed after deadline
+    if (task.deadline && task.completed_at) {
+      const deadline = new Date(task.deadline);
+      const completedAt = new Date(task.completed_at);
+      
+      if (completedAt > deadline) {
+        const overdueMs = completedAt.getTime() - deadline.getTime();
+        const overdueHours = overdueMs / (1000 * 60 * 60);
+        const penalty = 0.05 * overdueHours; // 5% per overdue hour
+        hours = hours * (1 - penalty);
+      }
+    }
+    
+    return hours;
+  };
+
   const fetchEmployeeKPIs = async () => {
     try {
       // Fetch all completed tasks (not filtering by date since completed_at might be null)
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
-        .select('assigned_to, estimated_hours, completed_at, updated_at')
+        .select('assigned_to, estimated_hours, completed_at, updated_at, deadline')
         .eq('status', 'completed')
         .not('assigned_to', 'is', null);
 
@@ -148,7 +173,7 @@ const AdminKPI = () => {
         });
 
         const completedTasksCount = userTasks.length;
-        const totalHours = userTasks.reduce((sum, t) => sum + ((t.estimated_hours || 0) * hoursMultiplier), 0);
+        const totalHours = userTasks.reduce((sum, t) => sum + calculateFinalHours(t as Task), 0);
         const hourlyRate = (user.salary || 0) / 160;
         const expectedSalary = totalHours * hourlyRate;
 
@@ -194,7 +219,8 @@ const AdminKPI = () => {
           estimated_hours,
           assigned_to,
           completed_at,
-          updated_at
+          updated_at,
+          deadline
         `)
         .eq('assigned_to', userId)
         .eq('status', 'completed')
@@ -1014,10 +1040,13 @@ const AdminKPI = () => {
                       )}
                     </TableBody>
                   </Table>
-                  <div className="mt-4 p-4 bg-muted/50 rounded-lg">
+                  <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
                     <p className="text-sm text-muted-foreground">
                       <strong>Примечание:</strong> Ожидаемая зарплата рассчитывается на основе выполненных задач за текущий месяц. 
                       Формула: (Часы × Множитель {hoursMultiplier}) × (Базовая ЗП / 160 часов)
+                    </p>
+                    <p className="text-sm text-red-500">
+                      <strong>Штраф за просрочку:</strong> Если задача закрыта после дедлайна, часы уменьшаются на 5% за каждый просроченный час
                     </p>
                   </div>
                 </CardContent>
@@ -1054,36 +1083,56 @@ const AdminKPI = () => {
                     <TableHead>Задача</TableHead>
                     <TableHead className="text-right">Часы</TableHead>
                     <TableHead className="text-right">С множителем</TableHead>
+                    <TableHead className="text-right">Финальные часы</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {employeeTasks.map((task) => (
-                    <TableRow key={task.id}>
-                      <TableCell>
-                        <div>
-                          <p className="font-medium">{task.title}</p>
-                          {task.description && (
-                            <p className="text-xs text-muted-foreground mt-1">
-                              {task.description.length > 80 
-                                ? `${task.description.substring(0, 80)}...`
-                                : task.description
-                              }
-                            </p>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <span className="text-sm text-muted-foreground">
-                          {task.estimated_hours?.toFixed(1) || '0'} ч
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <span className="font-bold text-primary">
-                          {((task.estimated_hours || 0) * hoursMultiplier).toFixed(1)} ч
-                        </span>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {employeeTasks.map((task) => {
+                    const baseHours = task.estimated_hours || 0;
+                    const withMultiplier = baseHours * hoursMultiplier;
+                    const finalHours = calculateFinalHours(task);
+                    const hasOverduePenalty = task.deadline && task.completed_at && 
+                      new Date(task.completed_at) > new Date(task.deadline);
+                    
+                    return (
+                      <TableRow key={task.id}>
+                        <TableCell>
+                          <div>
+                            <p className="font-medium">{task.title}</p>
+                            {task.description && (
+                              <p className="text-xs text-muted-foreground mt-1">
+                                {task.description.length > 80 
+                                  ? `${task.description.substring(0, 80)}...`
+                                  : task.description
+                                }
+                              </p>
+                            )}
+                            {hasOverduePenalty && (
+                              <p className="text-xs text-red-500 mt-1 flex items-center gap-1">
+                                <AlertCircle className="h-3 w-3" />
+                                Просрочено ({((new Date(task.completed_at!).getTime() - new Date(task.deadline!).getTime()) / (1000 * 60 * 60)).toFixed(1)} ч)
+                              </p>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <span className="text-sm text-muted-foreground">
+                            {baseHours.toFixed(1)} ч
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <span className="text-sm">
+                            {withMultiplier.toFixed(1)} ч
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <span className={`font-bold ${finalHours < 0 ? 'text-red-500' : 'text-primary'}`}>
+                            {finalHours.toFixed(1)} ч
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}
