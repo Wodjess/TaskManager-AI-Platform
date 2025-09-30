@@ -313,8 +313,8 @@ const KPI = () => {
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="space-y-1">
-                <p className="text-xs text-muted-foreground">Ставка в час</p>
-                <p className="text-lg font-bold">{stats.hourlyRate.toFixed(2)} ₽/ч</p>
+                <p className="text-xs text-muted-foreground">Выполнено задач</p>
+                <p className="text-lg font-bold">{stats.completed}</p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs text-muted-foreground">Всего часов</p>
