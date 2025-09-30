@@ -11,23 +11,51 @@ import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
 
+const DomainGuard = ({ children }: { children: React.ReactNode }) => {
+  const hostname = window.location.hostname;
+  
+  // Блокируем доступ через lovable.app
+  if (hostname.includes('lovable.app')) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="text-center space-y-4 p-8">
+          <h1 className="text-4xl font-bold text-foreground">Доступ ограничен</h1>
+          <p className="text-muted-foreground">
+            Пожалуйста, используйте официальный домен:{" "}
+            <a 
+              href="https://SwiftTask.ru" 
+              className="text-primary hover:underline font-semibold"
+            >
+              SwiftTask.ru
+            </a>
+          </p>
+        </div>
+      </div>
+    );
+  }
+  
+  return <>{children}</>;
+};
+
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Index />} />
-          <Route path="/kpi" element={<KPI />} />
-          <Route path="/admin/kpi" element={<AdminKPI />} />
-          <Route path="/auth" element={<Auth />} />
-          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </BrowserRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+  <DomainGuard>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Index />} />
+            <Route path="/kpi" element={<KPI />} />
+            <Route path="/admin/kpi" element={<AdminKPI />} />
+            <Route path="/auth" element={<Auth />} />
+            {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </BrowserRouter>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </DomainGuard>
 );
 
 export default App;
