@@ -15,7 +15,7 @@ const DomainGuard = ({ children }: { children: React.ReactNode }) => {
   const hostname = window.location.hostname;
   
   // Блокируем доступ через lovable.app
-  if (hostname.includes('')) {
+  if (hostname.includes('dfwrfgwrfwer.ru')) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center space-y-4 p-8">
