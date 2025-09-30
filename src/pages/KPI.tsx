@@ -14,6 +14,8 @@ interface Task {
   description?: string;
   status: 'pending' | 'in_progress' | 'completed';
   estimated_hours?: number;
+  deadline?: string;
+  completed_at?: string;
 }
 interface TaskStats {
   total: number;
@@ -63,6 +65,35 @@ const KPI = () => {
       console.error('Error fetching profile:', error);
     }
   };
+  
+  // Calculate final hours with overdue penalty and early completion bonus
+  const calculateFinalHours = (task: Task, hoursMultiplier: number): number => {
+    if (!task.estimated_hours) return 0;
+    
+    let hours = task.estimated_hours * hoursMultiplier;
+    
+    // Apply bonus/penalty if task has deadline and completion time
+    if (task.deadline && task.completed_at && task.status === 'completed') {
+      const deadline = new Date(task.deadline);
+      const completedAt = new Date(task.completed_at);
+      
+      if (completedAt > deadline) {
+        // Apply overdue penalty: 5% per overdue hour
+        const overdueMs = completedAt.getTime() - deadline.getTime();
+        const overdueHours = overdueMs / (1000 * 60 * 60);
+        const penalty = 0.05 * overdueHours;
+        hours = hours * (1 - penalty);
+      } else if (completedAt < deadline) {
+        // Apply early completion bonus: 0.5% per hour early, max 50%
+        const earlyMs = deadline.getTime() - completedAt.getTime();
+        const earlyHours = earlyMs / (1000 * 60 * 60);
+        const bonus = Math.min(0.005 * earlyHours, 0.5);
+        hours = hours * (1 + bonus);
+      }
+    }
+    
+    return hours;
+  };
   const fetchTaskStats = async () => {
     if (!user) return;
     try {
@@ -70,7 +101,7 @@ const KPI = () => {
       const {
         data,
         error
-      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours').eq('assigned_to', user.id);
+      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at').eq('assigned_to', user.id);
       if (error) throw error;
       setTasks(data as Task[]);
       const total = data.length;
@@ -78,23 +109,24 @@ const KPI = () => {
       const inProgress = data.filter(t => t.status === 'in_progress').length;
       const pending = data.filter(t => t.status === 'pending').length;
       const completionRate = total > 0 ? Math.round(completed / total * 100) : 0;
-      const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
 
       // Get hourly rate from localStorage multiplier
       const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
-      const adjustedHours = totalEstimatedHours * multiplier;
+      
+      // Calculate total hours using calculateFinalHours for each task
+      const totalEstimatedHours = data.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
 
       // Calculate salary based on profile salary and hours
       const salary = profile?.salary || 0;
       const hourlyRate = salary / 160;
-      const estimatedSalary = adjustedHours * hourlyRate;
+      const estimatedSalary = totalEstimatedHours * hourlyRate;
       setStats({
         total,
         completed,
         inProgress,
         pending,
         completionRate,
-        totalEstimatedHours: adjustedHours,
+        totalEstimatedHours,
         estimatedSalary,
         hourlyRate
       });
@@ -230,7 +262,10 @@ const KPI = () => {
                 {(() => {
               const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
               return tasks.filter(t => t.estimated_hours).map(task => {
-                const adjustedHours = (task.estimated_hours || 0) * multiplier;
+                const estimatedHours = (task.estimated_hours || 0) * multiplier;
+                const finalHours = calculateFinalHours(task, multiplier);
+                const hasBonusPenalty = task.status === 'completed' && task.deadline && task.completed_at;
+                
                 return <div key={task.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                           <div className="flex-1">
                             <p className="font-medium text-sm">{task.title}</p>
@@ -239,8 +274,14 @@ const KPI = () => {
                               </p>}
                           </div>
                           <div className="ml-4 text-right">
-                            <p className="font-bold text-primary">{adjustedHours.toFixed(1)} ч</p>
-                            
+                            {hasBonusPenalty ? (
+                              <>
+                                <p className="text-xs text-muted-foreground line-through">{estimatedHours.toFixed(1)} ч</p>
+                                <p className="font-bold text-primary">{finalHours.toFixed(1)} ч</p>
+                              </>
+                            ) : (
+                              <p className="font-bold text-primary">{estimatedHours.toFixed(1)} ч</p>
+                            )}
                           </div>
                         </div>;
               });
