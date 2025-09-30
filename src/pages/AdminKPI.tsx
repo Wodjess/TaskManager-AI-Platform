@@ -63,30 +63,49 @@ const AdminKPI = () => {
   const fetchTaskStats = async () => {
     try {
       setLoading(true);
-      const { data, error } = await supabase
+      const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select(`
-          id, 
-          title, 
-          description, 
-          status, 
+          id,
+          title,
+          description,
+          status,
           estimated_hours,
           assigned_to,
-          profiles:assigned_to(username)
+          created_at
         `)
         .order('created_at', { ascending: false });
 
-      if (error) throw error;
+      if (tasksError) throw tasksError;
 
-      setTasks(data as Task[]);
+      const assignedUserIds = Array.from(
+        new Set((tasksData || []).map(t => t.assigned_to).filter(Boolean) as string[])
+      );
 
-      const total = data.length;
-      const completed = data.filter(t => t.status === 'completed').length;
-      const inProgress = data.filter(t => t.status === 'in_progress').length;
-      const pending = data.filter(t => t.status === 'pending').length;
+      const profilesMap: Record<string, { username?: string }> = {};
+      if (assignedUserIds.length > 0) {
+        const { data: profiles, error: profilesError } = await supabase
+          .from('profiles')
+          .select('user_id, username')
+          .in('user_id', assignedUserIds);
+        if (profilesError) throw profilesError;
+        profiles?.forEach(p => { profilesMap[p.user_id] = { username: p.username || 'Unknown' }; });
+      }
+
+      const tasksWithProfiles = (tasksData || []).map(t => ({
+        ...t,
+        profiles: t.assigned_to ? profilesMap[t.assigned_to] : undefined,
+      }));
+
+      setTasks(tasksWithProfiles as Task[]);
+
+      const total = tasksWithProfiles.length;
+      const completed = tasksWithProfiles.filter(t => t.status === 'completed').length;
+      const inProgress = tasksWithProfiles.filter(t => t.status === 'in_progress').length;
+      const pending = tasksWithProfiles.filter(t => t.status === 'pending').length;
       const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
-      const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
-      const estimatedTasks = data.filter(t => t.estimated_hours).length;
+      const totalEstimatedHours = tasksWithProfiles.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
+      const estimatedTasks = tasksWithProfiles.filter(t => t.estimated_hours).length;
 
       setStats({
         total,
@@ -220,16 +239,7 @@ const AdminKPI = () => {
     }
   }, [user, isAdmin]);
 
-  // Authentication redirect check
-  if (!authLoading && !user) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  // Redirect non-admins to their KPI page
-  if (!roleLoading && !isAdmin) {
-    return <Navigate to="/kpi" replace />;
-  }
-
+  // Loading first to avoid premature redirects while role is resolving
   if (authLoading || roleLoading || loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
@@ -239,6 +249,16 @@ const AdminKPI = () => {
         </div>
       </div>
     );
+  }
+
+  // Authentication redirect check
+  if (!user) {
+    return <Navigate to="/auth" replace />;
+  }
+
+  // Redirect non-admins to their KPI page
+  if (!isAdmin) {
+    return <Navigate to="/kpi" replace />;
   }
 
   return (
