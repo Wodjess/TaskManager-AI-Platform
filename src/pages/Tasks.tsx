@@ -79,6 +79,13 @@ const Tasks = () => {
         status: newStatus
       };
 
+      // Set completed_at when task is marked as completed, clear it otherwise
+      if (newStatus === 'completed') {
+        updateData.completed_at = new Date().toISOString();
+      } else {
+        updateData.completed_at = null;
+      }
+
       const { error } = await supabase
         .from('tasks')
         .update(updateData)
@@ -87,7 +94,7 @@ const Tasks = () => {
       if (error) throw error;
 
       setTasks(tasks.map(task => 
-        task.id === taskId ? { ...task, status: newStatus } : task
+        task.id === taskId ? { ...task, status: newStatus, completed_at: updateData.completed_at } : task
       ));
 
       toast({
