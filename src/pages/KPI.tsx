@@ -8,7 +8,6 @@ import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import UserLayout from '@/components/UserLayout';
 import { TrendingUp, CheckCircle2, Clock, AlertCircle, DollarSign } from 'lucide-react';
-
 interface Task {
   id: string;
   title: string;
@@ -16,7 +15,6 @@ interface Task {
   status: 'pending' | 'in_progress' | 'completed';
   estimated_hours?: number;
 }
-
 interface TaskStats {
   total: number;
   completed: number;
@@ -27,11 +25,18 @@ interface TaskStats {
   estimatedSalary: number;
   hourlyRate: number;
 }
-
 const KPI = () => {
-  const { user, loading: authLoading } = useAuth();
-  const { isAdmin, loading: roleLoading } = useUserRole();
-  const { toast } = useToast();
+  const {
+    user,
+    loading: authLoading
+  } = useAuth();
+  const {
+    isAdmin,
+    loading: roleLoading
+  } = useUserRole();
+  const {
+    toast
+  } = useToast();
   const [profile, setProfile] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
@@ -42,45 +47,37 @@ const KPI = () => {
     completionRate: 0,
     totalEstimatedHours: 0,
     estimatedSalary: 0,
-    hourlyRate: 0,
+    hourlyRate: 0
   });
   const [loading, setLoading] = useState(true);
-
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('user_id', user.id)
-        .single();
-
+      const {
+        data,
+        error
+      } = await supabase.from('profiles').select('*').eq('user_id', user.id).single();
       if (error) throw error;
       setProfile(data);
     } catch (error) {
       console.error('Error fetching profile:', error);
     }
   };
-
   const fetchTaskStats = async () => {
     if (!user) return;
-    
     try {
       setLoading(true);
-      const { data, error } = await supabase
-        .from('tasks')
-        .select('id, title, description, status, estimated_hours')
-        .eq('assigned_to', user.id);
-
+      const {
+        data,
+        error
+      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours').eq('assigned_to', user.id);
       if (error) throw error;
-
       setTasks(data as Task[]);
-
       const total = data.length;
       const completed = data.filter(t => t.status === 'completed').length;
       const inProgress = data.filter(t => t.status === 'in_progress').length;
       const pending = data.filter(t => t.status === 'pending').length;
-      const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+      const completionRate = total > 0 ? Math.round(completed / total * 100) : 0;
       const totalEstimatedHours = data.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
 
       // Get hourly rate from localStorage multiplier
@@ -91,7 +88,6 @@ const KPI = () => {
       const salary = profile?.salary || 0;
       const hourlyRate = salary / 160;
       const estimatedSalary = adjustedHours * hourlyRate;
-
       setStats({
         total,
         completed,
@@ -100,27 +96,24 @@ const KPI = () => {
         completionRate,
         totalEstimatedHours: adjustedHours,
         estimatedSalary,
-        hourlyRate,
+        hourlyRate
       });
     } catch (error) {
       console.error('Error fetching task stats:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось загрузить статистику",
+        description: "Не удалось загрузить статистику"
       });
     } finally {
       setLoading(false);
     }
   };
-
-
   useEffect(() => {
     if (user && !isAdmin) {
       fetchUserProfile();
     }
   }, [user, isAdmin]);
-
   useEffect(() => {
     if (user && !isAdmin && profile) {
       fetchTaskStats();
@@ -136,20 +129,15 @@ const KPI = () => {
   if (!roleLoading && isAdmin) {
     return <Navigate to="/" replace />;
   }
-
   if (authLoading || roleLoading || loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
+    return <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
           <p className="text-muted-foreground">Загрузка...</p>
         </div>
-      </div>
-    );
+      </div>;
   }
-
-  return (
-    <UserLayout username={profile?.username}>
+  return <UserLayout username={profile?.username}>
       <div className="space-y-6">
         <div>
           <h1 className="font-bold text-4xl text-slate-100">KPI</h1>
@@ -237,46 +225,30 @@ const KPI = () => {
               </p>
             </div>
 
-            {tasks.filter(t => t.estimated_hours).length > 0 ? (
-              <div className="space-y-2 mt-4">
+            {tasks.filter(t => t.estimated_hours).length > 0 ? <div className="space-y-2 mt-4">
                 <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
                 {(() => {
-                  const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
-                  return tasks
-                    .filter(t => t.estimated_hours)
-                    .map(task => {
-                      const adjustedHours = (task.estimated_hours || 0) * multiplier;
-                      return (
-                        <div 
-                          key={task.id}
-                          className="flex items-center justify-between p-3 rounded-lg bg-muted/50"
-                        >
+              const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
+              return tasks.filter(t => t.estimated_hours).map(task => {
+                const adjustedHours = (task.estimated_hours || 0) * multiplier;
+                return <div key={task.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                           <div className="flex-1">
                             <p className="font-medium text-sm">{task.title}</p>
-                            {task.description && (
-                              <p className="text-xs text-muted-foreground mt-1">
-                                {task.description.length > 50 
-                                  ? `${task.description.substring(0, 50)}...`
-                                  : task.description
-                                }
-                              </p>
-                            )}
+                            {task.description && <p className="text-xs text-muted-foreground mt-1">
+                                {task.description.length > 50 ? `${task.description.substring(0, 50)}...` : task.description}
+                              </p>}
                           </div>
                           <div className="ml-4 text-right">
                             <p className="font-bold text-primary">{adjustedHours.toFixed(1)} ч</p>
-                            <p className="text-xs text-muted-foreground">x{multiplier}</p>
+                            
                           </div>
-                        </div>
-                      );
-                    });
-                })()}
-              </div>
-            ) : (
-              <div className="text-center py-8 text-muted-foreground">
+                        </div>;
+              });
+            })()}
+              </div> : <div className="text-center py-8 text-muted-foreground">
                 <p>Пока нет задач с оценкой времени</p>
                 <p className="text-sm mt-1">Администратор может оценить ваши задачи</p>
-              </div>
-            )}
+              </div>}
           </CardContent>
         </Card>
 
@@ -295,10 +267,9 @@ const KPI = () => {
                   <span className="text-2xl font-bold">{stats.completionRate}%</span>
                 </div>
                 <div className="w-full bg-secondary rounded-full h-4 overflow-hidden">
-                  <div 
-                    className="h-full bg-primary transition-all duration-300"
-                    style={{ width: `${stats.completionRate}%` }}
-                  />
+                  <div className="h-full bg-primary transition-all duration-300" style={{
+                  width: `${stats.completionRate}%`
+                }} />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {stats.completed} из {stats.total} задач выполнено
@@ -329,23 +300,19 @@ const KPI = () => {
               <div className="pt-3 border-t">
                 <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
                 <p className="text-2xl font-bold text-green-600">
-                  {stats.estimatedSalary.toLocaleString('ru-RU', { 
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2 
-                  })} ₽
+                  {stats.estimatedSalary.toLocaleString('ru-RU', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })} ₽
                 </p>
               </div>
-              {profile?.salary === 0 && (
-                <p className="text-xs text-yellow-600 mt-2">
+              {profile?.salary === 0 && <p className="text-xs text-yellow-600 mt-2">
                   ⚠️ Администратор еще не установил вашу зарплату
-                </p>
-              )}
+                </p>}
             </CardContent>
           </Card>
         </div>
       </div>
-    </UserLayout>
-  );
+    </UserLayout>;
 };
-
 export default KPI;
