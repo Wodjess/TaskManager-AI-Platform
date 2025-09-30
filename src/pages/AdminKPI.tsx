@@ -40,6 +40,8 @@ interface UserProfile {
   user_id: string;
   username: string;
   salary: number;
+  penalty_percentage?: number;
+  bonus_percentage?: number;
 }
 
 interface EmployeeKPI {
@@ -49,6 +51,8 @@ interface EmployeeKPI {
   completedTasksCount: number;
   totalHours: number;
   expectedSalary: number;
+  penalty_percentage?: number;
+  bonus_percentage?: number;
 }
 
 interface TaskStats {
@@ -93,12 +97,17 @@ const AdminKPI = () => {
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeKPI | null>(null);
   const [employeeTasks, setEmployeeTasks] = useState<Task[]>([]);
   const [employeeDetailsOpen, setEmployeeDetailsOpen] = useState(false);
+  const [editingPenalty, setEditingPenalty] = useState(false);
+  const [editingBonus, setEditingBonus] = useState(false);
+  const [penaltyValue, setPenaltyValue] = useState<string>('');
+  const [bonusValue, setBonusValue] = useState<string>('');
+
 
   const fetchUsers = async () => {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('user_id, username, salary')
+        .select('user_id, username, salary, penalty_percentage, bonus_percentage')
         .order('username');
 
       if (error) throw error;
@@ -158,7 +167,7 @@ const AdminKPI = () => {
       // Fetch all users with their salaries
       const { data: usersData, error: usersError } = await supabase
         .from('profiles')
-        .select('user_id, username, salary');
+        .select('user_id, username, salary, penalty_percentage, bonus_percentage');
 
       if (usersError) throw usersError;
 
@@ -180,7 +189,16 @@ const AdminKPI = () => {
         });
 
         const completedTasksCount = userTasks.length;
-        const totalHours = userTasks.reduce((sum, t) => sum + calculateFinalHours(t as Task), 0);
+        let totalHours = userTasks.reduce((sum, t) => sum + calculateFinalHours(t as Task), 0);
+        
+        // Apply penalty and bonus percentages from profile
+        const penaltyPercent = user.penalty_percentage || 0;
+        const bonusPercent = user.bonus_percentage || 0;
+        
+        // Apply penalty first, then bonus
+        totalHours = totalHours * (1 - penaltyPercent / 100);
+        totalHours = totalHours * (1 + bonusPercent / 100);
+        
         const hourlyRate = (user.salary || 0) / 160;
         const expectedSalary = totalHours * hourlyRate;
 
@@ -193,6 +211,8 @@ const AdminKPI = () => {
           completedTasksCount,
           totalHours,
           expectedSalary,
+          penalty_percentage: user.penalty_percentage,
+          bonus_percentage: user.bonus_percentage,
         };
       });
 
@@ -255,7 +275,56 @@ const AdminKPI = () => {
   const handleEmployeeClick = async (employee: EmployeeKPI) => {
     setSelectedEmployee(employee);
     setEmployeeDetailsOpen(true);
+    setPenaltyValue((employee.penalty_percentage || 0).toString());
+    setBonusValue((employee.bonus_percentage || 0).toString());
+    setEditingPenalty(false);
+    setEditingBonus(false);
     await fetchEmployeeTasks(employee.user_id);
+  };
+
+  const updateEmployeePercentage = async (type: 'penalty' | 'bonus', value: number) => {
+    if (!selectedEmployee) return;
+    
+    try {
+      const updateData = type === 'penalty' 
+        ? { penalty_percentage: value }
+        : { bonus_percentage: value };
+      
+      const { error } = await supabase
+        .from('profiles')
+        .update(updateData)
+        .eq('user_id', selectedEmployee.user_id);
+
+      if (error) throw error;
+
+      toast({
+        title: "Успешно обновлено",
+        description: `${type === 'penalty' ? 'Штраф' : 'Награда'} установлен${type === 'penalty' ? '' : 'а'}: ${value}%`,
+      });
+
+      // Refresh data
+      await fetchEmployeeKPIs();
+      
+      // Update selected employee
+      const updatedEmployee = {
+        ...selectedEmployee,
+        ...(type === 'penalty' ? { penalty_percentage: value } : { bonus_percentage: value })
+      };
+      setSelectedEmployee(updatedEmployee);
+      
+      if (type === 'penalty') {
+        setEditingPenalty(false);
+      } else {
+        setEditingBonus(false);
+      }
+    } catch (error) {
+      console.error('Error updating percentage:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: `Не удалось обновить ${type === 'penalty' ? 'штраф' : 'награду'}`,
+      });
+    }
   };
 
   const fetchTaskStats = async () => {
@@ -1060,10 +1129,13 @@ const AdminKPI = () => {
                   <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
                     <p className="text-sm text-muted-foreground">
                       <strong>Примечание:</strong> Ожидаемая зарплата рассчитывается на основе выполненных задач за текущий месяц. 
-                      Формула: (Часы × Множитель {hoursMultiplier}) × (Базовая ЗП / 160 часов)
+                      Формула: (Часы × Множитель {hoursMultiplier} × (1 - Штраф%) × (1 + Награда%)) × (Базовая ЗП / 160 часов)
                     </p>
                     <p className="text-sm text-red-500">
                       <strong>Штраф за просрочку:</strong> Если задача закрыта после дедлайна, часы уменьшаются на 5% за каждый просроченный час
+                    </p>
+                    <p className="text-sm text-green-600">
+                      <strong>Награда за раннее закрытие:</strong> Если задача закрыта раньше срока, часы увеличиваются на 0.5% за каждый час (макс. 50%)
                     </p>
                   </div>
                 </CardContent>
@@ -1088,6 +1160,104 @@ const AdminKPI = () => {
               )}
             </DialogDescription>
           </DialogHeader>
+          
+          {/* Penalty and Bonus Section */}
+          {selectedEmployee && (
+            <div className="grid grid-cols-2 gap-4 mt-4 p-4 bg-muted/50 rounded-lg">
+              <div>
+                <Label className="text-sm font-medium mb-2 block">Штраф (%)</Label>
+                {editingPenalty ? (
+                  <div className="flex gap-2">
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value={penaltyValue}
+                      onChange={(e) => setPenaltyValue(e.target.value)}
+                      className="flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => updateEmployeePercentage('penalty', parseFloat(penaltyValue) || 0)}
+                    >
+                      <Save className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingPenalty(false);
+                        setPenaltyValue((selectedEmployee.penalty_percentage || 0).toString());
+                      }}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between">
+                    <span className="text-2xl font-bold text-red-500">
+                      {(selectedEmployee.penalty_percentage || 0).toFixed(1)}%
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEditingPenalty(true)}
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+              
+              <div>
+                <Label className="text-sm font-medium mb-2 block">Награда (%)</Label>
+                {editingBonus ? (
+                  <div className="flex gap-2">
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      value={bonusValue}
+                      onChange={(e) => setBonusValue(e.target.value)}
+                      className="flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      onClick={() => updateEmployeePercentage('bonus', parseFloat(bonusValue) || 0)}
+                    >
+                      <Save className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setEditingBonus(false);
+                        setBonusValue((selectedEmployee.bonus_percentage || 0).toString());
+                      }}
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between">
+                    <span className="text-2xl font-bold text-green-500">
+                      +{(selectedEmployee.bonus_percentage || 0).toFixed(1)}%
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setEditingBonus(true)}
+                    >
+                      <Edit2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          
           <div className="mt-4">
             {employeeTasks.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground">
@@ -1153,22 +1323,50 @@ const AdminKPI = () => {
                 </TableBody>
               </Table>
             )}
-            <div className="mt-4 p-4 bg-muted/50 rounded-lg">
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-medium">Итого часов с множителем:</span>
-                <span className="text-lg font-bold text-primary">
-                  {selectedEmployee?.totalHours.toFixed(1)} ч
-                </span>
-              </div>
-              <div className="flex justify-between items-center mt-2">
-                <span className="text-sm font-medium">Ожидаемая зарплата:</span>
-                <div className="flex items-center gap-2">
-                  <Coins className="h-5 w-5 text-green-500" />
-                  <span className="text-xl font-bold text-green-600">
-                    {selectedEmployee?.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
-                  </span>
-                </div>
-              </div>
+            <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
+              {selectedEmployee && (
+                <>
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-muted-foreground">Часов без штрафов/наград:</span>
+                    <span className="font-medium">
+                      {(selectedEmployee.totalHours / ((1 - (selectedEmployee.penalty_percentage || 0) / 100) * (1 + (selectedEmployee.bonus_percentage || 0) / 100))).toFixed(1)} ч
+                    </span>
+                  </div>
+                  {(selectedEmployee.penalty_percentage || 0) > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-red-500">Штраф ({selectedEmployee.penalty_percentage}%):</span>
+                      <span className="font-medium text-red-500">
+                        -{(selectedEmployee.totalHours / ((1 - (selectedEmployee.penalty_percentage || 0) / 100) * (1 + (selectedEmployee.bonus_percentage || 0) / 100)) * (selectedEmployee.penalty_percentage || 0) / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                  {(selectedEmployee.bonus_percentage || 0) > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-green-600">Награда (+{selectedEmployee.bonus_percentage}%):</span>
+                      <span className="font-medium text-green-600">
+                        +{(selectedEmployee.totalHours / ((1 - (selectedEmployee.penalty_percentage || 0) / 100) * (1 + (selectedEmployee.bonus_percentage || 0) / 100)) * (1 - (selectedEmployee.penalty_percentage || 0) / 100) * (selectedEmployee.bonus_percentage || 0) / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-2 border-t">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm font-medium">Итого часов:</span>
+                      <span className="text-lg font-bold text-primary">
+                        {selectedEmployee.totalHours.toFixed(1)} ч
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex justify-between items-center mt-2 pt-2 border-t">
+                    <span className="text-sm font-medium">Ожидаемая зарплата:</span>
+                    <div className="flex items-center gap-2">
+                      <Coins className="h-5 w-5 text-green-500" />
+                      <span className="text-xl font-bold text-green-600">
+                        {selectedEmployee.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </DialogContent>
