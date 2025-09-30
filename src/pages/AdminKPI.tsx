@@ -668,6 +668,7 @@ const AdminKPI = () => {
       const { data, error } = await supabase
         .from('kpi_settings')
         .select('hours_multiplier')
+        .order('updated_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
@@ -699,6 +700,7 @@ const AdminKPI = () => {
       const { data: existingSettings } = await supabase
         .from('kpi_settings')
         .select('id')
+        .order('updated_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 

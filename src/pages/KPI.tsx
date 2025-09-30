@@ -73,6 +73,7 @@ const KPI = () => {
       const { data, error } = await supabase
         .from('kpi_settings')
         .select('hours_multiplier')
+        .order('updated_at', { ascending: false })
         .limit(1)
         .maybeSingle();
 
@@ -85,7 +86,6 @@ const KPI = () => {
       console.error('Error fetching settings:', error);
     }
   };
-  
   // Calculate final hours with overdue penalty and early completion bonus
   const calculateFinalHours = (task: Task, hoursMultiplier: number): number => {
     if (!task.estimated_hours) return 0;
