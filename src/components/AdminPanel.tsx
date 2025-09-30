@@ -559,8 +559,19 @@ const AdminPanel = () => {
   const filteredAndSortedTasks = getFilteredAndSortedTasks();
 
   const getCompletedTasks = () => {
-    return tasks.filter(task => task.status === 'completed')
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    let completedTasks = tasks.filter(task => task.status === 'completed');
+    
+    // Применяем фильтр по пользователю
+    if (filterUser !== 'all') {
+      if (filterUser === 'unassigned') {
+        completedTasks = completedTasks.filter(task => !task.assigned_to);
+      } else {
+        completedTasks = completedTasks.filter(task => task.assigned_to === filterUser);
+      }
+    }
+    
+    // Сортируем в хронологическом порядке по дате завершения (самые свежие сверху)
+    return completedTasks.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   };
 
   const completedTasks = getCompletedTasks();
