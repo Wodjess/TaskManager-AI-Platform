@@ -42,6 +42,8 @@ interface UserProfile {
   salary: number;
   penalty_percentage?: number;
   bonus_percentage?: number;
+  safety_score?: number;
+  safety_score_last_updated?: string;
 }
 
 interface EmployeeKPI {
@@ -101,13 +103,15 @@ const AdminKPI = () => {
   const [editingBonus, setEditingBonus] = useState(false);
   const [penaltyValue, setPenaltyValue] = useState<string>('');
   const [bonusValue, setBonusValue] = useState<string>('');
+  const [editingSafetyScoreUserId, setEditingSafetyScoreUserId] = useState<string | null>(null);
+  const [safetyScoreValue, setSafetyScoreValue] = useState<string>('');
 
 
   const fetchUsers = async () => {
     try {
       const { data, error } = await supabase
         .from('profiles')
-        .select('user_id, username, salary, penalty_percentage, bonus_percentage')
+        .select('user_id, username, salary, penalty_percentage, bonus_percentage, safety_score, safety_score_last_updated')
         .order('username');
 
       if (error) throw error;
@@ -118,6 +122,57 @@ const AdminKPI = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось загрузить пользователей",
+      });
+    }
+  };
+
+  const startEditingSafetyScore = (user: UserProfile) => {
+    setEditingSafetyScoreUserId(user.user_id);
+    setSafetyScoreValue((user.safety_score || 0).toString());
+  };
+
+  const cancelEditingSafetyScore = () => {
+    setEditingSafetyScoreUserId(null);
+    setSafetyScoreValue('');
+  };
+
+  const saveSafetyScore = async (userId: string) => {
+    const safetyScore = parseFloat(safetyScoreValue);
+    
+    if (isNaN(safetyScore) || safetyScore < 0) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Введите корректное значение балла безопасности",
+      });
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ 
+          safety_score: safetyScore,
+          safety_score_last_updated: new Date().toISOString()
+        })
+        .eq('user_id', userId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Балл безопасности обновлен",
+        description: `Установлено ${safetyScore} баллов`,
+      });
+
+      setEditingSafetyScoreUserId(null);
+      setSafetyScoreValue('');
+      fetchUsers();
+    } catch (error) {
+      console.error('Error updating safety score:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось обновить балл безопасности",
       });
     }
   };
@@ -920,9 +975,10 @@ const AdminKPI = () => {
           </div>
 
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="grid w-full grid-cols-2 max-w-[400px]">
+            <TabsList className="grid w-full grid-cols-3 max-w-[600px]">
               <TabsTrigger value="tasks">Оценка задач</TabsTrigger>
               <TabsTrigger value="employee-kpi">KPI сотрудников</TabsTrigger>
+              <TabsTrigger value="safety-score">Балл Безопасности</TabsTrigger>
             </TabsList>
             
             <TabsContent value="tasks">
@@ -1139,6 +1195,124 @@ const AdminKPI = () => {
                     </p>
                     <p className="text-sm text-green-600">
                       <strong>Награда за раннее закрытие:</strong> Если задача закрыта раньше срока, часы увеличиваются на 0.5% за каждый час (макс. 50%)
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            </TabsContent>
+
+            <TabsContent value="safety-score">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Балл Безопасности</CardTitle>
+                  <CardDescription>
+                    Балл автоматически увеличивается на 25 единиц каждый месяц. Администраторы могут менять его вручную.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Сотрудник</TableHead>
+                        <TableHead className="text-right">Текущий балл</TableHead>
+                        <TableHead className="text-right">Последнее обновление</TableHead>
+                        <TableHead className="text-right">Действия</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {users.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={4} className="text-center text-muted-foreground">
+                            Нет пользователей в системе
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        users.map((user) => (
+                          <TableRow key={user.user_id}>
+                            <TableCell>
+                              <div className="flex items-center gap-2">
+                                <User className="h-4 w-4 text-muted-foreground" />
+                                <span className="font-medium">{user.username || 'Без имени'}</span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {editingSafetyScoreUserId === user.user_id ? (
+                                <div className="flex items-center justify-end gap-2">
+                                  <Input
+                                    type="number"
+                                    step="1"
+                                    min="0"
+                                    value={safetyScoreValue}
+                                    onChange={(e) => setSafetyScoreValue(e.target.value)}
+                                    className="w-32 text-right"
+                                    placeholder="Баллы"
+                                    autoFocus
+                                  />
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => saveSafetyScore(user.user_id)}
+                                  >
+                                    <Save className="h-4 w-4 text-green-500" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={cancelEditingSafetyScore}
+                                  >
+                                    <X className="h-4 w-4 text-red-500" />
+                                  </Button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center justify-end gap-2">
+                                  <Badge variant="secondary" className="text-lg px-3 py-1">
+                                    {user.safety_score || 0}
+                                  </Badge>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => startEditingSafetyScore(user)}
+                                  >
+                                    <Edit2 className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <span className="text-sm text-muted-foreground">
+                                {user.safety_score_last_updated 
+                                  ? new Date(user.safety_score_last_updated).toLocaleDateString('ru-RU', {
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      year: 'numeric'
+                                    })
+                                  : 'Не обновлялся'
+                                }
+                              </span>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {editingSafetyScoreUserId !== user.user_id && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => startEditingSafetyScore(user)}
+                                >
+                                  <Edit2 className="h-4 w-4 mr-2" />
+                                  Изменить
+                                </Button>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
+                    </TableBody>
+                  </Table>
+                  <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
+                    <p className="text-sm text-muted-foreground">
+                      <strong>Примечание:</strong> Балл безопасности автоматически увеличивается на 25 единиц каждый месяц для всех пользователей.
+                    </p>
+                    <p className="text-sm text-primary">
+                      <strong>Администраторы</strong> могут вручную изменять балл безопасности по своему усмотрению.
                     </p>
                   </div>
                 </CardContent>
