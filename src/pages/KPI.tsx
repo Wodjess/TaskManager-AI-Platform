@@ -98,23 +98,39 @@ const KPI = () => {
     if (!user) return;
     try {
       setLoading(true);
+      
+      // Get current month start and end dates
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      
       const {
         data,
         error
       } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at').eq('assigned_to', user.id);
       if (error) throw error;
-      setTasks(data as Task[]);
-      const total = data.length;
-      const completed = data.filter(t => t.status === 'completed').length;
-      const inProgress = data.filter(t => t.status === 'in_progress').length;
-      const pending = data.filter(t => t.status === 'pending').length;
-      const completionRate = total > 0 ? Math.round(completed / total * 100) : 0;
+      
+      // Filter only completed tasks from current month
+      const completedTasksThisMonth = (data as Task[]).filter(t => {
+        if (t.status !== 'completed') return false;
+        if (!t.completed_at) return false;
+        
+        const completedDate = new Date(t.completed_at);
+        return completedDate >= monthStart && completedDate <= monthEnd;
+      });
+      
+      setTasks(completedTasksThisMonth);
+      const total = completedTasksThisMonth.length;
+      const completed = completedTasksThisMonth.length;
+      const inProgress = 0;
+      const pending = 0;
+      const completionRate = 100;
 
       // Get hourly rate from localStorage multiplier
       const multiplier = parseFloat(localStorage.getItem('kpi-hours-multiplier') || '1');
       
       // Calculate total hours using calculateFinalHours for each task
-      let totalEstimatedHours = data.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
+      let totalEstimatedHours = completedTasksThisMonth.reduce((sum, t) => sum + calculateFinalHours(t as Task, multiplier), 0);
       
       // Apply penalty and bonus percentages from profile
       const penaltyPercent = profile?.penalty_percentage || 0;
@@ -185,37 +201,22 @@ const KPI = () => {
         <div>
           <h1 className="font-bold text-4xl text-slate-100">KPI</h1>
           <p className="text-muted-foreground">
-            Ваши ключевые показатели эффективности
+            Ваши ключевые показатели эффективности за {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-2">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
-                Всего задач
-              </CardTitle>
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{stats.total}</div>
-              <p className="text-xs text-muted-foreground">
-                Назначенных вам задач
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Выполнено
+                Закрыто задач за месяц
               </CardTitle>
               <CheckCircle2 className="h-4 w-4 text-green-500" />
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">{stats.completed}</div>
               <p className="text-xs text-muted-foreground">
-                Завершенных задач
+                Выполнено в {new Date().toLocaleDateString('ru-RU', { month: 'long' })}
               </p>
             </CardContent>
           </Card>
@@ -223,29 +224,14 @@ const KPI = () => {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">
-                В работе
+                Часов отработано
               </CardTitle>
               <Clock className="h-4 w-4 text-blue-500" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.inProgress}</div>
+              <div className="text-2xl font-bold">{stats.totalEstimatedHours.toFixed(1)} ч</div>
               <p className="text-xs text-muted-foreground">
-                Активных задач
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">
-                Ожидают
-              </CardTitle>
-              <AlertCircle className="h-4 w-4 text-yellow-500" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold">{stats.pending}</div>
-              <p className="text-xs text-muted-foreground">
-                В очереди
+                С учетом бонусов и штрафов
               </p>
             </CardContent>
           </Card>
@@ -253,9 +239,9 @@ const KPI = () => {
 
         <Card>
           <CardHeader>
-            <CardTitle>Оценка времени выполнения</CardTitle>
+            <CardTitle>Детализация по задачам</CardTitle>
             <CardDescription>
-              Ваши задачи с оценкой времени выполнения
+              Задачи закрытые в {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -304,38 +290,13 @@ const KPI = () => {
           </CardContent>
         </Card>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Процент выполнения</CardTitle>
-              <CardDescription>
-                Отношение выполненных задач к общему количеству
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">Выполнено задач</span>
-                  <span className="text-2xl font-bold">{stats.completionRate}%</span>
-                </div>
-                <div className="w-full bg-secondary rounded-full h-4 overflow-hidden">
-                  <div className="h-full bg-primary transition-all duration-300" style={{
-                  width: `${stats.completionRate}%`
-                }} />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {stats.completed} из {stats.total} задач выполнено
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
+        <div className="grid gap-4 md:grid-cols-1">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <div>
                 <CardTitle>Расчёт зарплаты</CardTitle>
                 <CardDescription className="mt-1.5">
-                  На основе отработанных часов
+                  За {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
                 </CardDescription>
               </div>
               <DollarSign className="h-5 w-5 text-green-500" />
