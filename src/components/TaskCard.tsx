@@ -176,7 +176,13 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
               <div className={`flex items-center gap-1 whitespace-nowrap ${getDeadlineColor(task.deadline, task.status)}`}>
                 <CalendarDays className="w-4 h-4 shrink-0" />
                 <span>
-                  До: {new Date(task.deadline).toLocaleDateString('ru-RU')}
+                  До: {new Date(task.deadline).toLocaleString('ru-RU', { 
+                    year: 'numeric', 
+                    month: '2-digit', 
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })}
                   {isOverdue(task.deadline) && task.status !== 'completed' && ' (просрочено)'}
                 </span>
               </div>
