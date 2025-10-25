@@ -64,22 +64,50 @@ serve(async (req) => {
 
     const commit = await response.json();
     
-    // Format files for display
-    const files = commit.files.map((file: any) => ({
-      filename: file.filename,
-      status: file.status,
-      additions: file.additions,
-      deletions: file.deletions,
-      changes: file.changes,
-      patch: file.patch,
-      raw_url: file.raw_url,
-    }));
+    // Format files and fetch full content for each file
+    const filesWithContent = await Promise.all(
+      commit.files.map(async (file: any) => {
+        let content = '';
+        
+        // Fetch full file content from raw_url
+        if (file.raw_url && file.status !== 'removed') {
+          try {
+            const contentResponse = await fetch(file.raw_url, {
+              headers: {
+                'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                'Accept': 'application/vnd.github.v3.raw',
+                'User-Agent': 'Lovable-Task-Manager',
+              },
+            });
+            
+            if (contentResponse.ok) {
+              content = await contentResponse.text();
+            } else {
+              console.error(`Failed to fetch content for ${file.filename}`);
+            }
+          } catch (error) {
+            console.error(`Error fetching content for ${file.filename}:`, error);
+          }
+        }
+        
+        return {
+          filename: file.filename,
+          status: file.status,
+          additions: file.additions,
+          deletions: file.deletions,
+          changes: file.changes,
+          patch: file.patch,
+          raw_url: file.raw_url,
+          content: content,
+        };
+      })
+    );
 
-    console.log(`Found ${files.length} files in commit`);
+    console.log(`Found ${filesWithContent.length} files in commit`);
 
     return new Response(
       JSON.stringify({ 
-        files,
+        files: filesWithContent,
         commit: {
           sha: commit.sha,
           message: commit.commit.message,
