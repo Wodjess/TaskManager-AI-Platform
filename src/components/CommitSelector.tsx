@@ -215,7 +215,8 @@ const CommitSelector = ({
         body: {
           repo: repo,
           commitSha: selectedCommit,
-          taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`
+          taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
+          taskId: taskId
         }
       });
 

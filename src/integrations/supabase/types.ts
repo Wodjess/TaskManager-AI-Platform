@@ -79,6 +79,9 @@ export type Database = {
       }
       tasks: {
         Row: {
+          ai_full_response: Json | null
+          ai_reasoning_summary: Json | null
+          ai_verification_context: string | null
           assigned_by: string
           assigned_to: string | null
           canvas_edges: Json | null
@@ -100,6 +103,9 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          ai_full_response?: Json | null
+          ai_reasoning_summary?: Json | null
+          ai_verification_context?: string | null
           assigned_by: string
           assigned_to?: string | null
           canvas_edges?: Json | null
@@ -121,6 +127,9 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_full_response?: Json | null
+          ai_reasoning_summary?: Json | null
+          ai_verification_context?: string | null
           assigned_by?: string
           assigned_to?: string | null
           canvas_edges?: Json | null

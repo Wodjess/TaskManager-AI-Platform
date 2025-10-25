@@ -18,6 +18,8 @@ import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, Calendar
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
+import { VerificationReview } from './VerificationReview';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 interface User {
   id: string;
@@ -617,13 +619,21 @@ const AdminPanel = () => {
           <h1 className="text-3xl font-bold">Административная панель</h1>
           <p className="text-muted-foreground">Управление задачами и пользователями</p>
         </div>
-        <div className="flex gap-2">
-          <Button 
-            variant="outline" 
-            onClick={() => navigate('/admin/kpi')}
-          >
-            KPI и оценка задач
-          </Button>
+        <Button 
+          variant="outline" 
+          onClick={() => navigate('/admin/kpi')}
+        >
+          KPI и оценка задач
+        </Button>
+      </div>
+
+      <Tabs defaultValue="management" className="w-full">
+        <TabsList className="grid w-full grid-cols-2 max-w-md">
+          <TabsTrigger value="management">Управление</TabsTrigger>
+          <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="management" className="space-y-6 mt-6">
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
@@ -722,10 +732,9 @@ const AdminPanel = () => {
               </form>
             </DialogContent>
           </Dialog>
-        </div>
 
-        {/* Edit Task Dialog */}
-        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+          {/* Edit Task Dialog */}
+          <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
           <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Редактировать задачу</DialogTitle>
@@ -855,10 +864,9 @@ const AdminPanel = () => {
             </div>
           </DialogContent>
         </Dialog>
-      </div>
 
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        {/* Statistics Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Всего задач</CardTitle>
@@ -1384,6 +1392,12 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="verification" className="mt-6">
+          <VerificationReview />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 };

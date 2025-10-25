@@ -12,7 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, commitSha, taskDescription } = await req.json();
+    const { repo, commitSha, taskDescription, taskId } = await req.json();
     
     if (!repo || !commitSha || !taskDescription) {
       return new Response(
@@ -116,6 +116,9 @@ Respond with a JSON object in this format:
     const openaiData = await openaiResponse.json();
     console.log('OpenAI raw response:', JSON.stringify(openaiData));
     
+    // Extract reasoning summary from gpt-5-codex response
+    const reasoningOutput = openaiData.output?.find((item: any) => item.type === 'reasoning');
+    
     // Parse response from gpt-5-codex (Responses API format)
     let aiResponse;
     try {
@@ -154,6 +157,30 @@ Respond with a JSON object in this format:
     }
 
     console.log('AI verification result:', aiResponse);
+
+    // Save reasoning and context to database if taskId provided
+    if (taskId) {
+      const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+      
+      const updateResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}`, {
+        method: 'PATCH',
+        headers: {
+          'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'apikey': SUPABASE_SERVICE_ROLE_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          ai_reasoning_summary: reasoningOutput,
+          ai_verification_context: prompt,
+          ai_full_response: openaiData,
+        }),
+      });
+
+      if (!updateResponse.ok) {
+        console.error('Failed to update task with AI data:', await updateResponse.text());
+      }
+    }
 
     return new Response(
       JSON.stringify({
