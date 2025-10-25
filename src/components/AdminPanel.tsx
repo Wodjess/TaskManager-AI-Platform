@@ -636,23 +636,14 @@ const AdminPanel = () => {
       </div>
 
       <Tabs defaultValue="management" className="w-full">
-        <TabsList className="grid w-full grid-cols-4 max-w-4xl">
-          <TabsTrigger value="management">Управление задачами</TabsTrigger>
-          <TabsTrigger value="users">Управление пользователями</TabsTrigger>
-          <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
-          <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
-        </TabsList>
+        <div className="flex items-center gap-4 mb-6">
+          <TabsList className="grid grid-cols-4 max-w-4xl flex-1">
+            <TabsTrigger value="management">Управление задачами</TabsTrigger>
+            <TabsTrigger value="users">Управление пользователями</TabsTrigger>
+            <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
+            <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
+          </TabsList>
 
-        <TabsContent value="management" className="space-y-6 mt-6">
-          {isManagementLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <div className="text-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-                <p className="text-muted-foreground">Загрузка данных управления...</p>
-              </div>
-            </div>
-          ) : (
-            <>
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
@@ -751,9 +742,10 @@ const AdminPanel = () => {
               </form>
             </DialogContent>
           </Dialog>
+        </div>
 
-          {/* Edit Task Dialog */}
-          <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
+        {/* Edit Task Dialog */}
+        <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
           <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Редактировать задачу</DialogTitle>
@@ -884,7 +876,16 @@ const AdminPanel = () => {
           </DialogContent>
         </Dialog>
 
-        {/* Statistics Cards */}
+        <TabsContent value="management" className="space-y-6 mt-6">
+          {isManagementLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="text-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                <p className="text-muted-foreground">Загрузка данных управления...</p>
+              </div>
+            </div>
+          ) : (
+            <>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
