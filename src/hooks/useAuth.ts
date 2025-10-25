@@ -108,19 +108,27 @@ export const useAuth = () => {
   };
 
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut();
-    
-    // Игнорируем ошибки отсутствия сессии - пользователь уже не авторизован
-    if (error && !error.message.includes('session') && !error.message.includes('Session')) {
-      toast({
-        variant: "destructive",
-        title: "Ошибка выхода",
-        description: error.message,
-      });
-    } else {
-      // Очищаем состояние локально
+    try {
+      // Очищаем состояние локально сразу
       setUser(null);
       setSession(null);
+      
+      // Очищаем localStorage принудительно
+      localStorage.removeItem('sb-jlqkeaggabfuqzskadto-auth-token');
+      
+      // Вызываем signOut в Supabase
+      await supabase.auth.signOut();
+      
+      toast({
+        title: "Выход выполнен",
+        description: "До свидания!",
+      });
+    } catch (error) {
+      console.error('Sign out error:', error);
+      // Даже при ошибке очищаем состояние
+      setUser(null);
+      setSession(null);
+      localStorage.clear();
       
       toast({
         title: "Выход выполнен",
