@@ -19,14 +19,6 @@ interface Commit {
   url: string;
 }
 
-interface Repo {
-  full_name: string;
-  name: string;
-  default_branch?: string;
-  private?: boolean;
-  html_url?: string;
-}
-
 interface CommitSelectorProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -55,8 +47,6 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
   const [isLoadingCommits, setIsLoadingCommits] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState<any>(null);
-  const [orgRepos, setOrgRepos] = useState<Repo[]>([]);
-  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   const { toast } = useToast();
 
   const getActualRepo = () => {
@@ -76,47 +66,10 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
 
   // Load commits when dialog opens with default repo
   useEffect(() => {
-    if (open) {
-      fetchRepos();
+    if (open && repo && repo !== 'custom') {
+      fetchBranches();
     }
   }, [open]);
-
-  const fetchRepos = async () => {
-    setIsLoadingRepos(true);
-    setOrgRepos([]);
-    try {
-      const { data, error } = await supabase.functions.invoke('get-github-repos', {
-        body: { org: 'The-BM-AI' }
-      });
-      if (error) throw error;
-      if (data.error) throw new Error(data.error);
-
-      const repos: Repo[] = (data.repos || []).map((r: any) => ({
-        full_name: r.full_name,
-        name: r.name,
-        default_branch: r.default_branch,
-        private: r.private,
-        html_url: r.html_url,
-      }));
-      setOrgRepos(repos);
-
-      // Prefer SalesPrediction_Enterprise if present
-      const preferred = repos.find(r => r.full_name === 'The-BM-AI/SalesPrediction_Enterprise');
-      const selected = preferred?.full_name || repos[0]?.full_name || 'custom';
-      setRepo(selected);
-
-      if (selected && selected !== 'custom') {
-        await fetchBranches();
-      }
-
-      toast({ title: 'Репозитории загружены', description: `Найдено ${repos.length} репозиториев` });
-    } catch (e) {
-      console.error('Error fetching repos:', e);
-      toast({ variant: 'destructive', title: 'Ошибка загрузки репозиториев', description: e instanceof Error ? e.message : 'Не удалось загрузить репозитории' });
-    } finally {
-      setIsLoadingRepos(false);
-    }
-  };
 
   const fetchBranches = async () => {
     const actualRepo = getActualRepo();
@@ -314,20 +267,17 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
                     setCustomRepo('');
                   }
                 }} 
-                disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
+                disabled={isLoadingCommits || isLoadingBranches}
               >
                 <SelectTrigger id="repo" className="bg-background">
                   <SelectValue placeholder="Выберите репозиторий" />
                 </SelectTrigger>
                 <SelectContent className="bg-background border border-border z-50">
-                  {orgRepos.map((r) => (
-                    <SelectItem key={r.full_name} value={r.full_name} className="hover:bg-muted">
-                      {r.full_name}
+                  {availableRepos.map((r) => (
+                    <SelectItem key={r} value={r} className="hover:bg-muted">
+                      {r === 'custom' ? 'Другой репозиторий...' : r}
                     </SelectItem>
                   ))}
-                  <SelectItem value="custom" className="hover:bg-muted">
-                    Другой репозиторий...
-                  </SelectItem>
                 </SelectContent>
               </Select>
               {repo === 'custom' && (
@@ -336,7 +286,7 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
                   placeholder="owner/repository"
                   value={customRepo}
                   onChange={(e) => setCustomRepo(e.target.value)}
-                  disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
+                  disabled={isLoadingCommits || isLoadingBranches}
                 />
               )}
             </div>

@@ -17,6 +17,3 @@ verify_jwt = true
 
 [functions.verify-code-with-ai]
 verify_jwt = true
-
-[functions.get-github-repos]
-verify_jwt = true
