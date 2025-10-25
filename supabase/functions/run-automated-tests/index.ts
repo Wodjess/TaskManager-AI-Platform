@@ -34,7 +34,7 @@ serve(async (req) => {
     const SSH_HOST = Deno.env.get('SSH_HOST');
     const SSH_USER = Deno.env.get('SSH_USER');
     const SSH_PASSWORD = Deno.env.get('SSH_PASSWORD');
-    const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY');
+    const OPENAI_API_KEY = Deno.env.get('OPENAI_KEY');
     const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
 
     if (!SSH_HOST || !SSH_USER || !SSH_PASSWORD) {
