@@ -34,6 +34,28 @@ serve(async (req) => {
 
     console.log(`Verifying code for repo: ${repo}, commit: ${commitSha}`);
 
+    // Load existing verification history if taskId provided
+    let verificationHistory = [];
+    if (taskId) {
+      const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+      
+      const taskResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}&select=verification_history`, {
+        headers: {
+          'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          'apikey': SUPABASE_SERVICE_ROLE_KEY,
+        },
+      });
+
+      if (taskResponse.ok) {
+        const taskData = await taskResponse.json();
+        if (taskData && taskData[0] && taskData[0].verification_history) {
+          verificationHistory = taskData[0].verification_history;
+          console.log(`Loaded ${verificationHistory.length} previous verification attempts`);
+        }
+      }
+    }
+
     // Fetch commit details from GitHub
     const commitResponse = await fetch(
       `https://api.github.com/repos/${repo}/commits/${commitSha}`,
@@ -62,12 +84,29 @@ serve(async (req) => {
       return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nPatch:\n${file.patch || 'No patch available'}`;
     }).join('\n\n---\n\n');
 
+    // Build history context
+    let historyContext = '';
+    if (verificationHistory.length > 0) {
+      historyContext = '\n\nPrevious verification attempts:\n' + 
+        verificationHistory.map((attempt: any, index: number) => {
+          return `
+Attempt ${index + 1} (${new Date(attempt.timestamp).toLocaleString()}):
+Commit: ${attempt.commit_sha.substring(0, 7)} - ${attempt.commit_message}
+Result: ${attempt.result.passed ? 'PASSED' : 'FAILED'} (Confidence: ${attempt.result.confidence}%)
+Feedback: ${attempt.result.feedback}
+${attempt.result.issues.length > 0 ? 'Issues: ' + attempt.result.issues.join('; ') : ''}
+`;
+        }).join('\n---\n');
+    }
+
     // Use OpenAI to verify the code matches the task requirements
     const prompt = `You are a code reviewer. You need to verify if the code changes match the task requirements.
 
 Task Description:
 ${taskDescription}
+${historyContext}
 
+Current commit being verified:
 Commit Message:
 ${commitData.commit.message}
 
@@ -79,6 +118,7 @@ Please analyze if the code changes properly implement the task requirements. Con
 2. Is the implementation correct and complete?
 3. Are there any obvious bugs or issues?
 4. Does the commit message relate to the task?
+5. IMPORTANT: Consider all previous verification attempts above. If previous commits had partial implementations, check if the current commit completes the task.
 
 Respond with a JSON object in this format:
 {
@@ -163,6 +203,18 @@ Respond with a JSON object in this format:
       const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
       const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
       
+      // Add current verification to history
+      const newHistoryEntry = {
+        timestamp: new Date().toISOString(),
+        commit_sha: commitSha,
+        commit_message: commitData.commit.message,
+        commit_author: commitData.commit.author.name,
+        files_changed: files.length,
+        result: aiResponse
+      };
+      
+      const updatedHistory = [...verificationHistory, newHistoryEntry];
+      
       const updateResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}`, {
         method: 'PATCH',
         headers: {
@@ -174,11 +226,14 @@ Respond with a JSON object in this format:
           ai_reasoning_summary: reasoningOutput,
           ai_verification_context: prompt,
           ai_full_response: openaiData,
+          verification_history: updatedHistory,
         }),
       });
 
       if (!updateResponse.ok) {
         console.error('Failed to update task with AI data:', await updateResponse.text());
+      } else {
+        console.log(`Updated verification history with ${updatedHistory.length} total attempts`);
       }
     }
 
