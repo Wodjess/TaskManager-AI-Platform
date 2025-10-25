@@ -6,7 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Send } from 'lucide-react';
+import { Send } from 'lucide-react';
 
 interface User {
   id: string;
@@ -287,8 +287,16 @@ export const VerificationReview = () => {
                 </div>
               ))}
               {isSending && (
-                <div className="flex items-center justify-center py-4">
-                  <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                <div className="p-4 rounded-lg bg-secondary/50 mr-8">
+                  <div className="text-xs font-medium text-muted-foreground mb-2">
+                    GPT-5-Codex
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    <span className="inline-block animate-pulse">Печатает</span>
+                    <span className="inline-block animate-pulse animation-delay-200">.</span>
+                    <span className="inline-block animate-pulse animation-delay-400">.</span>
+                    <span className="inline-block animate-pulse animation-delay-600">.</span>
+                  </div>
                 </div>
               )}
               <div ref={messagesEndRef} />
