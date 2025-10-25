@@ -294,11 +294,11 @@ const Tests = () => {
   };
 
   const handleRunTests = async () => {
-    if (!selectedTask || !startupCommands.trim()) {
+    if (!selectedTask) {
       toast({
         variant: 'destructive',
         title: 'Ошибка',
-        description: 'Введите команды для запуска',
+        description: 'Выберите задачу',
       });
       return;
     }
@@ -643,12 +643,12 @@ const Tests = () => {
             <DialogHeader>
               <DialogTitle>Настройка автоматического тестирования</DialogTitle>
               <DialogDescription>
-                Введите команды для запуска FastAPI приложения (каждая команда с новой строки)
+                Введите команды для справки (необязательно). GPT-5 сам решит, какие команды выполнять.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-4">
               <div>
-                <Label htmlFor="commands">Команды запуска</Label>
+                <Label htmlFor="commands">Рекомендуемые команды (необязательно)</Label>
                 <Textarea
                   id="commands"
                   placeholder={`pip install -r requirements.txt\npython -m uvicorn main:app --host 0.0.0.0 --port 8000 &\nsleep 5`}
@@ -657,14 +657,14 @@ const Tests = () => {
                   className="min-h-[200px] font-mono text-sm"
                 />
                 <p className="text-xs text-muted-foreground mt-2">
-                  Пример: установка зависимостей, запуск сервера, ожидание готовности
+                  GPT-5 увидит эти команды как рекомендации, но сам решит, что выполнять
                 </p>
               </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setShowTestDialog(false)}>
                   Отмена
                 </Button>
-                <Button onClick={handleRunTests} disabled={!startupCommands.trim()}>
+                <Button onClick={handleRunTests}>
                   <Play className="w-4 h-4 mr-2" />
                   Запустить тестирование
                 </Button>
