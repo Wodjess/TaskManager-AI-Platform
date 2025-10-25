@@ -155,7 +155,7 @@ serve(async (req) => {
             } catch (_) {
               // ignore
             }
-          }, 15000) as unknown as number;
+          }, 5000) as unknown as number;
         };
         const stopHeartbeat = () => {
           if (heartbeatId !== undefined) {
@@ -342,9 +342,19 @@ TESTS_PASSED: true/false
             console.error('Error loading custom prompt, using default:', error);
           }
 
-          // Prepare AI context
+          // Prepare AI context (truncate large files to avoid timeouts)
           const filesContext = Object.entries(fileContents)
-            .map(([filename, content]) => `File: ${filename}\n\`\`\`python\n${content}\n\`\`\``)
+            .map(([filename, content]) => {
+              const max = 20000;
+              let body = content as string;
+              if (typeof content === 'string' && content.length > max) {
+                const head = content.slice(0, Math.floor(max * 0.6));
+                const tail = content.slice(-Math.floor(max * 0.3));
+                const omitted = content.length - (head.length + tail.length);
+                body = `${head}\n\n...TRUNCATED (${omitted} chars omitted)...\n\n${tail}`;
+              }
+              return `File: ${filename}\n\`\`\`python\n${body}\n\`\`\``;
+            })
             .join('\n\n');
 
           const startupCommandsContext = startupCommands.length > 0
@@ -355,7 +365,15 @@ TESTS_PASSED: true/false
             ? `\n\nНазвание задачи: ${taskTitle}${taskDescription ? `\nОписание задачи: ${taskDescription}` : ''}\n`
             : '';
 
-          const systemPrompt = `${baseSystemPrompt}
+          const operationalConstraints = `
+          
+Ограничения выполнения:
+- Приоритет: как можно быстрее напиши и запусти pytest по измененным файлам.
+- Минимизируй разведку окружения, максимум 1-2 простых команды перед написанием тестов.
+- Если требования неясны — всё равно пиши базовые тесты по сигнатурам и очевидной логике.
+- Отдавай короткие команды; избегай долгих операций и лишних установок пакетов.`;
+
+          const systemPrompt = `${baseSystemPrompt}${operationalConstraints}
 
 Репозиторий уже склонирован и готов к работе.
 Рабочая директория: ${repoPath}
@@ -376,29 +394,40 @@ ${filesContext}${startupCommandsContext}`;
 
           let continueLoop = true;
           let loopCount = 0;
-
+          let lastIterTs = Date.now();
           while (continueLoop) {
             loopCount++;
-            console.log(`AI Loop iteration: ${loopCount}`);
-
+            const nowTs = Date.now();
+            const sincePrev = nowTs - lastIterTs;
+            lastIterTs = nowTs;
+            console.log(`AI Loop iteration: ${loopCount} (Δ ${sincePrev} ms)`);
             // Build conversation input
             const conversationInput = conversationHistory.length > 0
               ? conversationHistory.join('\n\n') + '\n\nПродолжай работу.'
               : 'Начни анализ и тестирование кода.';
 
-            const aiResponse = await fetch('https://api.openai.com/v1/responses', {
-              method: 'POST',
-              headers: {
-                'Authorization': `Bearer ${OPENAI_API_KEY}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model: 'gpt-5-codex',
-                instructions: systemPrompt,
-                input: conversationInput,
-                max_output_tokens: 128000
-              }),
-            });
+            let aiResponse: Response;
+            const controller = new AbortController();
+            const aiTimeoutMs = 60000;
+            const aiTimeout = setTimeout(() => controller.abort(), aiTimeoutMs);
+            try {
+              aiResponse = await fetch('https://api.openai.com/v1/responses', {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${OPENAI_API_KEY}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  model: 'gpt-5-codex',
+                  instructions: systemPrompt,
+                  input: conversationInput,
+                  max_output_tokens: 8000
+                }),
+                signal: controller.signal,
+              });
+            } finally {
+              clearTimeout(aiTimeout);
+            }
 
             if (!aiResponse.ok) {
               const errorText = await aiResponse.text();
