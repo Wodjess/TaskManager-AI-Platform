@@ -202,6 +202,33 @@ const Tests = () => {
           tests_passed: runData.tests_passed,
           total_commands: runData.total_commands
         });
+
+        // Extract branch from chat messages
+        let extractedBranch = runData.branch || 'неизвестна';
+        
+        // Try to parse branch from chat messages
+        for (const msg of data) {
+          // Look for patterns like "branch: X" or "ветка: X" or "Branch: X"
+          const branchMatch = msg.content.match(/(?:branch|ветка|Branch):\s*([^\s,;.]+)/i);
+          if (branchMatch && branchMatch[1] && branchMatch[1] !== 'main' && branchMatch[1] !== 'master') {
+            extractedBranch = branchMatch[1];
+            break;
+          }
+          // Look for git checkout or git clone patterns
+          const gitCheckoutMatch = msg.content.match(/git\s+(?:checkout|clone).*?(?:-b\s+)?([^\s,;.'"]+)/i);
+          if (gitCheckoutMatch && gitCheckoutMatch[1]) {
+            extractedBranch = gitCheckoutMatch[1];
+            break;
+          }
+        }
+
+        // Update commitInfo if we have a task selected
+        if (selectedTask && runData.commit_sha === selectedTask.commit_sha) {
+          setCommitInfo(prev => prev ? {
+            ...prev,
+            branch: extractedBranch
+          } : null);
+        }
       }
 
       setSelectedRunId(runId);
@@ -223,39 +250,50 @@ const Tests = () => {
 
     setFilesLoading(true);
     try {
-      // Try to detect branch from previous test runs for this task or commit
+      // Try to find branch from test_runs for this task
       let detectedBranch: string | null = null;
       try {
         const { data: runsByTask } = await supabase
           .from('test_runs')
-          .select('branch')
+          .select('branch, id')
           .eq('task_id', task.id)
+          .not('branch', 'is', null)
           .order('created_at', { ascending: false })
           .limit(1);
+
         if (runsByTask && runsByTask.length > 0 && runsByTask[0].branch) {
           detectedBranch = runsByTask[0].branch;
-        }
-        if (!detectedBranch) {
-          const { data: runsByCommit } = await supabase
-            .from('test_runs')
-            .select('branch')
-            .eq('commit_sha', task.commit_sha)
-            .eq('repo', task.github_repo)
-            .order('created_at', { ascending: false })
-            .limit(1);
-          if (runsByCommit && runsByCommit.length > 0 && runsByCommit[0].branch) {
-            detectedBranch = runsByCommit[0].branch;
+          
+          // Also try to extract from chat messages for this run
+          const { data: messages } = await supabase
+            .from('test_run_messages')
+            .select('content')
+            .eq('run_id', runsByTask[0].id)
+            .order('created_at', { ascending: true });
+
+          if (messages) {
+            for (const msg of messages) {
+              const branchMatch = msg.content.match(/(?:branch|ветка|Branch):\s*([^\s,;.]+)/i);
+              if (branchMatch && branchMatch[1] && branchMatch[1] !== 'main' && branchMatch[1] !== 'master') {
+                detectedBranch = branchMatch[1];
+                break;
+              }
+              const gitCheckoutMatch = msg.content.match(/git\s+(?:checkout|clone).*?(?:-b\s+)?([^\s,;.'"]+)/i);
+              if (gitCheckoutMatch && gitCheckoutMatch[1]) {
+                detectedBranch = gitCheckoutMatch[1];
+                break;
+              }
+            }
           }
         }
       } catch (e) {
-        console.warn('Branch lookup from test_runs failed:', e);
+        console.warn('Branch lookup failed:', e);
       }
 
       const { data, error } = await supabase.functions.invoke('get-commit-files', {
         body: {
           repo: task.github_repo,
           commitSha: task.commit_sha,
-          // Pass branch if detected; function will auto-detect otherwise
           branch: detectedBranch || undefined,
         },
       });
