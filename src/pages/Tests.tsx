@@ -223,10 +223,40 @@ const Tests = () => {
 
     setFilesLoading(true);
     try {
+      // Try to detect branch from previous test runs for this task or commit
+      let detectedBranch: string | null = null;
+      try {
+        const { data: runsByTask } = await supabase
+          .from('test_runs')
+          .select('branch')
+          .eq('task_id', task.id)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        if (runsByTask && runsByTask.length > 0 && runsByTask[0].branch) {
+          detectedBranch = runsByTask[0].branch;
+        }
+        if (!detectedBranch) {
+          const { data: runsByCommit } = await supabase
+            .from('test_runs')
+            .select('branch')
+            .eq('commit_sha', task.commit_sha)
+            .eq('repo', task.github_repo)
+            .order('created_at', { ascending: false })
+            .limit(1);
+          if (runsByCommit && runsByCommit.length > 0 && runsByCommit[0].branch) {
+            detectedBranch = runsByCommit[0].branch;
+          }
+        }
+      } catch (e) {
+        console.warn('Branch lookup from test_runs failed:', e);
+      }
+
       const { data, error } = await supabase.functions.invoke('get-commit-files', {
         body: {
           repo: task.github_repo,
           commitSha: task.commit_sha,
+          // Pass branch if detected; function will auto-detect otherwise
+          branch: detectedBranch || undefined,
         },
       });
 
