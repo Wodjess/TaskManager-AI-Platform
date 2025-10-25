@@ -501,9 +501,9 @@ const Tests = () => {
                             </div>
                             <div className="flex items-center gap-2 text-muted-foreground">
                               <GitBranch className="w-4 h-4" />
-                              <span>
-                                Ветка: {commitInfo.branch ?? 'неизвестна'} • Коммит: {commitInfo.sha.substring(0, 7)}
-                              </span>
+                            <span>
+                              Ветка: {commitInfo.branch ?? 'неизвестна'} • Коммит: {commitInfo.sha.substring(0, 7)}
+                            </span>
                             </div>
                           </div>
                         )}
