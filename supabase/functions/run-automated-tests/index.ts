@@ -404,38 +404,75 @@ ${filesContext}`;
               ? conversationHistory.join('\n\n') + '\n\nПродолжай работу.'
               : 'Начни анализ и тестирование кода.';
 
-            let aiResponse: Response;
-            if (USE_LOVABLE) {
-              aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${LOVABLE_API_KEY}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  model: 'openai/gpt-5-mini',
-                  messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: conversationInput }
-                  ],
-                  stream: false,
-                  max_completion_tokens: 4000
-                }),
-              });
-            } else {
-              aiResponse = await fetch('https://api.openai.com/v1/responses', {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${OPENAI_API_KEY}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  model: 'gpt-5-codex',
-                  instructions: systemPrompt,
-                  input: conversationInput,
-                  max_output_tokens: 8000
-                }),
-              });
+            // AI call with auto-retry on timeout or high load
+            let aiResponse: Response | null = null;
+            let retryCount = 0;
+            const maxRetries = 5;
+            const retryTimeoutMs = 120000; // 2 minutes per attempt
+            
+            while (retryCount < maxRetries && !aiResponse) {
+              try {
+                const controller = new AbortController();
+                const retryTimeout = setTimeout(() => controller.abort(), retryTimeoutMs);
+                
+                try {
+                  if (USE_LOVABLE) {
+                    aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                      method: 'POST',
+                      headers: {
+                        'Authorization': `Bearer ${LOVABLE_API_KEY}`,
+                        'Content-Type': 'application/json',
+                      },
+                      body: JSON.stringify({
+                        model: 'openai/gpt-5-mini',
+                        messages: [
+                          { role: 'system', content: systemPrompt },
+                          { role: 'user', content: conversationInput }
+                        ],
+                        stream: false,
+                        max_completion_tokens: 4000
+                      }),
+                      signal: controller.signal,
+                    });
+                  } else {
+                    aiResponse = await fetch('https://api.openai.com/v1/responses', {
+                      method: 'POST',
+                      headers: {
+                        'Authorization': `Bearer ${OPENAI_API_KEY}`,
+                        'Content-Type': 'application/json',
+                      },
+                      body: JSON.stringify({
+                        model: 'gpt-5-codex',
+                        instructions: systemPrompt,
+                        input: conversationInput,
+                        max_output_tokens: 8000
+                      }),
+                      signal: controller.signal,
+                    });
+                  }
+                } finally {
+                  clearTimeout(retryTimeout);
+                }
+              } catch (err) {
+                retryCount++;
+                const isTimeout = err instanceof Error && (err.name === 'AbortError' || err.message.includes('abort'));
+                console.log(`AI request ${isTimeout ? 'timeout' : 'error'} (attempt ${retryCount}/${maxRetries}):`, err);
+                
+                if (retryCount < maxRetries) {
+                  sendMessage('chat', { 
+                    role: 'system', 
+                    content: `⚠️ AI ${isTimeout ? 'не ответил вовремя' : 'вернул ошибку'}, повторная попытка ${retryCount}/${maxRetries}...` 
+                  });
+                  await saveMessage('system', `⚠️ AI ${isTimeout ? 'не ответил вовремя' : 'вернул ошибку'}, повторная попытка ${retryCount}/${maxRetries}...`);
+                  await new Promise(resolve => setTimeout(resolve, 2000)); // 2s delay between retries
+                } else {
+                  throw new Error(`AI не отвечает после ${maxRetries} попыток`);
+                }
+              }
+            }
+            
+            if (!aiResponse) {
+              throw new Error('Failed to get AI response after retries');
             }
 
             if (!aiResponse.ok) {
