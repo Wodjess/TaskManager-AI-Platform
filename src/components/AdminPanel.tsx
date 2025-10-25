@@ -69,6 +69,11 @@ const AdminPanel = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [newTaskCanvas, setNewTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
   const [editTaskCanvas, setEditTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
+  
+  // Loading states for each tab
+  const [isManagementLoading, setIsManagementLoading] = useState(true);
+  const [isVerificationLoading, setIsVerificationLoading] = useState(true);
+  const [isKpiLoading, setIsKpiLoading] = useState(true);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -78,9 +83,20 @@ const AdminPanel = () => {
 
   const { toast } = useToast();
 
+  // Preload all data when component mounts
   useEffect(() => {
-    fetchUsers();
-    fetchTasks();
+    const loadAllData = async () => {
+      // Load management tab data
+      setIsManagementLoading(true);
+      await Promise.all([fetchUsers(), fetchTasks()]);
+      setIsManagementLoading(false);
+
+      // Trigger loading for other tabs (they will load their own data)
+      setIsVerificationLoading(false);
+      setIsKpiLoading(false);
+    };
+
+    loadAllData();
   }, []);
 
   const fetchUsers = async () => {
@@ -627,6 +643,15 @@ const AdminPanel = () => {
         </TabsList>
 
         <TabsContent value="management" className="space-y-6 mt-6">
+          {isManagementLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="text-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                <p className="text-muted-foreground">Загрузка данных управления...</p>
+              </div>
+            </div>
+          ) : (
+            <>
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
             <DialogTrigger asChild>
               <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
@@ -1385,18 +1410,38 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
+            </>
+          )}
         </TabsContent>
 
         <TabsContent value="verification" className="mt-6">
-          <VerificationReview />
+          {isVerificationLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="text-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                <p className="text-muted-foreground">Загрузка данных проверки...</p>
+              </div>
+            </div>
+          ) : (
+            <VerificationReview />
+          )}
         </TabsContent>
 
         <TabsContent value="kpi" className="mt-6">
-          <iframe 
-            src="/admin/kpi" 
-            className="w-full h-[calc(100vh-200px)] border-0"
-            title="KPI Dashboard"
-          />
+          {isKpiLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="text-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                <p className="text-muted-foreground">Загрузка KPI данных...</p>
+              </div>
+            </div>
+          ) : (
+            <iframe 
+              src="/admin/kpi" 
+              className="w-full h-[calc(100vh-200px)] border-0"
+              title="KPI Dashboard"
+            />
+          )}
         </TabsContent>
       </Tabs>
     </div>

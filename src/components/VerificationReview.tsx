@@ -38,10 +38,16 @@ export const VerificationReview = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
 
   useEffect(() => {
-    fetchUsers();
+    const loadData = async () => {
+      setIsLoading(true);
+      await fetchUsers();
+      setIsLoading(false);
+    };
+    loadData();
   }, []);
 
   const fetchUsers = async () => {
@@ -179,14 +185,23 @@ export const VerificationReview = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold mb-4">Проверка ТЗ</h2>
-        <p className="text-muted-foreground mb-6">
-          Выберите пользователя для просмотра проверок его задач
-        </p>
-      </div>
+      {isLoading ? (
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+            <p className="text-muted-foreground">Загрузка пользователей...</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div>
+            <h2 className="text-2xl font-bold mb-4">Проверка ТЗ</h2>
+            <p className="text-muted-foreground mb-6">
+              Выберите пользователя для просмотра проверок его задач
+            </p>
+          </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {users.map((user) => (
           <Button
             key={user.id}
@@ -292,6 +307,8 @@ export const VerificationReview = () => {
           </div>
         </DialogContent>
       </Dialog>
+        </>
+      )}
     </div>
   );
 };
