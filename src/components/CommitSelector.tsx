@@ -44,7 +44,6 @@ const CommitSelector = ({
   lastAiVerificationBy,
   currentUserId
 }: CommitSelectorProps) => {
-  const [customRepo, setCustomRepo] = useState('');
   const [orgRepos, setOrgRepos] = useState<string[]>([]);
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   
@@ -60,13 +59,6 @@ const CommitSelector = ({
   const [showVerificationDialog, setShowVerificationDialog] = useState(false);
   const { toast } = useToast();
 
-  const getActualRepo = () => {
-    if (repo === 'custom' && customRepo.trim()) {
-      return customRepo.trim();
-    }
-    return repo;
-  };
-
   // Load repos when dialog opens
   useEffect(() => {
     if (open) {
@@ -76,15 +68,14 @@ const CommitSelector = ({
 
   // Load branches when repo changes
   useEffect(() => {
-    const actualRepo = getActualRepo();
-    if (actualRepo && actualRepo !== 'custom' && branches.length === 0) {
+    if (repo && branches.length === 0) {
       fetchBranches();
     }
-  }, [repo, customRepo]);
+  }, [repo]);
 
   // Auto-load commits when branch is selected
   useEffect(() => {
-    if (branch && repo && repo !== 'custom') {
+    if (branch && repo) {
       fetchCommits();
     }
   }, [branch]);
@@ -116,17 +107,16 @@ const CommitSelector = ({
   };
 
   const fetchBranches = async () => {
-    const actualRepo = getActualRepo();
-    if (!actualRepo || actualRepo === 'custom') return;
+    if (!repo) return;
 
     setIsLoadingBranches(true);
     setBranches([]);
     setBranch('main');
 
     try {
-      console.log('Fetching branches for repo:', actualRepo);
+      console.log('Fetching branches for repo:', repo);
       const { data, error } = await supabase.functions.invoke('get-github-branches', {
-        body: { repo: actualRepo }
+        body: { repo: repo }
       });
 
       if (error) {
@@ -158,8 +148,7 @@ const CommitSelector = ({
   };
 
   const fetchCommits = async () => {
-    const actualRepo = getActualRepo();
-    if (!actualRepo || actualRepo === 'custom' || !branch) {
+    if (!repo || !branch) {
       return;
     }
 
@@ -169,9 +158,9 @@ const CommitSelector = ({
     setVerificationResult(null);
 
     try {
-      console.log('Fetching commits for:', actualRepo, 'branch:', branch, 'author:', username);
+      console.log('Fetching commits for:', repo, 'branch:', branch, 'author:', username);
       const { data, error } = await supabase.functions.invoke('get-github-commits', {
-        body: { repo: actualRepo, branch, author: username }
+        body: { repo: repo, branch, author: username }
       });
 
       if (error) throw error;
@@ -191,8 +180,7 @@ const CommitSelector = ({
   const verifyCommit = async () => {
     if (!selectedCommit) return;
 
-    const actualRepo = getActualRepo();
-    if (!actualRepo || actualRepo === 'custom') {
+    if (!repo) {
       toast({
         variant: "destructive",
         title: "Ошибка",
@@ -225,7 +213,7 @@ const CommitSelector = ({
     try {
       const { data, error } = await supabase.functions.invoke('verify-code-with-ai', {
         body: {
-          repo: actualRepo,
+          repo: repo,
           commitSha: selectedCommit,
           taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`
         }
@@ -244,7 +232,7 @@ const CommitSelector = ({
         const { error: updateError } = await supabase
           .from('tasks')
           .update({
-            github_repo: actualRepo,
+            github_repo: repo,
             commit_sha: selectedCommit,
             code_review_passed: true,
             status: 'completed',
@@ -307,12 +295,7 @@ const CommitSelector = ({
               <Label htmlFor="repo">Репозиторий</Label>
               <Select 
                 value={repo} 
-                onValueChange={(value) => {
-                  setRepo(value);
-                  if (value !== 'custom') {
-                    setCustomRepo('');
-                  }
-                }} 
+                onValueChange={setRepo} 
                 disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
               >
                 <SelectTrigger id="repo" className="bg-background">
@@ -324,20 +307,8 @@ const CommitSelector = ({
                       {r}
                     </SelectItem>
                   ))}
-                  <SelectItem key="custom" value="custom" className="hover:bg-muted">
-                    Другой репозиторий...
-                  </SelectItem>
                 </SelectContent>
               </Select>
-              {repo === 'custom' && (
-                <Input
-                  className="mt-2"
-                  placeholder="owner/repository"
-                  value={customRepo}
-                  onChange={(e) => setCustomRepo(e.target.value)}
-                  disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
-                />
-              )}
             </div>
             <div>
               <Label htmlFor="branch">Ветка</Label>
