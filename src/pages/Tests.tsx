@@ -105,6 +105,20 @@ const Tests = () => {
     }
   }, [chatMessages.length, isRunningTests]);
 
+  // Generate default command prompt when test dialog opens
+  useEffect(() => {
+    if (showTestDialog && commitFiles.length > 0) {
+      const pythonFiles = commitFiles
+        .filter(f => f.filename.endsWith('.py') && f.status !== 'removed')
+        .map(f => f.filename);
+
+      if (pythonFiles.length > 0) {
+        const defaultPrompt = `Проверь работу скрипта, который лежит в директории: ${pythonFiles.join(', ')}. Выясни, что принимает и возвращает скрипт и напиши тест, который протестирует работу скрипта. Тест надо написать на Python. Запустить скрипт можно с помощью этих команд: `;
+        setStartupCommands(defaultPrompt);
+      }
+    }
+  }, [showTestDialog, commitFiles]);
+
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
