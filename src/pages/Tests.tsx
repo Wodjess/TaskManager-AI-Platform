@@ -348,7 +348,7 @@ const Tests = () => {
           },
           body: JSON.stringify({
             repo: selectedTask.github_repo,
-            branch: commitInfo?.branch || 'main',
+            branch: selectedTask.branch ?? commitInfo?.branch ?? 'main',
             commitSha: selectedTask.commit_sha,
             changedFiles,
             startupCommands: commands,
