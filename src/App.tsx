@@ -7,6 +7,7 @@ import Index from "./pages/Index";
 import KPI from "./pages/KPI";
 import AdminKPI from "./pages/AdminKPI";
 import Auth from "./pages/Auth";
+import Tests from "./pages/Tests";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -39,6 +40,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/kpi" element={<KPI />} />
+            <Route path="/tests" element={<Tests />} />
             <Route path="/admin/kpi" element={<AdminKPI />} />
             <Route path="/auth" element={<Auth />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

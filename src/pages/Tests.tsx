@@ -1,0 +1,318 @@
+import { useState, useEffect } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/hooks/useAuth';
+import UserLayout from '@/components/UserLayout';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Separator } from '@/components/ui/separator';
+import { CheckCircle, FileCode, GitBranch, Github } from 'lucide-react';
+import { toast } from '@/hooks/use-toast';
+
+interface Task {
+  id: string;
+  title: string;
+  description: string;
+  github_repo: string;
+  commit_sha: string;
+  completed_at: string;
+  ai_reasoning_summary: any;
+}
+
+interface CommitFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  changes: number;
+  patch: string;
+  raw_url: string;
+}
+
+interface CommitInfo {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+  url: string;
+}
+
+const Tests = () => {
+  const { user } = useAuth();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
+  const [commitFiles, setCommitFiles] = useState<CommitFile[]>([]);
+  const [commitInfo, setCommitInfo] = useState<CommitInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [profile, setProfile] = useState<any>(null);
+
+  useEffect(() => {
+    if (user) {
+      fetchCompletedTasks();
+      fetchUserProfile();
+    }
+  }, [user]);
+
+  const fetchUserProfile = async () => {
+    if (!user) return;
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('user_id', user.id)
+        .single();
+
+      if (error) throw error;
+      setProfile(data);
+    } catch (error) {
+      console.error('Error fetching profile:', error);
+    }
+  };
+
+  const fetchCompletedTasks = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('tasks')
+        .select('*')
+        .eq('assigned_to', user?.id)
+        .eq('code_review_passed', true)
+        .order('completed_at', { ascending: false });
+
+      if (error) throw error;
+      setTasks(data || []);
+    } catch (error) {
+      console.error('Error fetching completed tasks:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Не удалось загрузить задачи',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchCommitFiles = async (task: Task) => {
+    if (!task.github_repo || !task.commit_sha) {
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Отсутствует информация о репозитории или коммите',
+      });
+      return;
+    }
+
+    setFilesLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('get-commit-files', {
+        body: {
+          repo: task.github_repo,
+          commitSha: task.commit_sha,
+        },
+      });
+
+      if (error) throw error;
+      
+      setCommitFiles(data.files || []);
+      setCommitInfo(data.commit);
+    } catch (error) {
+      console.error('Error fetching commit files:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Не удалось загрузить файлы коммита',
+      });
+    } finally {
+      setFilesLoading(false);
+    }
+  };
+
+  const handleTaskClick = (task: Task) => {
+    setSelectedTask(task);
+    fetchCommitFiles(task);
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'added':
+        return 'bg-green-500/10 text-green-500';
+      case 'modified':
+        return 'bg-blue-500/10 text-blue-500';
+      case 'removed':
+        return 'bg-red-500/10 text-red-500';
+      default:
+        return 'bg-gray-500/10 text-gray-500';
+    }
+  };
+
+  const getStatusText = (status: string) => {
+    switch (status) {
+      case 'added':
+        return 'Добавлен';
+      case 'modified':
+        return 'Изменен';
+      case 'removed':
+        return 'Удален';
+      case 'renamed':
+        return 'Переименован';
+      default:
+        return status;
+    }
+  };
+
+  if (loading) {
+    return (
+      <UserLayout username={profile?.username}>
+        <div className="flex items-center justify-center min-h-[400px]">
+          <div className="text-center">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+            <p className="text-muted-foreground">Загрузка...</p>
+          </div>
+        </div>
+      </UserLayout>
+    );
+  }
+
+  return (
+    <UserLayout username={profile?.username}>
+      <div className="container mx-auto px-4 py-8">
+        <div className="mb-6">
+          <h1 className="text-3xl font-bold mb-2">Тесты</h1>
+          <p className="text-muted-foreground">
+            Список успешно сданных задач с просмотром изменений в коде
+          </p>
+        </div>
+
+        {tasks.length === 0 ? (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center py-12">
+              <CheckCircle className="w-12 h-12 text-muted-foreground mb-4" />
+              <p className="text-muted-foreground text-center">
+                У вас пока нет успешно сданных задач
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Tasks List */}
+            <div className="lg:col-span-1">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Задачи ({tasks.length})</CardTitle>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <ScrollArea className="h-[600px]">
+                    <div className="space-y-2 p-4">
+                      {tasks.map((task) => (
+                        <Button
+                          key={task.id}
+                          variant={selectedTask?.id === task.id ? 'secondary' : 'ghost'}
+                          className="w-full justify-start text-left h-auto py-3 px-4"
+                          onClick={() => handleTaskClick(task)}
+                        >
+                          <div className="flex flex-col gap-1 w-full">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
+                              <span className="font-medium truncate">{task.title}</span>
+                            </div>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(task.completed_at).toLocaleDateString('ru-RU')}
+                            </span>
+                          </div>
+                        </Button>
+                      ))}
+                    </div>
+                  </ScrollArea>
+                </CardContent>
+              </Card>
+            </div>
+
+            {/* Files View */}
+            <div className="lg:col-span-2">
+              {selectedTask ? (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2">
+                      <FileCode className="w-5 h-5" />
+                      {selectedTask.title}
+                    </CardTitle>
+                    {commitInfo && (
+                      <div className="space-y-2 text-sm">
+                        <div className="flex items-center gap-2 text-muted-foreground">
+                          <Github className="w-4 h-4" />
+                          <span className="font-mono">{selectedTask.github_repo}</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-muted-foreground">
+                          <GitBranch className="w-4 h-4" />
+                          <span>Коммит: {commitInfo.sha.substring(0, 7)}</span>
+                        </div>
+                      </div>
+                    )}
+                  </CardHeader>
+                  <CardContent>
+                    {filesLoading ? (
+                      <div className="flex items-center justify-center py-12">
+                        <div className="text-center">
+                          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                          <p className="text-muted-foreground">Загрузка файлов...</p>
+                        </div>
+                      </div>
+                    ) : commitFiles.length === 0 ? (
+                      <div className="text-center py-12">
+                        <p className="text-muted-foreground">Файлы не найдены</p>
+                      </div>
+                    ) : (
+                      <ScrollArea className="h-[600px]">
+                        <div className="space-y-4">
+                          {commitFiles.map((file, index) => (
+                            <div key={index} className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <FileCode className="w-4 h-4 text-muted-foreground" />
+                                  <span className="font-mono text-sm">{file.filename}</span>
+                                </div>
+                                <Badge className={getStatusColor(file.status)}>
+                                  {getStatusText(file.status)}
+                                </Badge>
+                              </div>
+                              <div className="flex gap-4 text-xs text-muted-foreground">
+                                <span className="text-green-500">+{file.additions}</span>
+                                <span className="text-red-500">-{file.deletions}</span>
+                                <span>{file.changes} изменений</span>
+                              </div>
+                              {file.patch && (
+                                <div className="bg-muted rounded-md p-4 overflow-x-auto">
+                                  <pre className="text-xs font-mono whitespace-pre-wrap">
+                                    {file.patch}
+                                  </pre>
+                                </div>
+                              )}
+                              {index < commitFiles.length - 1 && <Separator className="mt-4" />}
+                            </div>
+                          ))}
+                        </div>
+                      </ScrollArea>
+                    )}
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card>
+                  <CardContent className="flex flex-col items-center justify-center py-12">
+                    <FileCode className="w-12 h-12 text-muted-foreground mb-4" />
+                    <p className="text-muted-foreground text-center">
+                      Выберите задачу для просмотра файлов
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </UserLayout>
+  );
+};
+
+export default Tests;
