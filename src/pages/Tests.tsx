@@ -7,8 +7,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { CheckCircle, FileCode, GitBranch, Github } from 'lucide-react';
+import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
 
 interface Task {
   id: string;
@@ -49,6 +58,11 @@ const Tests = () => {
   const [loading, setLoading] = useState(true);
   const [filesLoading, setFilesLoading] = useState(false);
   const [profile, setProfile] = useState<any>(null);
+  const [showTestDialog, setShowTestDialog] = useState(false);
+  const [startupCommands, setStartupCommands] = useState('');
+  const [isRunningTests, setIsRunningTests] = useState(false);
+  const [testProgress, setTestProgress] = useState<string[]>([]);
+  const [testResults, setTestResults] = useState<any>(null);
 
   useEffect(() => {
     if (user) {
@@ -164,6 +178,110 @@ const Tests = () => {
     }
   };
 
+  const handleRunTests = async () => {
+    if (!selectedTask || !startupCommands.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Введите команды для запуска',
+      });
+      return;
+    }
+
+    setIsRunningTests(true);
+    setTestProgress([]);
+    setTestResults(null);
+    setShowTestDialog(false);
+
+    try {
+      const commands = startupCommands.split('\n').filter(cmd => cmd.trim());
+      const changedFiles = commitFiles
+        .filter(f => f.status !== 'removed')
+        .map(f => f.filename)
+        .filter(f => f.endsWith('.py'));
+
+      if (changedFiles.length === 0) {
+        toast({
+          variant: 'destructive',
+          title: 'Ошибка',
+          description: 'Нет Python файлов для тестирования',
+        });
+        setIsRunningTests(false);
+        return;
+      }
+
+      const response = await fetch(
+        'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/run-automated-tests',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          },
+          body: JSON.stringify({
+            repo: selectedTask.github_repo,
+            branch: commitInfo?.branch || 'main',
+            commitSha: selectedTask.commit_sha,
+            changedFiles,
+            startupCommands: commands,
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error('Failed to start testing');
+      }
+
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder();
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const text = decoder.decode(value);
+          const lines = text.split('\n');
+
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              try {
+                const data = JSON.parse(line.slice(6));
+                
+                if (data.type === 'progress') {
+                  setTestProgress(prev => [...prev, data.message]);
+                } else if (data.type === 'error') {
+                  toast({
+                    variant: 'destructive',
+                    title: 'Ошибка',
+                    description: data.message,
+                  });
+                } else if (data.type === 'complete') {
+                  setTestResults(data.result);
+                  toast({
+                    title: 'Тестирование завершено',
+                    description: 'Проверьте результаты ниже',
+                  });
+                }
+              } catch (e) {
+                console.error('Failed to parse SSE data:', e);
+              }
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error('Error running tests:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Не удалось запустить тестирование',
+      });
+    } finally {
+      setIsRunningTests(false);
+    }
+  };
+
   if (loading) {
     return (
       <UserLayout username={profile?.username}>
@@ -236,26 +354,96 @@ const Tests = () => {
               {selectedTask ? (
                 <Card>
                   <CardHeader>
-                    <CardTitle className="flex items-center gap-2">
-                      <FileCode className="w-5 h-5" />
-                      {selectedTask.title}
-                    </CardTitle>
-                    {commitInfo && (
-                      <div className="space-y-2 text-sm">
-                        <div className="flex items-center gap-2 text-muted-foreground">
-                          <Github className="w-4 h-4" />
-                          <span className="font-mono">{selectedTask.github_repo}</span>
-                        </div>
-                        <div className="flex items-center gap-2 text-muted-foreground">
-                          <GitBranch className="w-4 h-4" />
-                          <span>
-                            Ветка: {commitInfo.branch ?? 'неизвестна'} • Коммит: {commitInfo.sha.substring(0, 7)}
-                          </span>
-                        </div>
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1">
+                        <CardTitle className="flex items-center gap-2">
+                          <FileCode className="w-5 h-5" />
+                          {selectedTask.title}
+                        </CardTitle>
+                        {commitInfo && (
+                          <div className="space-y-2 text-sm mt-2">
+                            <div className="flex items-center gap-2 text-muted-foreground">
+                              <Github className="w-4 h-4" />
+                              <span className="font-mono">{selectedTask.github_repo}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-muted-foreground">
+                              <GitBranch className="w-4 h-4" />
+                              <span>
+                                Ветка: {commitInfo.branch ?? 'неизвестна'} • Коммит: {commitInfo.sha.substring(0, 7)}
+                              </span>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
+                      <Button
+                        onClick={() => setShowTestDialog(true)}
+                        disabled={isRunningTests || filesLoading}
+                        className="ml-4"
+                      >
+                        {isRunningTests ? (
+                          <>
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            Тестирование...
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4 mr-2" />
+                            Протестировать
+                          </>
+                        )}
+                      </Button>
+                    </div>
                   </CardHeader>
                   <CardContent>
+                    {isRunningTests && testProgress.length > 0 && (
+                      <div className="mb-6 p-4 bg-muted rounded-md">
+                        <h3 className="font-semibold mb-2">Прогресс тестирования:</h3>
+                        <ScrollArea className="h-[200px]">
+                          <div className="space-y-1">
+                            {testProgress.map((msg, idx) => (
+                              <div key={idx} className="text-sm text-muted-foreground">
+                                • {msg}
+                              </div>
+                            ))}
+                          </div>
+                        </ScrollArea>
+                      </div>
+                    )}
+
+                    {testResults && (
+                      <div className="mb-6 space-y-4">
+                        <div className="p-4 bg-muted rounded-md">
+                          <h3 className="font-semibold mb-2">Результаты тестирования:</h3>
+                          <ScrollArea className="h-[300px]">
+                            <pre className="text-xs font-mono whitespace-pre-wrap">
+                              {testResults.testResults}
+                            </pre>
+                          </ScrollArea>
+                        </div>
+                        
+                        {testResults.executionLog && (
+                          <div className="p-4 bg-muted rounded-md">
+                            <h3 className="font-semibold mb-2">Лог выполнения:</h3>
+                            <ScrollArea className="h-[200px]">
+                              <pre className="text-xs font-mono whitespace-pre-wrap">
+                                {testResults.executionLog}
+                              </pre>
+                            </ScrollArea>
+                          </div>
+                        )}
+
+                        <div className="p-4 bg-muted rounded-md">
+                          <h3 className="font-semibold mb-2">Созданные тестовые файлы:</h3>
+                          <ul className="list-disc list-inside text-sm">
+                            {testResults.testFiles.map((file: string, idx: number) => (
+                              <li key={idx} className="text-muted-foreground">{file}</li>
+                            ))}
+                          </ul>
+                        </div>
+                        <Separator />
+                      </div>
+                    )}
+
                     {filesLoading ? (
                       <div className="flex items-center justify-center py-12">
                         <div className="text-center">
@@ -326,6 +514,41 @@ const Tests = () => {
             </div>
           </div>
         )}
+
+        <Dialog open={showTestDialog} onOpenChange={setShowTestDialog}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Настройка автоматического тестирования</DialogTitle>
+              <DialogDescription>
+                Введите команды для запуска FastAPI приложения (каждая команда с новой строки)
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div>
+                <Label htmlFor="commands">Команды запуска</Label>
+                <Textarea
+                  id="commands"
+                  placeholder={`pip install -r requirements.txt\npython -m uvicorn main:app --host 0.0.0.0 --port 8000 &\nsleep 5`}
+                  value={startupCommands}
+                  onChange={(e) => setStartupCommands(e.target.value)}
+                  className="min-h-[200px] font-mono text-sm"
+                />
+                <p className="text-xs text-muted-foreground mt-2">
+                  Пример: установка зависимостей, запуск сервера, ожидание готовности
+                </p>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setShowTestDialog(false)}>
+                  Отмена
+                </Button>
+                <Button onClick={handleRunTests} disabled={!startupCommands.trim()}>
+                  <Play className="w-4 h-4 mr-2" />
+                  Запустить тестирование
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
       </div>
     </UserLayout>
   );

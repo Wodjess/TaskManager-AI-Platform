@@ -20,3 +20,12 @@ verify_jwt = true
 
 [functions.continue-verification-chat]
 verify_jwt = true
+
+[functions.get-commit-files]
+verify_jwt = true
+
+[functions.run-automated-tests]
+verify_jwt = true
+
+[functions.increment-safety-scores]
+verify_jwt = false
