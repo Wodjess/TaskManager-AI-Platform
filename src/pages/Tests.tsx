@@ -198,6 +198,7 @@ const Tests = () => {
       }
 
       setSelectedRunId(runId);
+      setShowChatDialog(true);
     } catch (error) {
       console.error('Error loading run messages:', error);
     }
