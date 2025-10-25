@@ -72,8 +72,15 @@ const Tests = () => {
     if (user) {
       fetchCompletedTasks();
       fetchUserProfile();
+      fetchTestRuns();
     }
   }, [user]);
+
+  useEffect(() => {
+    if (selectedTask) {
+      fetchTestRunsForTask(selectedTask.id);
+    }
+  }, [selectedTask]);
 
   // Auto-scroll to bottom when new chat messages arrive
   useEffect(() => {
@@ -124,6 +131,73 @@ const Tests = () => {
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchTestRuns = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('test_runs')
+        .select('*')
+        .eq('user_id', user?.id)
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      if (error) throw error;
+      setTestRuns(data || []);
+    } catch (error) {
+      console.error('Error fetching test runs:', error);
+    }
+  };
+
+  const fetchTestRunsForTask = async (taskId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('test_runs')
+        .select('*')
+        .eq('task_id', taskId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setTestRuns(data || []);
+    } catch (error) {
+      console.error('Error fetching task test runs:', error);
+    }
+  };
+
+  const loadRunMessages = async (runId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from('test_run_messages')
+        .select('*')
+        .eq('run_id', runId)
+        .order('created_at', { ascending: true });
+
+      if (error) throw error;
+
+      setChatMessages(data.map(msg => ({
+        role: msg.role,
+        content: msg.content
+      })));
+
+      // Load run details
+      const { data: runData } = await supabase
+        .from('test_runs')
+        .select('*')
+        .eq('id', runId)
+        .single();
+
+      if (runData) {
+        setTestResults({
+          summary: runData.summary,
+          tests_passed: runData.tests_passed,
+          total_commands: runData.total_commands
+        });
+      }
+
+      setSelectedRunId(runId);
+    } catch (error) {
+      console.error('Error loading run messages:', error);
     }
   };
 
@@ -208,6 +282,7 @@ const Tests = () => {
     setIsRunningTests(true);
     setChatMessages([]);
     setTestResults(null);
+    setSelectedRunId(null);
     setShowTestDialog(false);
 
     try {
@@ -241,6 +316,7 @@ const Tests = () => {
             commitSha: selectedTask.commit_sha,
             changedFiles,
             startupCommands: commands,
+            taskId: selectedTask.id
           }),
         }
       );
@@ -265,7 +341,9 @@ const Tests = () => {
               try {
                 const data = JSON.parse(line.slice(6));
                 
-                if (data.type === 'chat') {
+                if (data.type === 'run_started') {
+                  setCurrentRunId(data.run_id);
+                } else if (data.type === 'chat') {
                   setChatMessages(prev => [...prev, { role: data.role, content: data.content }]);
                 } else if (data.type === 'error') {
                   setChatMessages(prev => [...prev, { role: 'system', content: `❌ Ошибка: ${data.message}` }]);
@@ -280,6 +358,8 @@ const Tests = () => {
                     title: 'Тестирование завершено',
                     description: `Выполнено ${data.total_commands} команд`,
                   });
+                  // Refresh runs list
+                  fetchTestRunsForTask(selectedTask.id);
                 }
               } catch (e) {
                 console.error('Failed to parse SSE data:', e);
@@ -367,10 +447,63 @@ const Tests = () => {
               </Card>
             </div>
 
-            {/* Files View */}
+            {/* Files and Testing View */}
             <div className="lg:col-span-2">
               {selectedTask ? (
-                <Card>
+                <div className="space-y-6">
+                  {/* Test History Sidebar */}
+                  {testRuns.length > 0 && (
+                    <Card>
+                      <CardHeader>
+                        <CardTitle className="text-sm">История тестирований ({testRuns.length})</CardTitle>
+                      </CardHeader>
+                      <CardContent className="p-0">
+                        <ScrollArea className="h-[200px]">
+                          <div className="space-y-1 p-4">
+                            {testRuns.map((run) => (
+                              <Button
+                                key={run.id}
+                                variant={selectedRunId === run.id ? 'secondary' : 'ghost'}
+                                className="w-full justify-start text-left h-auto py-2 px-3"
+                                onClick={() => loadRunMessages(run.id)}
+                                disabled={isRunningTests}
+                              >
+                                <div className="flex flex-col gap-1 w-full">
+                                  <div className="flex items-center gap-2">
+                                    <Badge 
+                                      variant={
+                                        run.status === 'completed' 
+                                          ? (run.tests_passed ? 'default' : 'destructive')
+                                          : run.status === 'running'
+                                          ? 'outline'
+                                          : 'secondary'
+                                      }
+                                      className="text-xs"
+                                    >
+                                      {run.status === 'completed' && (run.tests_passed ? '✅' : '❌')}
+                                      {run.status === 'running' && '⏳'}
+                                      {run.status === 'failed' && '💥'}
+                                    </Badge>
+                                    <span className="text-xs">
+                                      {new Date(run.created_at).toLocaleString('ru-RU')}
+                                    </span>
+                                  </div>
+                                  {run.summary && (
+                                    <span className="text-xs text-muted-foreground line-clamp-1">
+                                      {run.summary}
+                                    </span>
+                                  )}
+                                </div>
+                              </Button>
+                            ))}
+                          </div>
+                        </ScrollArea>
+                      </CardContent>
+                    </Card>
+                  )}
+
+                  {/* Main Test View */}
+                  <Card>
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <div className="flex-1">
@@ -534,6 +667,7 @@ const Tests = () => {
                     )}
                   </CardContent>
                 </Card>
+                </div>
               ) : (
                 <Card>
                   <CardContent className="flex flex-col items-center justify-center py-12">
