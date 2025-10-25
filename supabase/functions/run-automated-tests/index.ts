@@ -358,7 +358,7 @@ TESTS_PASSED: true/false
             .join('\n\n');
 
           const startupCommandsContext = startupCommands.length > 0
-            ? `\n\nПользователь предлагает следующие команды запуска:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nТы можешь использовать эти команды или свои собственные, в зависимости от того, что будет работать лучше.`
+            ? `\n\n⚠️ ВАЖНО - Рекомендации от пользователя:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nОБЯЗАТЕЛЬНО учитывай эти рекомендации при написании и запуске тестов. Пользователь знает специфику проекта.`
             : '';
 
           const taskContext = taskTitle 
@@ -378,10 +378,10 @@ TESTS_PASSED: true/false
 Репозиторий уже склонирован и готов к работе.
 Рабочая директория: ${repoPath}
 Репозиторий: ${repo}
-Ветка: ${branch}${taskContext}
+Ветка: ${branch}${taskContext}${startupCommandsContext}
 
 Измененные файлы:
-${filesContext}${startupCommandsContext}`;
+${filesContext}`;
 
           sendMessage('chat', { 
             role: 'assistant', 
