@@ -61,7 +61,7 @@ const Tests = () => {
   const [showTestDialog, setShowTestDialog] = useState(false);
   const [startupCommands, setStartupCommands] = useState('');
   const [isRunningTests, setIsRunningTests] = useState(false);
-  const [testProgress, setTestProgress] = useState<string[]>([]);
+  const [chatMessages, setChatMessages] = useState<Array<{role: string; content: string}>>([]);
   const [testResults, setTestResults] = useState<any>(null);
 
   useEffect(() => {
@@ -189,7 +189,7 @@ const Tests = () => {
     }
 
     setIsRunningTests(true);
-    setTestProgress([]);
+    setChatMessages([]);
     setTestResults(null);
     setShowTestDialog(false);
 
@@ -216,7 +216,7 @@ const Tests = () => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+            'Authorization': `Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpscWtlYWdnYWJmdXF6c2thZHRvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTYxMTQxOTgsImV4cCI6MjA3MTY5MDE5OH0.6IYu4aythlXVM_MLyG9TbdD8oSiSm2PuwJkI4y-i2TA`,
           },
           body: JSON.stringify({
             repo: selectedTask.github_repo,
@@ -248,19 +248,20 @@ const Tests = () => {
               try {
                 const data = JSON.parse(line.slice(6));
                 
-                if (data.type === 'progress') {
-                  setTestProgress(prev => [...prev, data.message]);
+                if (data.type === 'chat') {
+                  setChatMessages(prev => [...prev, { role: data.role, content: data.content }]);
                 } else if (data.type === 'error') {
+                  setChatMessages(prev => [...prev, { role: 'system', content: `❌ Ошибка: ${data.message}` }]);
                   toast({
                     variant: 'destructive',
                     title: 'Ошибка',
                     description: data.message,
                   });
                 } else if (data.type === 'complete') {
-                  setTestResults(data.result);
+                  setTestResults(data);
                   toast({
                     title: 'Тестирование завершено',
-                    description: 'Проверьте результаты ниже',
+                    description: `Выполнено ${data.total_commands} команд`,
                   });
                 }
               } catch (e) {
@@ -395,14 +396,38 @@ const Tests = () => {
                     </div>
                   </CardHeader>
                   <CardContent>
-                    {isRunningTests && testProgress.length > 0 && (
+                    {(chatMessages.length > 0 || isRunningTests) && (
                       <div className="mb-6 p-4 bg-muted rounded-md">
-                        <h3 className="font-semibold mb-2">Прогресс тестирования:</h3>
-                        <ScrollArea className="h-[200px]">
-                          <div className="space-y-1">
-                            {testProgress.map((msg, idx) => (
-                              <div key={idx} className="text-sm text-muted-foreground">
-                                • {msg}
+                        <div className="flex items-center justify-between mb-3">
+                          <h3 className="font-semibold">💬 Чат: GPT-5 ↔️ Сервер</h3>
+                          {isRunningTests && (
+                            <Badge variant="outline" className="animate-pulse">
+                              <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                              В процессе
+                            </Badge>
+                          )}
+                        </div>
+                        <ScrollArea className="h-[400px]">
+                          <div className="space-y-3">
+                            {chatMessages.map((msg, idx) => (
+                              <div 
+                                key={idx} 
+                                className={`p-3 rounded-md ${
+                                  msg.role === 'system' 
+                                    ? 'bg-blue-500/10 border border-blue-500/20' 
+                                    : msg.role === 'assistant'
+                                    ? 'bg-purple-500/10 border border-purple-500/20'
+                                    : 'bg-green-500/10 border border-green-500/20'
+                                }`}
+                              >
+                                <div className="flex items-start gap-2">
+                                  <Badge variant="secondary" className="text-xs shrink-0">
+                                    {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5' : '⚙️ Сервер'}
+                                  </Badge>
+                                  <div className="text-sm whitespace-pre-wrap flex-1 font-mono">
+                                    {msg.content}
+                                  </div>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -411,36 +436,27 @@ const Tests = () => {
                     )}
 
                     {testResults && (
-                      <div className="mb-6 space-y-4">
-                        <div className="p-4 bg-muted rounded-md">
-                          <h3 className="font-semibold mb-2">Результаты тестирования:</h3>
-                          <ScrollArea className="h-[300px]">
-                            <pre className="text-xs font-mono whitespace-pre-wrap">
-                              {testResults.testResults}
-                            </pre>
-                          </ScrollArea>
-                        </div>
-                        
-                        {testResults.executionLog && (
-                          <div className="p-4 bg-muted rounded-md">
-                            <h3 className="font-semibold mb-2">Лог выполнения:</h3>
-                            <ScrollArea className="h-[200px]">
-                              <pre className="text-xs font-mono whitespace-pre-wrap">
-                                {testResults.executionLog}
-                              </pre>
-                            </ScrollArea>
+                      <div className="mb-6 p-4 rounded-md border-2 border-green-500/50 bg-green-500/10">
+                        <h3 className="font-semibold mb-2 flex items-center gap-2">
+                          <CheckCircle className="w-5 h-5 text-green-500" />
+                          Результаты тестирования
+                        </h3>
+                        <div className="space-y-2 text-sm">
+                          <div>
+                            <span className="font-medium">Статус:</span>{' '}
+                            <Badge variant={testResults.tests_passed ? 'default' : 'destructive'}>
+                              {testResults.tests_passed ? '✅ Успешно' : '❌ Есть проблемы'}
+                            </Badge>
                           </div>
-                        )}
-
-                        <div className="p-4 bg-muted rounded-md">
-                          <h3 className="font-semibold mb-2">Созданные тестовые файлы:</h3>
-                          <ul className="list-disc list-inside text-sm">
-                            {testResults.testFiles.map((file: string, idx: number) => (
-                              <li key={idx} className="text-muted-foreground">{file}</li>
-                            ))}
-                          </ul>
+                          <div>
+                            <span className="font-medium">Всего команд выполнено:</span> {testResults.total_commands}
+                          </div>
+                          <div className="mt-3 p-3 bg-muted rounded-md">
+                            <p className="font-medium mb-1">Итоговый отчет:</p>
+                            <p className="text-muted-foreground whitespace-pre-wrap">{testResults.summary}</p>
+                          </div>
                         </div>
-                        <Separator />
+                        <Separator className="my-4" />
                       </div>
                     )}
 
