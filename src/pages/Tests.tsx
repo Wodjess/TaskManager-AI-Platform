@@ -80,8 +80,8 @@ const Tests = () => {
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [buildScript, setBuildScript] = useState<string>('');
   const [fullContext, setFullContext] = useState(false);
+  const [autoLoop, setAutoLoop] = useState(true);
   const [lastRunIdForRetry, setLastRunIdForRetry] = useState<string | null>(null);
-
   useEffect(() => {
     if (user) {
       fetchCompletedTasks();
@@ -446,6 +446,22 @@ const Tests = () => {
                   });
                   // Refresh runs list
                   fetchTestRunsForTask(selectedTask.id);
+                  // Auto-loop until success
+                  if (autoLoop && data.tests_passed === false) {
+                    toast({ title: 'Автоповтор', description: 'Запускаем следующую итерацию для исправления ошибок...' });
+                    setTimeout(() => {
+                      if (currentRunId) {
+                        handleRunTests(currentRunId);
+                      } else if (lastRunIdForRetry) {
+                        handleRunTests(lastRunIdForRetry);
+                      } else {
+                        handleRunTests(null);
+                      }
+                    }, 1500);
+                    return;
+                  } else {
+                    setIsRunningTests(false);
+                  }
                 }
               } catch (e) {
                 console.error('Failed to parse SSE data:', e, 'line:', jsonStr);
@@ -739,6 +755,23 @@ const Tests = () => {
                 </div>
                 <p className="text-sm text-muted-foreground">
                   AI получит полное содержимое файлов без обрезки. Полезно для больших файлов, но увеличивает затраты.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="checkbox"
+                    id="auto-loop"
+                    checked={autoLoop}
+                    onChange={(e) => setAutoLoop(e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  <Label htmlFor="auto-loop" className="cursor-pointer">
+                    Автоматически повторять до успеха
+                  </Label>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  После завершения с ошибками перезапускать сессию и продолжать исправления.
                 </p>
               </div>
               <div className="flex justify-end gap-2">
