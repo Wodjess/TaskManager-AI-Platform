@@ -31,12 +31,8 @@ interface CommitSelectorProps {
 
 const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription, username, onSuccess }: CommitSelectorProps) => {
   const [customRepo, setCustomRepo] = useState('');
-  const [useCustomRepo, setUseCustomRepo] = useState(false);
-  
-  const availableRepos = [
-    'The-BM-AI/SalesPrediction_Enterprise',
-    'custom',
-  ];
+  const [orgRepos, setOrgRepos] = useState<string[]>([]);
+  const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   
   const [repo, setRepo] = useState('The-BM-AI/SalesPrediction_Enterprise');
   const [branch, setBranch] = useState('main');
@@ -56,20 +52,56 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
     return repo;
   };
 
+  // Load repos when dialog opens
+  useEffect(() => {
+    if (open) {
+      fetchRepos();
+    }
+  }, [open]);
+
   // Load branches when repo changes
   useEffect(() => {
     const actualRepo = getActualRepo();
-    if (actualRepo && open && actualRepo !== 'custom') {
+    if (actualRepo && actualRepo !== 'custom' && branches.length === 0) {
       fetchBranches();
     }
-  }, [repo, customRepo, open]);
+  }, [repo, customRepo]);
 
-  // Load commits when dialog opens with default repo
-  useEffect(() => {
-    if (open && repo && repo !== 'custom') {
-      fetchBranches();
+  const fetchRepos = async () => {
+    setIsLoadingRepos(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('get-github-repos', {
+        body: { org: 'The-BM-AI' }
+      });
+
+      if (error) throw error;
+      if (data.error) throw new Error(data.error);
+
+      const repoNames = data.repos.map((r: any) => r.full_name);
+      setOrgRepos(repoNames);
+
+      // Set default repo if SalesPrediction_Enterprise exists
+      if (repoNames.includes('The-BM-AI/SalesPrediction_Enterprise')) {
+        setRepo('The-BM-AI/SalesPrediction_Enterprise');
+      } else if (repoNames.length > 0) {
+        setRepo(repoNames[0]);
+      }
+
+      toast({
+        title: "Репозитории загружены",
+        description: `Найдено ${repoNames.length} репозиториев`
+      });
+    } catch (error) {
+      console.error('Error fetching repos:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка загрузки репозиториев",
+        description: error instanceof Error ? error.message : "Не удалось загрузить репозитории"
+      });
+    } finally {
+      setIsLoadingRepos(false);
     }
-  }, [open]);
+  };
 
   const fetchBranches = async () => {
     const actualRepo = getActualRepo();
@@ -267,17 +299,20 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
                     setCustomRepo('');
                   }
                 }} 
-                disabled={isLoadingCommits || isLoadingBranches}
+                disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
               >
                 <SelectTrigger id="repo" className="bg-background">
                   <SelectValue placeholder="Выберите репозиторий" />
                 </SelectTrigger>
                 <SelectContent className="bg-background border border-border z-50">
-                  {availableRepos.map((r) => (
+                  {orgRepos.map((r) => (
                     <SelectItem key={r} value={r} className="hover:bg-muted">
-                      {r === 'custom' ? 'Другой репозиторий...' : r}
+                      {r}
                     </SelectItem>
                   ))}
+                  <SelectItem key="custom" value="custom" className="hover:bg-muted">
+                    Другой репозиторий...
+                  </SelectItem>
                 </SelectContent>
               </Select>
               {repo === 'custom' && (
@@ -286,13 +321,13 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
                   placeholder="owner/repository"
                   value={customRepo}
                   onChange={(e) => setCustomRepo(e.target.value)}
-                  disabled={isLoadingCommits || isLoadingBranches}
+                  disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
                 />
               )}
             </div>
             <div>
               <Label htmlFor="branch">Ветка</Label>
-              <Select value={branch} onValueChange={setBranch} disabled={isLoadingCommits || isLoadingBranches || branches.length === 0}>
+              <Select value={branch} onValueChange={setBranch} disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos || branches.length === 0}>
                 <SelectTrigger id="branch" className="bg-background">
                   <SelectValue placeholder={isLoadingBranches ? "Загрузка..." : "Выберите ветку"} />
                 </SelectTrigger>
@@ -312,7 +347,7 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
 
           <Button 
             onClick={fetchCommits} 
-            disabled={isLoadingCommits || isLoadingBranches || !branch || (repo === 'custom' && !customRepo.trim())}
+            disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos || !branch || (repo === 'custom' && !customRepo.trim())}
             className="w-full"
           >
             {isLoadingCommits ? (
