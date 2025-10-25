@@ -88,22 +88,19 @@ Respond with a JSON object in this format:
   "issues": ["list of any issues found, or empty array if none"]
 }`;
 
-    console.log('Sending verification request to OpenAI...');
+    console.log('Sending verification request to OpenAI using gpt-5-codex...');
 
-    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+    const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: 'You are a helpful code reviewer. Always respond with valid JSON.' },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.3,
-        response_format: { type: "json_object" }
+        model: 'gpt-5-codex',
+        instructions: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified.',
+        input: prompt,
+        max_output_tokens: 2000
       }),
     });
 
@@ -117,7 +114,36 @@ Respond with a JSON object in this format:
     }
 
     const openaiData = await openaiResponse.json();
-    const aiResponse = JSON.parse(openaiData.choices[0].message.content);
+    console.log('OpenAI raw response:', JSON.stringify(openaiData));
+    
+    // Parse response from gpt-5-codex (Responses API format)
+    let aiResponse;
+    try {
+      // gpt-5-codex uses the Responses API format
+      if (openaiData.output && Array.isArray(openaiData.output)) {
+        const messageOutput = openaiData.output.find((item: any) => item.type === 'message');
+        if (messageOutput && messageOutput.content && Array.isArray(messageOutput.content)) {
+          const textContent = messageOutput.content.find((c: any) => c.type === 'text');
+          if (textContent && textContent.text) {
+            // Remove markdown code blocks if present
+            let jsonText = textContent.text.trim();
+            if (jsonText.startsWith('```json')) {
+              jsonText = jsonText.replace(/^```json\n/, '').replace(/\n```$/, '');
+            } else if (jsonText.startsWith('```')) {
+              jsonText = jsonText.replace(/^```\n/, '').replace(/\n```$/, '');
+            }
+            aiResponse = JSON.parse(jsonText);
+          }
+        }
+      }
+      
+      if (!aiResponse) {
+        throw new Error('Invalid response format from OpenAI');
+      }
+    } catch (parseError) {
+      console.error('Error parsing OpenAI response:', parseError);
+      throw new Error('Failed to parse AI response');
+    }
 
     console.log('AI verification result:', aiResponse);
 
