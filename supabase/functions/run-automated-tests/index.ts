@@ -133,6 +133,8 @@ serve(async (req) => {
         port: 22,
         username: SSH_USER,
         password: SSH_PASSWORD,
+        keepaliveInterval: 10000,
+        keepaliveCountMax: 86400,
       });
     });
 
@@ -144,8 +146,29 @@ serve(async (req) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...data })}\n\n`));
         };
 
+        // Heartbeat to keep SSE alive during long operations
+        let heartbeatId: number | undefined;
+        const startHeartbeat = () => {
+          heartbeatId = setInterval(() => {
+            try {
+              controller.enqueue(encoder.encode(`event: heartbeat\ndata: {\"t\": ${Date.now()} }\n\n`));
+            } catch (_) {
+              // ignore
+            }
+          }, 15000) as unknown as number;
+        };
+        const stopHeartbeat = () => {
+          if (heartbeatId !== undefined) {
+            clearInterval(heartbeatId as unknown as number);
+            heartbeatId = undefined;
+          }
+        };
+
           let runId: string | null = null;
           let finalized = false;
+
+        // start keepalive
+        startHeartbeat();
 
         try {
           // Create test run record
@@ -481,6 +504,7 @@ TESTS_PASSED: true/false
           await execSSHCommand(`rm -rf ${workspace}`);
 
           sshClient.end();
+          stopHeartbeat();
           controller.close();
 
         } catch (error) {
@@ -495,6 +519,7 @@ TESTS_PASSED: true/false
           } catch {}
           
           sshClient.end();
+          stopHeartbeat();
           controller.close();
         }
       },
@@ -506,6 +531,7 @@ TESTS_PASSED: true/false
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
         'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no',
       },
     });
 
