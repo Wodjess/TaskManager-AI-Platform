@@ -340,7 +340,7 @@ TESTS_PASSED: true/false
                 model: 'gpt-5-codex',
                 instructions: systemPrompt,
                 input: conversationInput,
-                max_output_tokens: 4000
+                max_output_tokens: 16000
               }),
             });
 
