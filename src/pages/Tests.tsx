@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import UserLayout from '@/components/UserLayout';
@@ -63,6 +63,7 @@ const Tests = () => {
   const [isRunningTests, setIsRunningTests] = useState(false);
   const [chatMessages, setChatMessages] = useState<Array<{role: string; content: string}>>([]);
   const [testResults, setTestResults] = useState<any>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (user) {
@@ -70,6 +71,19 @@ const Tests = () => {
       fetchUserProfile();
     }
   }, [user]);
+
+  // Auto-scroll to bottom when new chat messages arrive
+  useEffect(() => {
+    if (chatScrollRef.current && chatMessages.length > 0) {
+      const scrollElement = chatScrollRef.current.querySelector('[data-radix-scroll-area-viewport]');
+      if (scrollElement) {
+        scrollElement.scrollTo({
+          top: scrollElement.scrollHeight,
+          behavior: 'smooth'
+        });
+      }
+    }
+  }, [chatMessages]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -407,12 +421,12 @@ const Tests = () => {
                             </Badge>
                           )}
                         </div>
-                        <ScrollArea className="h-[400px]">
+                        <ScrollArea ref={chatScrollRef} className="h-[400px]">
                           <div className="space-y-3">
                             {chatMessages.map((msg, idx) => (
                               <div 
                                 key={idx} 
-                                className={`p-3 rounded-md ${
+                                className={`p-3 rounded-md animate-fade-in ${
                                   msg.role === 'system' 
                                     ? 'bg-blue-500/10 border border-blue-500/20' 
                                     : msg.role === 'assistant'
