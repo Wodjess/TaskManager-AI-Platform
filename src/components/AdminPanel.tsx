@@ -56,6 +56,8 @@ const AdminPanel = () => {
   const [deleteDialogUser, setDeleteDialogUser] = useState<User | null>(null);
   const [passwordDialogUser, setPasswordDialogUser] = useState<User | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [editUsernameDialogUser, setEditUsernameDialogUser] = useState<User | null>(null);
+  const [newUsername, setNewUsername] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isUsersTableOpen, setIsUsersTableOpen] = useState(true);
   const [isAllTasksOpen, setIsAllTasksOpen] = useState(true);
@@ -240,6 +242,38 @@ const AdminPanel = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось изменить пароль",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleChangeUsername = async () => {
+    if (!editUsernameDialogUser || !newUsername.trim()) return;
+    
+    setIsLoading(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ username: newUsername.trim() })
+        .eq('user_id', editUsernameDialogUser.id);
+
+      if (error) throw error;
+
+      toast({
+        title: "Никнейм изменен",
+        description: `Никнейм успешно изменен на "${newUsername}"`,
+      });
+
+      setEditUsernameDialogUser(null);
+      setNewUsername('');
+      await fetchUsers(); // Обновляем список пользователей
+    } catch (error) {
+      console.error('Error changing username:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось изменить никнейм",
       });
     } finally {
       setIsLoading(false);
@@ -940,6 +974,18 @@ const AdminPanel = () => {
                            <Button
                              size="sm"
                              variant="outline"
+                             onClick={() => {
+                               setEditUsernameDialogUser(user);
+                               setNewUsername(user.username);
+                             }}
+                             className="text-cyan-400 border-cyan-400/50 hover:bg-cyan-950/30 dark:hover:bg-cyan-950/50"
+                           >
+                             <Edit className="w-3 h-3 mr-1" />
+                             Изменить ник
+                           </Button>
+                           <Button
+                             size="sm"
+                             variant="outline"
                              onClick={() => setPasswordDialogUser(user)}
                              className="text-blue-400 border-blue-400/50 hover:bg-blue-950/30 dark:hover:bg-blue-950/50"
                            >
@@ -1037,6 +1083,55 @@ const AdminPanel = () => {
                 disabled={isLoading || newPassword.length < 6}
               >
                 {isLoading ? 'Изменение...' : 'Изменить пароль'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Username Dialog */}
+      <Dialog open={!!editUsernameDialogUser} onOpenChange={() => {
+        setEditUsernameDialogUser(null);
+        setNewUsername('');
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Изменить никнейм</DialogTitle>
+            <DialogDescription>
+              Изменение никнейма для пользователя "{editUsernameDialogUser?.full_name}"
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="newUsername">Новый никнейм</Label>
+              <Input
+                id="newUsername"
+                type="text"
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="Введите новый никнейм"
+                required
+              />
+              <p className="text-sm text-muted-foreground">
+                Текущий никнейм: {editUsernameDialogUser?.username}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button 
+                variant="outline" 
+                onClick={() => {
+                  setEditUsernameDialogUser(null);
+                  setNewUsername('');
+                }}
+                disabled={isLoading}
+              >
+                Отмена
+              </Button>
+              <Button 
+                onClick={handleChangeUsername}
+                disabled={isLoading || !newUsername.trim() || newUsername.trim() === editUsernameDialogUser?.username}
+              >
+                {isLoading ? 'Сохранение...' : 'Сохранить'}
               </Button>
             </div>
           </div>
