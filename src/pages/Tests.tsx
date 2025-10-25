@@ -238,7 +238,11 @@ const Tests = () => {
 
   const handleTaskClick = (task: Task) => {
     setSelectedTask(task);
+    setSelectedRunId(null);
+    setChatMessages([]);
+    setTestResults(null);
     fetchCommitFiles(task);
+    fetchTestRunsForTask(task.id);
   };
 
   const getStatusColor = (status: string) => {
@@ -302,13 +306,25 @@ const Tests = () => {
         return;
       }
 
+      // Get current session token
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        toast({
+          variant: 'destructive',
+          title: 'Ошибка',
+          description: 'Необходимо войти в систему',
+        });
+        setIsRunningTests(false);
+        return;
+      }
+
       const response = await fetch(
         'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/run-automated-tests',
         {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpscWtlYWdnYWJmdXF6c2thZHRvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTYxMTQxOTgsImV4cCI6MjA3MTY5MDE5OH0.6IYu4aythlXVM_MLyG9TbdD8oSiSm2PuwJkI4y-i2TA`,
+            'Authorization': `Bearer ${session.access_token}`,
           },
           body: JSON.stringify({
             repo: selectedTask.github_repo,
@@ -322,7 +338,8 @@ const Tests = () => {
       );
 
       if (!response.ok) {
-        throw new Error('Failed to start testing');
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Failed to start testing');
       }
 
       const reader = response.body?.getReader();
