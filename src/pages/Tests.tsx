@@ -448,9 +448,9 @@ const Tests = () => {
                           onClick={() => handleTaskClick(task)}
                         >
                           <div className="flex flex-col gap-1 w-full min-w-0">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
-                              <span className="font-medium truncate flex-1 min-w-0">{task.title}</span>
+                            <div className="flex items-start gap-2 min-w-0">
+                              <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0 mt-0.5" />
+                              <span className="font-medium flex-1 min-w-0 break-words">{task.title}</span>
                             </div>
                             <span className="text-xs text-muted-foreground">
                               {new Date(task.completed_at).toLocaleDateString('ru-RU')}
