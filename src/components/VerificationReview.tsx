@@ -22,6 +22,7 @@ interface Task {
   ai_verification_context: string | null;
   ai_full_response: any;
   ai_reasoning_summary: any;
+  verification_history: any;
 }
 
 interface Message {
@@ -80,7 +81,7 @@ export const VerificationReview = () => {
   const fetchUserTasks = async (userId: string) => {
     const { data, error } = await supabase
       .from('tasks')
-      .select('id, title, description, ai_verification_context, ai_full_response, ai_reasoning_summary')
+      .select('id, title, description, ai_verification_context, ai_full_response, ai_reasoning_summary, verification_history')
       .eq('assigned_to', userId)
       .not('ai_verification_context', 'is', null);
 
@@ -123,22 +124,27 @@ export const VerificationReview = () => {
       },
     ];
 
-    // Extract AI response from full response
-    if (task.ai_full_response?.output) {
+    // Add all verification history as assistant messages
+    if (task.verification_history && Array.isArray(task.verification_history)) {
+      task.verification_history.forEach((attempt: any) => {
+        initialMessages.push({
+          role: 'assistant',
+          content: JSON.stringify(attempt.result),
+        });
+      });
+    } else if (task.ai_full_response?.output) {
+      // Fallback to old format if no history
       const messageOutput = task.ai_full_response.output.find((item: any) => item.type === 'message');
       if (messageOutput?.content) {
         const textContent = messageOutput.content.find((c: any) => c.type === 'output_text');
         if (textContent?.text) {
-          // Try to parse as JSON first
           try {
             const parsedResponse = JSON.parse(textContent.text);
-            // Store the parsed response for structured display
             initialMessages.push({
               role: 'assistant',
               content: JSON.stringify(parsedResponse),
             });
           } catch {
-            // If not JSON, add as regular text
             initialMessages.push({
               role: 'assistant',
               content: textContent.text,
