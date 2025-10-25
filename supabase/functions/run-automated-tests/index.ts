@@ -105,11 +105,11 @@ serve(async (req) => {
           let errorOutput = '';
 
           stream.on('data', (data: Buffer) => {
-            output += data.toString();
+            output += data.toString('utf8');
           });
 
           stream.stderr.on('data', (data: Buffer) => {
-            errorOutput += data.toString();
+            errorOutput += data.toString('utf8');
           });
 
           stream.on('close', (code: number) => {
@@ -245,6 +245,9 @@ serve(async (req) => {
           await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
           const repoPath = `${workspace}/repo`;
           await execSSHCommand(`mkdir -p ${repoPath}`);
+          
+          // Set UTF-8 locale for all subsequent commands
+          await execSSHCommand(`export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8`);
 
           // Clone repository
           sendMessage('chat', { 
@@ -638,7 +641,7 @@ ${filesContext}`;
     return new Response(stream, {
       headers: {
         ...corsHeaders,
-        'Content-Type': 'text/event-stream',
+        'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache',
         'Connection': 'keep-alive',
         'X-Accel-Buffering': 'no',
