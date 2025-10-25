@@ -262,7 +262,7 @@ export const VerificationReview = () => {
             <DialogTitle>{selectedTask?.title}</DialogTitle>
           </DialogHeader>
           
-          <ScrollArea className="flex-1 pr-4">
+          <ScrollArea className="flex-1 max-h-[calc(80vh-12rem)] pr-4">
             <div className="space-y-4">
               {messages.map((message, index) => (
                 <div
