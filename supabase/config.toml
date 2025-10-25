@@ -26,7 +26,7 @@ verify_jwt = true
 
 [functions.run-automated-tests]
 verify_jwt = true
-cpu_time = 3600
+cpu_time = 36000
 
 [functions.increment-safety-scores]
 verify_jwt = false
