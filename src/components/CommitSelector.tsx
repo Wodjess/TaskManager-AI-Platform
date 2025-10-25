@@ -108,18 +108,8 @@ const CommitSelector = ({
       } else if (repoNames.length > 0) {
         setRepo(repoNames[0]);
       }
-
-      toast({
-        title: "Репозитории загружены",
-        description: `Найдено ${repoNames.length} репозиториев`
-      });
     } catch (error) {
       console.error('Error fetching repos:', error);
-      toast({
-        variant: "destructive",
-        title: "Ошибка загрузки репозиториев",
-        description: error instanceof Error ? error.message : "Не удалось загрузить репозитории"
-      });
     } finally {
       setIsLoadingRepos(false);
     }
@@ -162,11 +152,6 @@ const CommitSelector = ({
       }
     } catch (error) {
       console.error('Error fetching branches:', error);
-      toast({
-        variant: "destructive",
-        title: "Ошибка загрузки веток",
-        description: error instanceof Error ? error.message : "Проверьте название репозитория и права доступа GitHub токена"
-      });
     } finally {
       setIsLoadingBranches(false);
     }
@@ -175,11 +160,6 @@ const CommitSelector = ({
   const fetchCommits = async () => {
     const actualRepo = getActualRepo();
     if (!actualRepo || actualRepo === 'custom' || !branch) {
-      toast({
-        variant: "destructive",
-        title: "Ошибка",
-        description: "Выберите репозиторий и ветку"
-      });
       return;
     }
 
@@ -201,20 +181,8 @@ const CommitSelector = ({
       }
 
       setCommits(data.commits || []);
-      
-      if (data.commits.length === 0) {
-        toast({
-          title: "Коммиты не найдены",
-          description: "В этом репозитории нет коммитов"
-        });
-      }
     } catch (error) {
       console.error('Error fetching commits:', error);
-      toast({
-        variant: "destructive",
-        title: "Ошибка загрузки коммитов",
-        description: error instanceof Error ? error.message : "Не удалось загрузить коммиты"
-      });
     } finally {
       setIsLoadingCommits(false);
     }
