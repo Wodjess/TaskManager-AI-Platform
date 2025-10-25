@@ -28,6 +28,7 @@ interface CommitFile {
   changes: number;
   patch: string;
   raw_url: string;
+  content: string;
 }
 
 interface CommitInfo {
@@ -282,13 +283,25 @@ const Tests = () => {
                                 <span className="text-red-500">-{file.deletions}</span>
                                 <span>{file.changes} изменений</span>
                               </div>
-                              {file.patch && (
+                              {file.content ? (
                                 <div className="bg-muted rounded-md p-4 overflow-x-auto">
+                                  <div className="text-xs text-muted-foreground mb-2">
+                                    Полное содержимое файла:
+                                  </div>
+                                  <pre className="text-xs font-mono whitespace-pre-wrap">
+                                    {file.content}
+                                  </pre>
+                                </div>
+                              ) : file.patch ? (
+                                <div className="bg-muted rounded-md p-4 overflow-x-auto">
+                                  <div className="text-xs text-muted-foreground mb-2">
+                                    Изменения (diff):
+                                  </div>
                                   <pre className="text-xs font-mono whitespace-pre-wrap">
                                     {file.patch}
                                   </pre>
                                 </div>
-                              )}
+                              ) : null}
                               {index < commitFiles.length - 1 && <Separator className="mt-4" />}
                             </div>
                           ))}
