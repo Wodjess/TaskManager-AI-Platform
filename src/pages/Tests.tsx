@@ -484,21 +484,6 @@ const Tests = () => {
             <div className="lg:col-span-2 min-w-0">
               {selectedTask ? (
                 <div className="space-y-6">
-                  {/* Test History Button */}
-                  {testRuns.length > 0 && (
-                    <div className="flex justify-center">
-                      <Button
-                        variant="outline"
-                        size="lg"
-                        onClick={() => setShowHistoryDialog(true)}
-                        className="gap-2"
-                      >
-                        <History className="w-5 h-5" />
-                        История тестирований ({testRuns.length})
-                      </Button>
-                    </div>
-                  )}
-
                   {/* Main Test View */}
                   <Card>
                   <CardHeader>
@@ -523,23 +508,34 @@ const Tests = () => {
                           </div>
                         )}
                       </div>
-                      <Button
-                        onClick={() => setShowTestDialog(true)}
-                        disabled={isRunningTests || filesLoading}
-                        className="ml-4"
-                      >
-                        {isRunningTests ? (
-                          <>
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                            Тестирование...
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-4 h-4 mr-2" />
-                            Протестировать
-                          </>
+                      <div className="flex items-center gap-2 ml-4">
+                        {testRuns.length > 0 && (
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            onClick={() => setShowHistoryDialog(true)}
+                            title="История тестирований"
+                          >
+                            <History className="w-4 h-4" />
+                          </Button>
                         )}
-                      </Button>
+                        <Button
+                          onClick={() => setShowTestDialog(true)}
+                          disabled={isRunningTests || filesLoading}
+                        >
+                          {isRunningTests ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Тестирование...
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4 mr-2" />
+                              Протестировать
+                            </>
+                          )}
+                        </Button>
+                      </div>
                     </div>
                    </CardHeader>
                    <CardContent>
