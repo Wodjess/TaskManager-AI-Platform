@@ -15,6 +15,8 @@ interface TestRequest {
   changedFiles: string[];
   startupCommands: string[];
   taskId?: string | null;
+  taskTitle?: string;
+  taskDescription?: string;
 }
 
 interface ChatMessage {
@@ -31,7 +33,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, branch, commitSha, changedFiles, startupCommands, taskId }: TestRequest = await req.json();
+    const { repo, branch, commitSha, changedFiles, startupCommands, taskId, taskTitle, taskDescription }: TestRequest = await req.json();
 
     const SSH_HOST = Deno.env.get('SSH_HOST');
     const SSH_USER = Deno.env.get('SSH_USER');
@@ -280,6 +282,10 @@ serve(async (req) => {
             ? `\n\nПользователь предлагает следующие команды запуска:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nТы можешь использовать эти команды или свои собственные, в зависимости от того, что будет работать лучше.`
             : '';
 
+          const taskContext = taskTitle 
+            ? `\n\nНазвание задачи: ${taskTitle}${taskDescription ? `\nОписание задачи: ${taskDescription}` : ''}\n`
+            : '';
+
           const systemPrompt = `Ты опытный DevOps инженер и тестировщик Python кода. Твоя задача:
 
 1. Проанализировать измененные файлы Python проекта
@@ -292,7 +298,7 @@ serve(async (req) => {
 Репозиторий уже склонирован и готов к работе.
 Рабочая директория: ${repoPath}
 Репозиторий: ${repo}
-Ветка: ${branch}
+Ветка: ${branch}${taskContext}
 
 Измененные файлы:
 ${filesContext}${startupCommandsContext}
