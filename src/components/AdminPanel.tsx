@@ -614,23 +614,16 @@ const AdminPanel = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold">Административная панель</h1>
-          <p className="text-muted-foreground">Управление задачами и пользователями</p>
-        </div>
-        <Button 
-          variant="outline" 
-          onClick={() => navigate('/admin/kpi')}
-        >
-          KPI и оценка задач
-        </Button>
+      <div>
+        <h1 className="text-3xl font-bold">Административная панель</h1>
+        <p className="text-muted-foreground">Управление задачами и пользователями</p>
       </div>
 
       <Tabs defaultValue="management" className="w-full">
-        <TabsList className="grid w-full grid-cols-2 max-w-md">
+        <TabsList className="grid w-full grid-cols-3 max-w-2xl">
           <TabsTrigger value="management">Управление</TabsTrigger>
           <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
+          <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
         </TabsList>
 
         <TabsContent value="management" className="space-y-6 mt-6">
@@ -1396,6 +1389,14 @@ const AdminPanel = () => {
 
         <TabsContent value="verification" className="mt-6">
           <VerificationReview />
+        </TabsContent>
+
+        <TabsContent value="kpi" className="mt-6">
+          <iframe 
+            src="/admin/kpi" 
+            className="w-full h-[calc(100vh-200px)] border-0"
+            title="KPI Dashboard"
+          />
         </TabsContent>
       </Tabs>
     </div>
