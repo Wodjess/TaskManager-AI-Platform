@@ -187,6 +187,11 @@ serve(async (req) => {
           
           await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
 
+          // Ensure correct branch and commit are checked out
+          sendMessage('chat', { role: 'system', content: `🔁 Переключение на ветку ${branch} и коммит ${commitSha}...` });
+          await execSSHCommand(`cd ${repoPath} && git fetch origin ${branch} 2>&1`);
+          await execSSHCommand(`cd ${repoPath} && git checkout ${commitSha} 2>&1`);
+
           // Fetch file contents from GitHub
           sendMessage('chat', { 
             role: 'system', 
