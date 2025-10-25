@@ -792,21 +792,6 @@ const AdminKPI = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b bg-card">
-        <div className="container mx-auto px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <User className="w-6 h-6" />
-              <span className="font-semibold">SwiftTask - Панель администратора</span>
-            </div>
-            <Button variant="outline" onClick={signOut}>
-              <LogOut className="w-4 h-4 mr-2" />
-              Выйти
-            </Button>
-          </div>
-        </div>
-      </header>
-
       <main className="container mx-auto px-4 py-8">
         <div className="space-y-6">
           <div className="flex items-center justify-between">
@@ -930,19 +915,13 @@ const AdminKPI = () => {
                   </>
                 ) : (
                   <>
-                    <Sparkles className="h-4 w-4 mr-2" />
-                    Оценить все задачи
-                  </>
-                )}
-              </Button>
-              <Button 
-                variant="outline" 
-                onClick={() => navigate('/')}
-              >
-                Вернуться к задачам
-              </Button>
-            </div>
+                  <Sparkles className="h-4 w-4 mr-2" />
+                  Оценить все задачи
+                </>
+              )}
+            </Button>
           </div>
+        </div>
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
             <Card>
