@@ -456,11 +456,31 @@ ${filesContext}
             }
           }
 
+          // Check if testing completed without complete_testing being called
+          if (continueLoop) {
+            // Update run as completed (reached max loops or no tool calls)
+            if (runId) {
+              await supabase
+                .from('test_runs')
+                .update({
+                  status: 'completed',
+                  tests_passed: false,
+                  total_commands: loopCount,
+                  summary: loopCount >= maxLoops 
+                    ? 'Тестирование прервано: достигнут лимит итераций'
+                    : 'Тестирование завершено без явного результата',
+                  ended_at: new Date().toISOString()
+                })
+                .eq('id', runId);
+            }
+          }
+
           // Cleanup
           sendMessage('chat', { 
             role: 'system', 
             content: '🧹 Очистка рабочей директории...' 
           });
+          await saveMessage('system', '🧹 Очистка рабочей директории...');
           await execSSHCommand(`rm -rf ${workspace}`);
 
           sshClient.end();

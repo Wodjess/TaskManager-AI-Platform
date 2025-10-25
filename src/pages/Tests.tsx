@@ -366,6 +366,7 @@ const Tests = () => {
       const decoder = new TextDecoder();
 
       if (reader) {
+        let completedReceived = false;
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -390,6 +391,7 @@ const Tests = () => {
                     description: data.message,
                   });
                 } else if (data.type === 'complete') {
+                  completedReceived = true;
                   setTestResults(data);
                   toast({
                     title: 'Тестирование завершено',
@@ -403,6 +405,11 @@ const Tests = () => {
               }
             }
           }
+        }
+        
+        // If stream ended without complete event, refresh runs list anyway
+        if (!completedReceived && selectedTask) {
+          fetchTestRunsForTask(selectedTask.id);
         }
       }
     } catch (error) {
