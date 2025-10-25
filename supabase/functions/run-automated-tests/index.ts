@@ -320,9 +320,8 @@ TESTS_PASSED: true/false
 
           let continueLoop = true;
           let loopCount = 0;
-          const maxLoops = 50; // Safety limit
 
-          while (continueLoop && loopCount < maxLoops) {
+          while (continueLoop) {
             loopCount++;
             console.log(`AI Loop iteration: ${loopCount}`);
 
@@ -469,9 +468,7 @@ TESTS_PASSED: true/false
 
           // Ensure run is finalized if AI didn't call complete_testing
           if (!finalized) {
-            const summary = loopCount >= maxLoops 
-              ? 'Тестирование прервано: достигнут лимит итераций'
-              : 'Тестирование завершено без явного результата';
+            const summary = 'Тестирование завершено без явного результата';
             await finalizeRun({ status: 'completed', tests_passed: false, total_commands: loopCount, summary, sendEvent: true });
           }
 
