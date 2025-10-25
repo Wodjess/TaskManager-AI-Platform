@@ -37,6 +37,7 @@ interface CommitInfo {
   author: string;
   date: string;
   url: string;
+  branch?: string | null;
 }
 
 const Tests = () => {
@@ -247,7 +248,9 @@ const Tests = () => {
                         </div>
                         <div className="flex items-center gap-2 text-muted-foreground">
                           <GitBranch className="w-4 h-4" />
-                          <span>Коммит: {commitInfo.sha.substring(0, 7)}</span>
+                          <span>
+                            Ветка: {commitInfo.branch ?? 'неизвестна'} • Коммит: {commitInfo.sha.substring(0, 7)}
+                          </span>
                         </div>
                       </div>
                     )}
@@ -286,7 +289,7 @@ const Tests = () => {
                               {file.content ? (
                                 <div className="bg-muted rounded-md p-4 overflow-x-auto">
                                   <div className="text-xs text-muted-foreground mb-2">
-                                    Полное содержимое файла:
+                                    Репозиторий: <span className="font-mono">{selectedTask.github_repo}</span> • Ветка: {commitInfo?.branch ?? 'неизвестна'} • Путь: <span className="font-mono">{file.filename}</span>
                                   </div>
                                   <pre className="text-xs font-mono whitespace-pre-wrap">
                                     {file.content}
