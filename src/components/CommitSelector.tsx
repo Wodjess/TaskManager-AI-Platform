@@ -1,13 +1,13 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { GitCommit, Loader2, CheckCircle2, XCircle, ExternalLink } from 'lucide-react';
+import { GitCommit, Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
 import { format } from 'date-fns';
 
 interface Commit {
@@ -24,25 +24,85 @@ interface CommitSelectorProps {
   taskId: string;
   taskTitle: string;
   taskDescription: string;
+  username: string;
   onSuccess: () => void;
 }
 
-const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription, onSuccess }: CommitSelectorProps) => {
-  const [repo, setRepo] = useState('');
+const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription, username, onSuccess }: CommitSelectorProps) => {
+  const availableRepos = [
+    `${username}/SalesPrediction_Enterprise`,
+    `${username}/other-repo-1`,
+    `${username}/other-repo-2`,
+  ];
+  
+  const [repo, setRepo] = useState(`${username}/SalesPrediction_Enterprise`);
   const [branch, setBranch] = useState('main');
+  const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
   const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
+  const [isLoadingBranches, setIsLoadingBranches] = useState(false);
   const [isLoadingCommits, setIsLoadingCommits] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState<any>(null);
   const { toast } = useToast();
 
+  // Load branches when repo changes
+  useEffect(() => {
+    if (repo && open) {
+      fetchBranches();
+    }
+  }, [repo, open]);
+
+  // Load commits when dialog opens with default repo
+  useEffect(() => {
+    if (open && repo) {
+      fetchBranches();
+    }
+  }, [open]);
+
+  const fetchBranches = async () => {
+    setIsLoadingBranches(true);
+    setBranches([]);
+    setBranch('main');
+
+    try {
+      const { data, error } = await supabase.functions.invoke('get-github-branches', {
+        body: { repo }
+      });
+
+      if (error) throw error;
+
+      if (data.error) {
+        throw new Error(data.error);
+      }
+
+      const branchNames = data.branches.map((b: any) => b.name);
+      setBranches(branchNames);
+      
+      // Set default branch to main if it exists, otherwise first branch
+      if (branchNames.includes('main')) {
+        setBranch('main');
+      } else if (branchNames.length > 0) {
+        setBranch(branchNames[0]);
+      }
+    } catch (error) {
+      console.error('Error fetching branches:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка загрузки веток",
+        description: error instanceof Error ? error.message : "Не удалось загрузить ветки"
+      });
+    } finally {
+      setIsLoadingBranches(false);
+    }
+  };
+
   const fetchCommits = async () => {
-    if (!repo.trim()) {
+    if (!repo.trim() || !branch) {
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Введите репозиторий в формате owner/repo"
+        description: "Выберите репозиторий и ветку"
       });
       return;
     }
@@ -158,32 +218,45 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-4">
-            <div className="col-span-2">
-              <Label htmlFor="repo">Репозиторий (owner/repo)</Label>
-              <Input
-                id="repo"
-                placeholder="username/repository"
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                disabled={isLoadingCommits}
-              />
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="repo">Репозиторий</Label>
+              <Select value={repo} onValueChange={setRepo} disabled={isLoadingCommits || isLoadingBranches}>
+                <SelectTrigger id="repo" className="bg-background">
+                  <SelectValue placeholder="Выберите репозиторий" />
+                </SelectTrigger>
+                <SelectContent className="bg-background border border-border z-50">
+                  {availableRepos.map((r) => (
+                    <SelectItem key={r} value={r} className="hover:bg-muted">
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div>
               <Label htmlFor="branch">Ветка</Label>
-              <Input
-                id="branch"
-                placeholder="main"
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                disabled={isLoadingCommits}
-              />
+              <Select value={branch} onValueChange={setBranch} disabled={isLoadingCommits || isLoadingBranches || branches.length === 0}>
+                <SelectTrigger id="branch" className="bg-background">
+                  <SelectValue placeholder={isLoadingBranches ? "Загрузка..." : "Выберите ветку"} />
+                </SelectTrigger>
+                <SelectContent className="bg-background border border-border z-50">
+                  {branches.map((b) => (
+                    <SelectItem key={b} value={b} className="hover:bg-muted">
+                      <div className="flex items-center gap-2">
+                        <GitBranch className="h-4 w-4" />
+                        {b}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
           <Button 
             onClick={fetchCommits} 
-            disabled={isLoadingCommits}
+            disabled={isLoadingCommits || isLoadingBranches || !branch}
             className="w-full"
           >
             {isLoadingCommits ? (
