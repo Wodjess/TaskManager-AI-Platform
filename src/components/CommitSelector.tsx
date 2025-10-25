@@ -235,6 +235,7 @@ const CommitSelector = ({
           .update({
             github_repo: repo,
             commit_sha: selectedCommit,
+            branch: branch,
             code_review_passed: true,
             status: 'completed',
             completed_at: new Date().toISOString(),
