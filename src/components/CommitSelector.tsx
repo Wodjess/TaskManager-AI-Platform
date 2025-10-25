@@ -145,11 +145,6 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
       } else if (branchNames.length > 0) {
         setBranch(branchNames[0]);
       }
-
-      toast({
-        title: "Ветки загружены",
-        description: `Найдено ${branchNames.length} веток`
-      });
     } catch (error) {
       console.error('Error fetching branches:', error);
       toast({
