@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History } from 'lucide-react';
+import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History, XCircle } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -765,7 +765,11 @@ const Tests = () => {
                     : 'border-red-500/50 bg-red-500/10'
                 }`}>
                   <h3 className="font-semibold mb-2 flex items-center gap-2">
-                    <CheckCircle className={`w-5 h-5 ${testResults.tests_passed ? 'text-green-500' : 'text-red-500'}`} />
+                    {testResults.tests_passed ? (
+                      <CheckCircle className="w-5 h-5 text-green-500" />
+                    ) : (
+                      <XCircle className="w-5 h-5 text-red-500" />
+                    )}
                     Результаты тестирования
                   </h3>
                   <div className="space-y-2 text-sm">
