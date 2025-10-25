@@ -46,8 +46,18 @@ serve(async (req) => {
     if (!response.ok) {
       const errorText = await response.text();
       console.error('GitHub API error:', response.status, errorText);
+      
+      let errorMessage = `GitHub API error: ${response.status}`;
+      if (response.status === 404) {
+        errorMessage = `Репозиторий "${repo}" не найден. Проверьте название репозитория и права доступа токена.`;
+      } else if (response.status === 401) {
+        errorMessage = 'GitHub токен недействителен или отсутствует';
+      } else if (response.status === 403) {
+        errorMessage = 'Нет прав доступа к репозиторию. Проверьте разрешения GitHub токена.';
+      }
+      
       return new Response(
-        JSON.stringify({ error: `GitHub API error: ${response.status}` }),
+        JSON.stringify({ error: errorMessage }),
         { status: response.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
