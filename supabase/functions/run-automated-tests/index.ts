@@ -71,7 +71,7 @@ serve(async (req) => {
             .update({
               status: 'completed',
               tests_passed: false,
-              summary: 'Тестирование прервано из-за ограничения времени выполнения',
+              summary: 'Выполнение прервано внешним ограничением среды выполнения (перезапуск или тайм-аут платформы). Повторите запуск — прогресс сохранён.',
               ended_at: new Date().toISOString()
             })
             .eq('id', currentRunId);
@@ -136,7 +136,7 @@ serve(async (req) => {
         port: 22,
         username: SSH_USER,
         password: SSH_PASSWORD,
-        keepaliveInterval: 10000,
+        keepaliveInterval: 5000,
         keepaliveCountMax: 86400,
       });
     });
@@ -405,46 +405,37 @@ ${filesContext}`;
               : 'Начни анализ и тестирование кода.';
 
             let aiResponse: Response;
-            const controller = new AbortController();
-            const aiTimeoutMs = 999000;
-            const aiTimeout = setTimeout(() => controller.abort(), aiTimeoutMs);
-            try {
-              if (USE_LOVABLE) {
-                aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Bearer ${LOVABLE_API_KEY}`,
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    model: 'openai/gpt-5-mini',
-                    messages: [
-                      { role: 'system', content: systemPrompt },
-                      { role: 'user', content: conversationInput }
-                    ],
-                    stream: false,
-                    max_completion_tokens: 4000
-                  }),
-                  signal: controller.signal,
-                });
-              } else {
-                aiResponse = await fetch('https://api.openai.com/v1/responses', {
-                  method: 'POST',
-                  headers: {
-                    'Authorization': `Bearer ${OPENAI_API_KEY}`,
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    model: 'gpt-5-codex',
-                    instructions: systemPrompt,
-                    input: conversationInput,
-                    max_output_tokens: 8000
-                  }),
-                  signal: controller.signal,
-                });
-              }
-            } finally {
-              clearTimeout(aiTimeout);
+            if (USE_LOVABLE) {
+              aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${LOVABLE_API_KEY}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  model: 'openai/gpt-5-mini',
+                  messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: conversationInput }
+                  ],
+                  stream: false,
+                  max_completion_tokens: 4000
+                }),
+              });
+            } else {
+              aiResponse = await fetch('https://api.openai.com/v1/responses', {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${OPENAI_API_KEY}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  model: 'gpt-5-codex',
+                  instructions: systemPrompt,
+                  input: conversationInput,
+                  max_output_tokens: 8000
+                }),
+              });
             }
 
             if (!aiResponse.ok) {
