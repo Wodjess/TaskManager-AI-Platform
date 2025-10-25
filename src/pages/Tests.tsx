@@ -407,10 +407,10 @@ const Tests = () => {
           }
         }
         
-        // If stream ended without complete event, refresh runs list anyway
-        if (!completedReceived && selectedTask) {
-          fetchTestRunsForTask(selectedTask.id);
-        }
+          // If stream ended without complete event, refresh runs list anyway
+          if (!completedReceived && selectedTask) {
+            fetchTestRunsForTask(selectedTask.id);
+          }
       }
     } catch (error) {
       console.error('Error running tests:', error);
