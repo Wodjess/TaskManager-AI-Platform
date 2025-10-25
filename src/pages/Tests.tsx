@@ -244,16 +244,6 @@ const Tests = () => {
       
       setCommitFiles(data.files || []);
       setCommitInfo(data.commit);
-
-      // Generate default startup commands based on changed files
-      const changedPythonFiles = (data.files || [])
-        .filter((f: any) => f.status !== 'removed' && f.filename.endsWith('.py'))
-        .map((f: any) => f.filename);
-
-      if (changedPythonFiles.length > 0) {
-        const defaultCommands = `Проверь работу скрипта, который лежит в директории: ${changedPythonFiles.join(', ')}. Выясни, что принимает и возвращает скрипт и напиши тест, который протестирует работу скрипта. Тест надо написать на Python. Запустить скрипт можно с помощью этих команд: `;
-        setStartupCommands(defaultCommands);
-      }
     } catch (error) {
       console.error('Error fetching commit files:', error);
       toast({
