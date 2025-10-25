@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2 } from 'lucide-react';
+import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -67,6 +67,7 @@ const Tests = () => {
   const [currentRunId, setCurrentRunId] = useState<string | null>(null);
   const [testRuns, setTestRuns] = useState<any[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [showHistoryDialog, setShowHistoryDialog] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -474,55 +475,19 @@ const Tests = () => {
             <div className="lg:col-span-2 min-w-0">
               {selectedTask ? (
                 <div className="space-y-6">
-                  {/* Test History Sidebar */}
+                  {/* Test History Button */}
                   {testRuns.length > 0 && (
-                    <Card>
-                      <CardHeader>
-                        <CardTitle className="text-sm">История тестирований ({testRuns.length})</CardTitle>
-                      </CardHeader>
-                      <CardContent className="p-0">
-                        <ScrollArea className="h-[200px]">
-                          <div className="space-y-1 p-4">
-                            {testRuns.map((run) => (
-                              <Button
-                                key={run.id}
-                                variant={selectedRunId === run.id ? 'secondary' : 'ghost'}
-                                className="w-full justify-start text-left h-auto py-2 px-3"
-                                onClick={() => loadRunMessages(run.id)}
-                                disabled={isRunningTests}
-                              >
-                                <div className="flex flex-col gap-1 w-full">
-                                  <div className="flex items-center gap-2">
-                                    <Badge 
-                                      variant={
-                                        run.status === 'completed' 
-                                          ? (run.tests_passed ? 'default' : 'destructive')
-                                          : run.status === 'running'
-                                          ? 'outline'
-                                          : 'secondary'
-                                      }
-                                      className="text-xs"
-                                    >
-                                      {run.status === 'completed' && (run.tests_passed ? '✅' : '❌')}
-                                      {run.status === 'running' && '⏳'}
-                                      {run.status === 'failed' && '💥'}
-                                    </Badge>
-                                    <span className="text-xs">
-                                      {new Date(run.created_at).toLocaleString('ru-RU')}
-                                    </span>
-                                  </div>
-                                  {run.summary && (
-                                    <span className="text-xs text-muted-foreground line-clamp-1">
-                                      {run.summary}
-                                    </span>
-                                  )}
-                                </div>
-                              </Button>
-                            ))}
-                          </div>
-                        </ScrollArea>
-                      </CardContent>
-                    </Card>
+                    <div className="flex justify-center">
+                      <Button
+                        variant="outline"
+                        size="lg"
+                        onClick={() => setShowHistoryDialog(true)}
+                        className="gap-2"
+                      >
+                        <History className="w-5 h-5" />
+                        История тестирований ({testRuns.length})
+                      </Button>
+                    </div>
                   )}
 
                   {/* Main Test View */}
@@ -737,6 +702,70 @@ const Tests = () => {
                 </Button>
               </div>
             </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* History Dialog */}
+        <Dialog open={showHistoryDialog} onOpenChange={setShowHistoryDialog}>
+          <DialogContent className="max-w-4xl max-h-[80vh]">
+            <DialogHeader>
+              <DialogTitle>История тестирований</DialogTitle>
+              <DialogDescription>
+                Выберите запуск для просмотра чата и результатов
+              </DialogDescription>
+            </DialogHeader>
+            <ScrollArea className="max-h-[60vh] pr-4">
+              <div className="space-y-2">
+                {testRuns.map((run) => (
+                  <Button
+                    key={run.id}
+                    variant={selectedRunId === run.id ? 'secondary' : 'outline'}
+                    className="w-full justify-start text-left h-auto py-3 px-4"
+                    onClick={() => {
+                      loadRunMessages(run.id);
+                      setShowHistoryDialog(false);
+                    }}
+                  >
+                    <div className="flex flex-col gap-2 w-full">
+                      <div className="flex items-center gap-3">
+                        <Badge 
+                          variant={
+                            run.status === 'completed' 
+                              ? (run.tests_passed ? 'default' : 'destructive')
+                              : run.status === 'running'
+                              ? 'outline'
+                              : 'secondary'
+                          }
+                        >
+                          {run.status === 'completed' && (run.tests_passed ? '✅ Успешно' : '❌ Проблемы')}
+                          {run.status === 'running' && '⏳ В процессе'}
+                          {run.status === 'failed' && '💥 Ошибка'}
+                        </Badge>
+                        <span className="text-sm font-medium">
+                          {new Date(run.created_at).toLocaleString('ru-RU', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </span>
+                      </div>
+                      {run.summary && (
+                        <p className="text-sm text-muted-foreground line-clamp-2">
+                          {run.summary}
+                        </p>
+                      )}
+                      {run.total_commands > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          Выполнено команд: {run.total_commands}
+                        </p>
+                      )}
+                    </div>
+                  </Button>
+                ))}
+              </div>
+            </ScrollArea>
           </DialogContent>
         </Dialog>
       </div>
