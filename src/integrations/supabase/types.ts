@@ -92,6 +92,8 @@ export type Database = {
           estimated_hours: number | null
           github_repo: string | null
           id: string
+          last_ai_verification_at: string | null
+          last_ai_verification_by: string | null
           priority: number
           status: string
           title: string
@@ -111,6 +113,8 @@ export type Database = {
           estimated_hours?: number | null
           github_repo?: string | null
           id?: string
+          last_ai_verification_at?: string | null
+          last_ai_verification_by?: string | null
           priority?: number
           status?: string
           title: string
@@ -130,6 +134,8 @@ export type Database = {
           estimated_hours?: number | null
           github_repo?: string | null
           id?: string
+          last_ai_verification_at?: string | null
+          last_ai_verification_by?: string | null
           priority?: number
           status?: string
           title?: string

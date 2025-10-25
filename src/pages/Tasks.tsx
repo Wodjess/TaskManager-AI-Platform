@@ -26,6 +26,8 @@ interface Task {
     username: string;
     full_name: string;
   };
+  last_ai_verification_at?: string | null;
+  last_ai_verification_by?: string | null;
 }
 
 const Tasks = () => {
@@ -162,6 +164,7 @@ const Tasks = () => {
               task={task}
               onStatusChange={handleStatusChange}
               currentUsername={userProfile?.username || 'user'}
+              currentUserId={user?.id || ''}
             />
           ))}
         </div>

@@ -22,6 +22,8 @@ interface Task {
     username: string;
     full_name: string;
   };
+  last_ai_verification_at?: string | null;
+  last_ai_verification_by?: string | null;
 }
 
 interface TaskCardProps {
@@ -32,9 +34,10 @@ interface TaskCardProps {
   showAssignee?: boolean;
   isAdmin?: boolean;
   currentUsername?: string;
+  currentUserId?: string;
 }
 
-const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false, currentUsername = 'user' }: TaskCardProps) => {
+const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false, currentUsername = 'user', currentUserId = '' }: TaskCardProps) => {
   const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -124,6 +127,9 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
         taskDescription={task.description || ''}
         username={currentUsername}
         onSuccess={handleCommitVerificationSuccess}
+        lastAiVerificationAt={task.last_ai_verification_at}
+        lastAiVerificationBy={task.last_ai_verification_by}
+        currentUserId={currentUserId}
       />
       <Card className="w-full">
       <CardHeader className="pb-3">

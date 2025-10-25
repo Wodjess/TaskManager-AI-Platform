@@ -27,9 +27,23 @@ interface CommitSelectorProps {
   taskDescription: string;
   username: string;
   onSuccess: () => void;
+  lastAiVerificationAt?: string | null;
+  lastAiVerificationBy?: string | null;
+  currentUserId: string;
 }
 
-const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription, username, onSuccess }: CommitSelectorProps) => {
+const CommitSelector = ({ 
+  open, 
+  onOpenChange, 
+  taskId, 
+  taskTitle, 
+  taskDescription, 
+  username, 
+  onSuccess,
+  lastAiVerificationAt,
+  lastAiVerificationBy,
+  currentUserId
+}: CommitSelectorProps) => {
   const [customRepo, setCustomRepo] = useState('');
   const [orgRepos, setOrgRepos] = useState<string[]>([]);
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
@@ -219,6 +233,23 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
       return;
     }
 
+    // Check if 30 minutes have passed since last verification
+    if (lastAiVerificationAt) {
+      const lastVerification = new Date(lastAiVerificationAt);
+      const now = new Date();
+      const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
+      
+      if (diffMinutes < 30) {
+        const remainingMinutes = Math.ceil(30 - diffMinutes);
+        toast({
+          variant: "destructive",
+          title: "Ограничение на проверку",
+          description: `Подождите еще ${remainingMinutes} минут перед следующей AI-проверкой`
+        });
+        return;
+      }
+    }
+
     setShowVerificationDialog(true);
     setIsVerifying(true);
     setVerificationResult(null);
@@ -249,7 +280,9 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
             commit_sha: selectedCommit,
             code_review_passed: true,
             status: 'completed',
-            completed_at: new Date().toISOString()
+            completed_at: new Date().toISOString(),
+            last_ai_verification_at: new Date().toISOString(),
+            last_ai_verification_by: currentUserId
           })
           .eq('id', taskId);
 
@@ -265,6 +298,17 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
           onOpenChange(false);
           setShowVerificationDialog(false);
         }, 2000);
+      } else {
+        // Update last verification time even if check failed
+        const { error: updateError } = await supabase
+          .from('tasks')
+          .update({
+            last_ai_verification_at: new Date().toISOString(),
+            last_ai_verification_by: currentUserId
+          })
+          .eq('id', taskId);
+
+        if (updateError) throw updateError;
       }
     } catch (error) {
       console.error('Error verifying commit:', error);
