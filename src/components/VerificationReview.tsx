@@ -257,13 +257,13 @@ export const VerificationReview = () => {
 
       {/* Chat Dialog */}
       <Dialog open={showChatDialog} onOpenChange={(open) => !open && handleCloseChatDialog()}>
-        <DialogContent className="max-w-4xl max-h-[80vh] flex flex-col overflow-y-auto">
+        <DialogContent className="max-w-4xl max-h-[80vh] flex flex-col">
           <DialogHeader>
             <DialogTitle>{selectedTask?.title}</DialogTitle>
           </DialogHeader>
           
-          <ScrollArea className="flex-1 max-h-[calc(80vh-12rem)] pr-4">
-            <div className="space-y-4">
+          <div className="flex-1 overflow-y-auto pr-4 min-h-0">
+            <div className="space-y-4 pb-4">
               {messages.map((message, index) => (
                 <div
                   key={index}
@@ -287,7 +287,7 @@ export const VerificationReview = () => {
                 </div>
               )}
             </div>
-          </ScrollArea>
+          </div>
 
           <div className="flex gap-2 pt-4 border-t">
             <Input
