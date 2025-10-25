@@ -34,11 +34,11 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
   const [useCustomRepo, setUseCustomRepo] = useState(false);
   
   const availableRepos = [
-    `${username}/SalesPrediction_Enterprise`,
+    'The-BM-AI/SalesPrediction_Enterprise',
     'custom',
   ];
   
-  const [repo, setRepo] = useState(`${username}/SalesPrediction_Enterprise`);
+  const [repo, setRepo] = useState('The-BM-AI/SalesPrediction_Enterprise');
   const [branch, setBranch] = useState('main');
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
@@ -140,9 +140,9 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
     setVerificationResult(null);
 
     try {
-      console.log('Fetching commits for:', actualRepo, 'branch:', branch);
+      console.log('Fetching commits for:', actualRepo, 'branch:', branch, 'author:', username);
       const { data, error } = await supabase.functions.invoke('get-github-commits', {
-        body: { repo: actualRepo, branch }
+        body: { repo: actualRepo, branch, author: username }
       });
 
       if (error) throw error;
