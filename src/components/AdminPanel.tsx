@@ -636,8 +636,9 @@ const AdminPanel = () => {
       </div>
 
       <Tabs defaultValue="management" className="w-full">
-        <TabsList className="grid w-full grid-cols-3 max-w-2xl">
-          <TabsTrigger value="management">Управление</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-4 max-w-4xl">
+          <TabsTrigger value="management">Управление задачами</TabsTrigger>
+          <TabsTrigger value="users">Управление пользователями</TabsTrigger>
           <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
           <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
         </TabsList>
@@ -922,249 +923,7 @@ const AdminPanel = () => {
         </Card>
       </div>
 
-      {/* Users and Role Management Table */}
-      <Card>
-        <Collapsible open={isUsersTableOpen} onOpenChange={setIsUsersTableOpen}>
-          <CardHeader>
-            <CollapsibleTrigger asChild>
-              <div className="flex items-center justify-between w-full cursor-pointer hover:bg-muted/50 transition-colors rounded-md p-2 -m-2">
-                <div className="flex items-center gap-2">
-                  <UserCog className="w-5 h-5" />
-                  <CardTitle>Управление пользователями и ролями</CardTitle>
-                </div>
-                <ChevronDown className={cn(
-                  "h-4 w-4 transition-transform duration-200",
-                  isUsersTableOpen ? "rotate-180" : ""
-                )} />
-              </div>
-            </CollapsibleTrigger>
-            <CardDescription>
-              Список всех зарегистрированных пользователей с возможностью изменения ролей
-            </CardDescription>
-          </CardHeader>
-          <CollapsibleContent>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Имя пользователя</TableHead>
-                    <TableHead>Полное имя</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Роль</TableHead>
-                    <TableHead>Действия</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {users.map((user) => (
-                    <TableRow key={user.id}>
-                      <TableCell className="font-medium">{user.username}</TableCell>
-                      <TableCell>{user.full_name}</TableCell>
-                      <TableCell>{user.email}</TableCell>
-                      <TableCell>
-                        <Badge 
-                          variant={user.role === 'admin' ? 'default' : 'secondary'}
-                          className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
-                        >
-                          {user.role === 'admin' ? (
-                            <>
-                              <Shield className="w-3 h-3 mr-1" />
-                              Администратор
-                            </>
-                          ) : (
-                            'Пользователь'
-                          )}
-                        </Badge>
-                      </TableCell>
-                       <TableCell>
-                         <div className="flex gap-2">
-                           {user.role === 'user' ? (
-                             <Button
-                               size="sm"
-                               variant="outline"
-                               onClick={() => handleRoleChange(user.id, 'admin')}
-                               className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
-                             >
-                               <Shield className="w-3 h-3 mr-1" />
-                               Сделать админом
-                             </Button>
-                           ) : (
-                             <Button
-                               size="sm"
-                               variant="outline"
-                               onClick={() => handleRoleChange(user.id, 'user')}
-                               className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
-                             >
-                               Убрать права админа
-                             </Button>
-                           )}
-                           <Button
-                             size="sm"
-                             variant="outline"
-                             onClick={() => {
-                               setEditUsernameDialogUser(user);
-                               setNewUsername(user.username);
-                             }}
-                             className="text-cyan-400 border-cyan-400/50 hover:bg-cyan-950/30 dark:hover:bg-cyan-950/50"
-                           >
-                             <Edit className="w-3 h-3 mr-1" />
-                             Изменить ник
-                           </Button>
-                           <Button
-                             size="sm"
-                             variant="outline"
-                             onClick={() => setPasswordDialogUser(user)}
-                             className="text-blue-400 border-blue-400/50 hover:bg-blue-950/30 dark:hover:bg-blue-950/50"
-                           >
-                             <Key className="w-3 h-3 mr-1" />
-                             Сменить пароль
-                           </Button>
-                           <Button
-                             size="sm"
-                             variant="outline"
-                             onClick={() => setDeleteDialogUser(user)}
-                             className="text-red-400 border-red-400/50 hover:bg-red-950/30 dark:hover:bg-red-950/50"
-                           >
-                             <Trash2 className="w-3 h-3 mr-1" />
-                             Удалить
-                           </Button>
-                         </div>
-                       </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </CollapsibleContent>
-        </Collapsible>
-      </Card>
-
-      {/* Delete User Confirmation Dialog */}
-      <Dialog open={!!deleteDialogUser} onOpenChange={() => setDeleteDialogUser(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Подтверждение удаления</DialogTitle>
-            <DialogDescription>
-              Вы действительно хотите удалить пользователя "{deleteDialogUser?.username}" ({deleteDialogUser?.full_name})?
-              <br />
-              <strong className="text-destructive">Это действие нельзя отменить!</strong>
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end gap-2 pt-4">
-            <Button 
-              variant="outline" 
-              onClick={() => setDeleteDialogUser(null)}
-              disabled={isLoading}
-            >
-              Отмена
-            </Button>
-            <Button 
-              variant="destructive" 
-              onClick={handleDeleteUser}
-              disabled={isLoading}
-            >
-              {isLoading ? 'Удаление...' : 'Удалить пользователя'}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Change Password Dialog */}
-      <Dialog open={!!passwordDialogUser} onOpenChange={() => {
-        setPasswordDialogUser(null);
-        setNewPassword('');
-      }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Изменить пароль</DialogTitle>
-            <DialogDescription>
-              Изменение пароля для пользователя "{passwordDialogUser?.username}" ({passwordDialogUser?.full_name})
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">Новый пароль</Label>
-              <Input
-                id="newPassword"
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Введите новый пароль (минимум 6 символов)"
-                minLength={6}
-                required
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button 
-                variant="outline" 
-                onClick={() => {
-                  setPasswordDialogUser(null);
-                  setNewPassword('');
-                }}
-                disabled={isLoading}
-              >
-                Отмена
-              </Button>
-              <Button 
-                onClick={handleChangePassword}
-                disabled={isLoading || newPassword.length < 6}
-              >
-                {isLoading ? 'Изменение...' : 'Изменить пароль'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit Username Dialog */}
-      <Dialog open={!!editUsernameDialogUser} onOpenChange={() => {
-        setEditUsernameDialogUser(null);
-        setNewUsername('');
-      }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Изменить никнейм</DialogTitle>
-            <DialogDescription>
-              Изменение никнейма для пользователя "{editUsernameDialogUser?.full_name}"
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="newUsername">Новый никнейм</Label>
-              <Input
-                id="newUsername"
-                type="text"
-                value={newUsername}
-                onChange={(e) => setNewUsername(e.target.value)}
-                placeholder="Введите новый никнейм"
-                required
-              />
-              <p className="text-sm text-muted-foreground">
-                Текущий никнейм: {editUsernameDialogUser?.username}
-              </p>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button 
-                variant="outline" 
-                onClick={() => {
-                  setEditUsernameDialogUser(null);
-                  setNewUsername('');
-                }}
-                disabled={isLoading}
-              >
-                Отмена
-              </Button>
-              <Button 
-                onClick={handleChangeUsername}
-                disabled={isLoading || !newUsername.trim() || newUsername.trim() === editUsernameDialogUser?.username}
-              >
-                {isLoading ? 'Сохранение...' : 'Сохранить'}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Tasks List */}
+      {/* All Tasks Section */}
       <Card>
         <Collapsible open={isAllTasksOpen} onOpenChange={setIsAllTasksOpen}>
           <CollapsibleTrigger asChild>
@@ -1410,6 +1169,261 @@ const AdminPanel = () => {
           </CollapsibleContent>
         </Collapsible>
       </Card>
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="users" className="space-y-6 mt-6">
+          {isManagementLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="text-center">
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+                <p className="text-muted-foreground">Загрузка данных пользователей...</p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Users and Role Management Table */}
+              <Card>
+                <Collapsible open={isUsersTableOpen} onOpenChange={setIsUsersTableOpen}>
+                  <CardHeader>
+                    <CollapsibleTrigger asChild>
+                      <div className="flex items-center justify-between w-full cursor-pointer hover:bg-muted/50 transition-colors rounded-md p-2 -m-2">
+                        <div className="flex items-center gap-2">
+                          <UserCog className="w-5 h-5" />
+                          <CardTitle>Управление пользователями и ролями</CardTitle>
+                        </div>
+                        <ChevronDown className={cn(
+                          "h-4 w-4 transition-transform duration-200",
+                          isUsersTableOpen ? "rotate-180" : ""
+                        )} />
+                      </div>
+                    </CollapsibleTrigger>
+                    <CardDescription>
+                      Список всех зарегистрированных пользователей с возможностью изменения ролей
+                    </CardDescription>
+                  </CardHeader>
+                  <CollapsibleContent>
+                    <CardContent>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Имя пользователя</TableHead>
+                            <TableHead>Полное имя</TableHead>
+                            <TableHead>Email</TableHead>
+                            <TableHead>Роль</TableHead>
+                            <TableHead>Действия</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {users.map((user) => (
+                            <TableRow key={user.id}>
+                              <TableCell className="font-medium">{user.username}</TableCell>
+                              <TableCell>{user.full_name}</TableCell>
+                              <TableCell>{user.email}</TableCell>
+                              <TableCell>
+                                <Badge 
+                                  variant={user.role === 'admin' ? 'default' : 'secondary'}
+                                  className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
+                                >
+                                  {user.role === 'admin' ? (
+                                    <>
+                                      <Shield className="w-3 h-3 mr-1" />
+                                      Администратор
+                                    </>
+                                  ) : (
+                                    'Пользователь'
+                                  )}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex gap-2">
+                                  {user.role === 'user' ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => handleRoleChange(user.id, 'admin')}
+                                      className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
+                                    >
+                                      <Shield className="w-3 h-3 mr-1" />
+                                      Сделать админом
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => handleRoleChange(user.id, 'user')}
+                                      className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
+                                    >
+                                      Убрать права админа
+                                    </Button>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setEditUsernameDialogUser(user);
+                                      setNewUsername(user.username);
+                                    }}
+                                    className="text-cyan-400 border-cyan-400/50 hover:bg-cyan-950/30 dark:hover:bg-cyan-950/50"
+                                  >
+                                    <Edit className="w-3 h-3 mr-1" />
+                                    Изменить ник
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setPasswordDialogUser(user)}
+                                    className="text-blue-400 border-blue-400/50 hover:bg-blue-950/30 dark:hover:bg-blue-950/50"
+                                  >
+                                    <Key className="w-3 h-3 mr-1" />
+                                    Сменить пароль
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => setDeleteDialogUser(user)}
+                                    className="text-red-400 border-red-400/50 hover:bg-red-950/30 dark:hover:bg-red-950/50"
+                                  >
+                                    <Trash2 className="w-3 h-3 mr-1" />
+                                    Удалить
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  </CollapsibleContent>
+                </Collapsible>
+              </Card>
+
+              {/* Delete User Confirmation Dialog */}
+              <Dialog open={!!deleteDialogUser} onOpenChange={() => setDeleteDialogUser(null)}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Подтверждение удаления</DialogTitle>
+                    <DialogDescription>
+                      Вы действительно хотите удалить пользователя "{deleteDialogUser?.username}" ({deleteDialogUser?.full_name})?
+                      <br />
+                      <strong className="text-destructive">Это действие нельзя отменить!</strong>
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="flex justify-end gap-2 pt-4">
+                    <Button 
+                      variant="outline" 
+                      onClick={() => setDeleteDialogUser(null)}
+                      disabled={isLoading}
+                    >
+                      Отмена
+                    </Button>
+                    <Button 
+                      variant="destructive" 
+                      onClick={handleDeleteUser}
+                      disabled={isLoading}
+                    >
+                      {isLoading ? 'Удаление...' : 'Удалить пользователя'}
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
+
+              {/* Change Password Dialog */}
+              <Dialog open={!!passwordDialogUser} onOpenChange={() => {
+                setPasswordDialogUser(null);
+                setNewPassword('');
+              }}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Изменить пароль</DialogTitle>
+                    <DialogDescription>
+                      Изменение пароля для пользователя "{passwordDialogUser?.username}" ({passwordDialogUser?.full_name})
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="newPassword">Новый пароль</Label>
+                      <Input
+                        id="newPassword"
+                        type="password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Введите новый пароль (минимум 6 символов)"
+                        minLength={6}
+                        required
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => {
+                          setPasswordDialogUser(null);
+                          setNewPassword('');
+                        }}
+                        disabled={isLoading}
+                      >
+                        Отмена
+                      </Button>
+                      <Button 
+                        onClick={handleChangePassword}
+                        disabled={isLoading || newPassword.length < 6}
+                      >
+                        {isLoading ? 'Изменение...' : 'Изменить пароль'}
+                      </Button>
+                    </div>
+                  </div>
+                </DialogContent>
+              </Dialog>
+
+              {/* Edit Username Dialog */}
+              <Dialog open={!!editUsernameDialogUser} onOpenChange={() => {
+                setEditUsernameDialogUser(null);
+                setNewUsername('');
+              }}>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Изменить никнейм</DialogTitle>
+                    <DialogDescription>
+                      Изменение никнейма для пользователя "{editUsernameDialogUser?.full_name}"
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="newUsername">Новый никнейм</Label>
+                      <Input
+                        id="newUsername"
+                        type="text"
+                        value={newUsername}
+                        onChange={(e) => setNewUsername(e.target.value)}
+                        placeholder="Введите новый никнейм"
+                        required
+                      />
+                      <p className="text-sm text-muted-foreground">
+                        Текущий никнейм: {editUsernameDialogUser?.username}
+                      </p>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button 
+                        variant="outline" 
+                        onClick={() => {
+                          setEditUsernameDialogUser(null);
+                          setNewUsername('');
+                        }}
+                        disabled={isLoading}
+                      >
+                        Отмена
+                      </Button>
+                      <Button 
+                        onClick={handleChangeUsername}
+                        disabled={isLoading || !newUsername.trim() || newUsername.trim() === editUsernameDialogUser?.username}
+                      >
+                        {isLoading ? 'Сохранение...' : 'Сохранить'}
+                      </Button>
+                    </div>
+                  </div>
+                </DialogContent>
+              </Dialog>
             </>
           )}
         </TabsContent>
