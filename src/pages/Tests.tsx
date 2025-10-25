@@ -433,12 +433,12 @@ const Tests = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Tasks List */}
             <div className="lg:col-span-1">
-              <Card>
+              <Card className="h-full">
                 <CardHeader>
                   <CardTitle>Задачи ({tasks.length})</CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
-                  <ScrollArea className="h-[600px]">
+                  <ScrollArea className="h-[calc(100vh-300px)] min-h-[600px]">
                     <div className="space-y-2 p-4">
                       {tasks.map((task) => (
                         <Button
@@ -447,10 +447,10 @@ const Tests = () => {
                           className="w-full justify-start text-left h-auto py-3 px-4"
                           onClick={() => handleTaskClick(task)}
                         >
-                          <div className="flex flex-col gap-1 w-full">
-                            <div className="flex items-center gap-2">
+                          <div className="flex flex-col gap-1 w-full min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
                               <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />
-                              <span className="font-medium truncate">{task.title}</span>
+                              <span className="font-medium truncate flex-1 min-w-0">{task.title}</span>
                             </div>
                             <span className="text-xs text-muted-foreground">
                               {new Date(task.completed_at).toLocaleDateString('ru-RU')}
