@@ -167,6 +167,26 @@ serve(async (req) => {
           });
           await saveMessage('system', '🔧 Подключение к серверу установлено');
 
+          // Setup workspace and repo directory
+          sendMessage('chat', { 
+            role: 'system', 
+            content: `📁 Создание рабочей директории: ${workspace}` 
+          });
+          await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
+          const repoPath = `${workspace}/repo`;
+          await execSSHCommand(`mkdir -p ${repoPath}`);
+
+          // Clone repository
+          sendMessage('chat', { 
+            role: 'system', 
+            content: `🔄 Клонирование репозитория ${repo}...` 
+          });
+          const cloneUrl = GITHUB_TOKEN 
+            ? `https://${GITHUB_TOKEN}@github.com/${repo}.git`
+            : `https://github.com/${repo}.git`;
+          
+          await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
+
           // Fetch file contents from GitHub
           sendMessage('chat', { 
             role: 'system', 
@@ -195,26 +215,6 @@ serve(async (req) => {
               console.error(`Failed to fetch ${file}:`, error);
             }
           }
-
-          // Setup workspace and repo directory
-          sendMessage('chat', { 
-            role: 'system', 
-            content: `📁 Создание рабочей директории: ${workspace}` 
-          });
-          await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
-          const repoPath = `${workspace}/repo`;
-          await execSSHCommand(`mkdir -p ${repoPath}`);
-
-          // Clone repository
-          sendMessage('chat', { 
-            role: 'system', 
-            content: `🔄 Клонирование репозитория ${repo}...` 
-          });
-          const cloneUrl = GITHUB_TOKEN 
-            ? `https://${GITHUB_TOKEN}@github.com/${repo}.git`
-            : `https://github.com/${repo}.git`;
-          
-          await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
 
           // Run startup commands
           for (const cmd of startupCommands) {
