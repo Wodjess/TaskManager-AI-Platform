@@ -412,7 +412,7 @@ const Tests = () => {
 
   return (
     <UserLayout username={profile?.username}>
-      <div className="container mx-auto px-4 py-8">
+      <div className="container mx-auto px-4 py-8 overflow-x-hidden">
         <div className="mb-6">
           <h1 className="text-3xl font-bold mb-2">Тесты</h1>
           <p className="text-muted-foreground">
@@ -591,7 +591,7 @@ const Tests = () => {
                                   <Badge variant="secondary" className="text-xs shrink-0">
                                     {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5' : '⚙️ Сервер'}
                                   </Badge>
-                                  <div className="text-sm whitespace-pre-wrap flex-1 font-mono">
+                                  <div className="text-sm whitespace-pre-wrap break-words flex-1 font-mono max-w-full overflow-hidden">
                                     {msg.content}
                                   </div>
                                 </div>
@@ -659,10 +659,10 @@ const Tests = () => {
                               </div>
                               {file.content ? (
                                 <div className="bg-muted rounded-md p-4 overflow-x-auto">
-                                  <div className="text-xs text-muted-foreground mb-2">
+                                  <div className="text-xs text-muted-foreground mb-2 break-words max-w-full">
                                     Репозиторий: <span className="font-mono">{selectedTask.github_repo}</span> • Ветка: {commitInfo?.branch ?? 'неизвестна'} • Путь: <span className="font-mono">{file.filename}</span>
                                   </div>
-                                  <pre className="text-xs font-mono whitespace-pre-wrap">
+                                    <pre className="text-xs font-mono whitespace-pre-wrap break-words">
                                     {file.content}
                                   </pre>
                                 </div>
@@ -671,7 +671,7 @@ const Tests = () => {
                                   <div className="text-xs text-muted-foreground mb-2">
                                     Изменения (diff):
                                   </div>
-                                  <pre className="text-xs font-mono whitespace-pre-wrap">
+                                  <pre className="text-xs font-mono whitespace-pre-wrap break-words">
                                     {file.patch}
                                   </pre>
                                 </div>
