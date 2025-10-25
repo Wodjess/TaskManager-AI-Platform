@@ -4,6 +4,8 @@ import { Badge } from '@/components/ui/badge';
 import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2 } from 'lucide-react';
 import TaskDescription from './TaskDescription';
 import TaskCanvas from './TaskCanvas';
+import { useState } from 'react';
+import CommitSelector from './CommitSelector';
 
 interface Task {
   id: string;
@@ -32,6 +34,7 @@ interface TaskCardProps {
 }
 
 const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false }: TaskCardProps) => {
+  const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
@@ -100,8 +103,27 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
 
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
 
+  const handleCompleteClick = () => {
+    setCommitSelectorOpen(true);
+  };
+
+  const handleCommitVerificationSuccess = () => {
+    if (onStatusChange) {
+      onStatusChange(task.id, 'completed');
+    }
+  };
+
   return (
-    <Card className="w-full">
+    <>
+      <CommitSelector
+        open={commitSelectorOpen}
+        onOpenChange={setCommitSelectorOpen}
+        taskId={task.id}
+        taskTitle={task.title}
+        taskDescription={task.description || ''}
+        onSuccess={handleCommitVerificationSuccess}
+      />
+      <Card className="w-full">
       <CardHeader className="pb-3">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="flex-1 min-w-0">
@@ -210,7 +232,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
               {task.status === 'in_progress' && (
                 <Button
                   size="sm"
-                  onClick={() => onStatusChange?.(task.id, 'completed')}
+                  onClick={handleCompleteClick}
                   className="whitespace-nowrap"
                 >
                   Завершить
@@ -221,6 +243,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
         </div>
       </CardContent>
     </Card>
+    </>
   );
 };
 
