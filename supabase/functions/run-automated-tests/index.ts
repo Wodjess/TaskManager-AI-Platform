@@ -61,6 +61,29 @@ serve(async (req) => {
 
     console.log(`Starting automated testing for ${repo}:${branch}`);
 
+    // Track current run for shutdown cleanup
+    let currentRunId: string | null = null;
+    
+    // Handle function shutdown to finalize incomplete runs
+    addEventListener('beforeunload', async () => {
+      if (currentRunId) {
+        console.log('Function shutting down, finalizing run:', currentRunId);
+        try {
+          await supabase
+            .from('test_runs')
+            .update({
+              status: 'completed',
+              tests_passed: false,
+              summary: 'Тестирование прервано из-за ограничения времени выполнения',
+              ended_at: new Date().toISOString()
+            })
+            .eq('id', currentRunId);
+        } catch (e) {
+          console.error('Failed to finalize run on shutdown:', e);
+        }
+      }
+    });
+
     // Create SSH client once
     const sshClient = new Client();
     let sshConnected = false;
@@ -149,6 +172,7 @@ serve(async (req) => {
 
           if (runError) throw runError;
           runId = testRun.id;
+          currentRunId = testRun.id; // Track for shutdown handler
 
           sendMessage('run_started', { run_id: runId });
 
@@ -177,6 +201,7 @@ serve(async (req) => {
               .eq('id', runId);
 
             finalized = true;
+            currentRunId = null; // Clear to prevent double finalization
             if (opts.sendEvent) {
               sendMessage('complete', {
                 summary: opts.summary ?? '',
