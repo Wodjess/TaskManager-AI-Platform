@@ -84,6 +84,7 @@ export type Database = {
           ai_verification_context: string | null
           assigned_by: string
           assigned_to: string | null
+          branch: string | null
           canvas_edges: Json | null
           canvas_nodes: Json | null
           code_review_passed: boolean | null
@@ -109,6 +110,7 @@ export type Database = {
           ai_verification_context?: string | null
           assigned_by: string
           assigned_to?: string | null
+          branch?: string | null
           canvas_edges?: Json | null
           canvas_nodes?: Json | null
           code_review_passed?: boolean | null
@@ -134,6 +136,7 @@ export type Database = {
           ai_verification_context?: string | null
           assigned_by?: string
           assigned_to?: string | null
+          branch?: string | null
           canvas_edges?: Json | null
           canvas_nodes?: Json | null
           code_review_passed?: boolean | null
