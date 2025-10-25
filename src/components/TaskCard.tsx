@@ -31,9 +31,10 @@ interface TaskCardProps {
   onDeleteTask?: (task: Task) => void;
   showAssignee?: boolean;
   isAdmin?: boolean;
+  currentUsername?: string;
 }
 
-const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false }: TaskCardProps) => {
+const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false, currentUsername = 'user' }: TaskCardProps) => {
   const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -121,6 +122,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
         taskId={task.id}
         taskTitle={task.title}
         taskDescription={task.description || ''}
+        username={currentUsername}
         onSuccess={handleCommitVerificationSuccess}
       />
       <Card className="w-full">

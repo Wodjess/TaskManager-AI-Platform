@@ -32,13 +32,32 @@ const Tasks = () => {
   const { user } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
+  const [userProfile, setUserProfile] = useState<{ username: string } | null>(null);
   const { toast } = useToast();
 
   useEffect(() => {
     if (user) {
+      fetchUserProfile();
       fetchUserTasks();
     }
   }, [user]);
+
+  const fetchUserProfile = async () => {
+    if (!user) return;
+    
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('username')
+        .eq('user_id', user.id)
+        .single();
+
+      if (error) throw error;
+      setUserProfile(data);
+    } catch (error) {
+      console.error('Error fetching user profile:', error);
+    }
+  };
 
   const fetchUserTasks = async () => {
     if (!user) return;
@@ -142,6 +161,7 @@ const Tasks = () => {
               key={task.id}
               task={task}
               onStatusChange={handleStatusChange}
+              currentUsername={userProfile?.username || 'user'}
             />
           ))}
         </div>
