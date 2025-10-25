@@ -288,20 +288,8 @@ serve(async (req) => {
             }
           }
 
-          // Prepare AI context
-          const filesContext = Object.entries(fileContents)
-            .map(([filename, content]) => `File: ${filename}\n\`\`\`python\n${content}\n\`\`\``)
-            .join('\n\n');
-
-          const startupCommandsContext = startupCommands.length > 0
-            ? `\n\nПользователь предлагает следующие команды запуска:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nТы можешь использовать эти команды или свои собственные, в зависимости от того, что будет работать лучше.`
-            : '';
-
-          const taskContext = taskTitle 
-            ? `\n\nНазвание задачи: ${taskTitle}${taskDescription ? `\nОписание задачи: ${taskDescription}` : ''}\n`
-            : '';
-
-          const systemPrompt = `Ты опытный DevOps инженер и тестировщик Python кода. Твоя задача:
+          // Load custom prompt from database
+          let baseSystemPrompt = `Ты опытный DevOps инженер и тестировщик Python кода. Твоя задача:
 
 1. Проанализировать измененные файлы Python проекта
 2. Написать comprehensive pytest тесты для всех функций
@@ -309,14 +297,6 @@ serve(async (req) => {
 4. Запустить тесты
 5. Проанализировать результаты и исправить проблемы если они есть
 6. Продолжать выполнять команды пока все тесты не пройдут успешно
-
-Репозиторий уже склонирован и готов к работе.
-Рабочая директория: ${repoPath}
-Репозиторий: ${repo}
-Ветка: ${branch}${taskContext}
-
-Измененные файлы:
-${filesContext}${startupCommandsContext}
 
 ФОРМАТ ОТВЕТА:
 Ты должен отвечать в следующем формате:
@@ -341,6 +321,49 @@ TESTS_PASSED: true/false
 - Общая оценка качества кода и покрытия тестами
 
 Можешь выполнить только ОДНУ команду или ОДНО завершение за раз.`;
+
+          try {
+            const { data: customPrompt } = await supabase
+              .from('test_prompts')
+              .select('system_prompt')
+              .eq('user_id', user.id)
+              .eq('is_active', true)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            if (customPrompt?.system_prompt) {
+              baseSystemPrompt = customPrompt.system_prompt;
+              console.log('Using custom prompt from database');
+            } else {
+              console.log('Using default prompt');
+            }
+          } catch (error) {
+            console.error('Error loading custom prompt, using default:', error);
+          }
+
+          // Prepare AI context
+          const filesContext = Object.entries(fileContents)
+            .map(([filename, content]) => `File: ${filename}\n\`\`\`python\n${content}\n\`\`\``)
+            .join('\n\n');
+
+          const startupCommandsContext = startupCommands.length > 0
+            ? `\n\nПользователь предлагает следующие команды запуска:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nТы можешь использовать эти команды или свои собственные, в зависимости от того, что будет работать лучше.`
+            : '';
+
+          const taskContext = taskTitle 
+            ? `\n\nНазвание задачи: ${taskTitle}${taskDescription ? `\nОписание задачи: ${taskDescription}` : ''}\n`
+            : '';
+
+          const systemPrompt = `${baseSystemPrompt}
+
+Репозиторий уже склонирован и готов к работе.
+Рабочая директория: ${repoPath}
+Репозиторий: ${repo}
+Ветка: ${branch}${taskContext}
+
+Измененные файлы:
+${filesContext}${startupCommandsContext}`;
 
           sendMessage('chat', { 
             role: 'assistant', 
