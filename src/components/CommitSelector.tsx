@@ -67,6 +67,13 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
     }
   }, [repo, customRepo]);
 
+  // Auto-load commits when branch is selected
+  useEffect(() => {
+    if (branch && repo && repo !== 'custom') {
+      fetchCommits();
+    }
+  }, [branch]);
+
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
     try {
@@ -345,23 +352,12 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
             </div>
           </div>
 
-          <Button 
-            onClick={fetchCommits} 
-            disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos || !branch || (repo === 'custom' && !customRepo.trim())}
-            className="w-full"
-          >
-            {isLoadingCommits ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Загрузка коммитов...
-              </>
-            ) : (
-              <>
-                <GitCommit className="mr-2 h-4 w-4" />
-                Загрузить коммиты
-              </>
-            )}
-          </Button>
+          {isLoadingCommits && (
+            <div className="flex items-center justify-center py-4 text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              Загрузка коммитов...
+            </div>
+          )}
 
           {commits.length > 0 && (
             <ScrollArea className="h-[300px] border rounded-md p-4">
