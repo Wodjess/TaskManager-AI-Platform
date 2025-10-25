@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History, XCircle, Settings, StopCircle } from 'lucide-react';
+import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History, XCircle, Settings } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -80,9 +80,8 @@ const Tests = () => {
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [buildScript, setBuildScript] = useState<string>('');
   const [fullContext, setFullContext] = useState(false);
-  const [autoLoop, setAutoLoop] = useState(true);
   const [lastRunIdForRetry, setLastRunIdForRetry] = useState<string | null>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     if (user) {
       fetchCompletedTasks();
@@ -320,18 +319,6 @@ const Tests = () => {
     }
   };
 
-  const handleStopTests = () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-    setIsRunningTests(false);
-    toast({
-      title: 'Остановлено',
-      description: 'Тестирование прервано пользователем',
-    });
-  };
-
   const handleRunTests = async (retryRunId?: string | null) => {
     if (!selectedTask) {
       toast({
@@ -351,8 +338,6 @@ const Tests = () => {
     setShowTestDialog(false);
 
     try {
-      // Create abort controller for this run
-      abortControllerRef.current = new AbortController();
       const commands = startupCommands.split('\n').filter(cmd => cmd.trim());
       const changedFiles = commitFiles
         .filter(f => f.status !== 'removed')
@@ -401,7 +386,6 @@ const Tests = () => {
             fullContext,
             resumeRunId: retryRunId || null
           }),
-          signal: abortControllerRef.current.signal
         }
       );
 
@@ -462,22 +446,6 @@ const Tests = () => {
                   });
                   // Refresh runs list
                   fetchTestRunsForTask(selectedTask.id);
-                  // Auto-loop until success
-                  if (autoLoop && data.tests_passed === false) {
-                    toast({ title: 'Автоповтор', description: 'Запускаем следующую итерацию для исправления ошибок...' });
-                    setTimeout(() => {
-                      if (currentRunId) {
-                        handleRunTests(currentRunId);
-                      } else if (lastRunIdForRetry) {
-                        handleRunTests(lastRunIdForRetry);
-                      } else {
-                        handleRunTests(null);
-                      }
-                    }, 1500);
-                    return;
-                  } else {
-                    setIsRunningTests(false);
-                  }
                 }
               } catch (e) {
                 console.error('Failed to parse SSE data:', e, 'line:', jsonStr);
@@ -506,20 +474,12 @@ const Tests = () => {
       }
     } catch (error) {
       console.error('Error running tests:', error);
-      
-      // Don't show error if it was user-initiated abort
-      if (error instanceof Error && error.name === 'AbortError') {
-        return;
-      }
-      
       toast({
         variant: 'destructive',
         title: 'Ошибка',
         description: 'Не удалось запустить тестирование',
       });
       setIsRunningTests(false);
-    } finally {
-      abortControllerRef.current = null;
     }
   };
 
@@ -648,23 +608,22 @@ const Tests = () => {
                             <History className="w-4 h-4" />
                           </Button>
                         )}
-                        {isRunningTests ? (
-                          <Button
-                            onClick={handleStopTests}
-                            variant="destructive"
-                          >
-                            <StopCircle className="w-4 h-4 mr-2" />
-                            Остановить
-                          </Button>
-                        ) : (
-                          <Button
-                            onClick={() => setShowTestDialog(true)}
-                            disabled={filesLoading}
-                          >
-                            <Play className="w-4 h-4 mr-2" />
-                            Протестировать
-                          </Button>
-                        )}
+                        <Button
+                          onClick={() => setShowTestDialog(true)}
+                          disabled={isRunningTests || filesLoading}
+                        >
+                          {isRunningTests ? (
+                            <>
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                              Тестирование...
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4 mr-2" />
+                              Протестировать
+                            </>
+                          )}
+                        </Button>
                       </div>
                     </div>
                    </CardHeader>
@@ -780,23 +739,6 @@ const Tests = () => {
                 </div>
                 <p className="text-sm text-muted-foreground">
                   AI получит полное содержимое файлов без обрезки. Полезно для больших файлов, но увеличивает затраты.
-                </p>
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id="auto-loop"
-                    checked={autoLoop}
-                    onChange={(e) => setAutoLoop(e.target.checked)}
-                    className="h-4 w-4"
-                  />
-                  <Label htmlFor="auto-loop" className="cursor-pointer">
-                    Автоматически повторять до успеха
-                  </Label>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  После завершения с ошибками перезапускать сессию и продолжать исправления.
                 </p>
               </div>
               <div className="flex justify-end gap-2">
