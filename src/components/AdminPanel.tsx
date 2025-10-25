@@ -636,8 +636,8 @@ const AdminPanel = () => {
       </div>
 
       <Tabs defaultValue="management" className="w-full">
-        <div className="flex items-center gap-4 mb-6">
-          <TabsList className="grid grid-cols-4 max-w-4xl flex-1">
+        <div className="flex items-center justify-between gap-4 mb-6">
+          <TabsList className="grid grid-cols-4 max-w-4xl">
             <TabsTrigger value="management">Управление задачами</TabsTrigger>
             <TabsTrigger value="users">Управление пользователями</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
