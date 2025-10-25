@@ -43,6 +43,7 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
   const [isLoadingCommits, setIsLoadingCommits] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState<any>(null);
+  const [showVerificationDialog, setShowVerificationDialog] = useState(false);
   const { toast } = useToast();
 
   const getActualRepo = () => {
@@ -218,6 +219,7 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
       return;
     }
 
+    setShowVerificationDialog(true);
     setIsVerifying(true);
     setVerificationResult(null);
 
@@ -258,14 +260,11 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
           description: "Код соответствует требованиям задачи. Задача завершена."
         });
 
-        onSuccess();
-        onOpenChange(false);
-      } else {
-        toast({
-          variant: "destructive",
-          title: "❌ Проверка не пройдена",
-          description: "Код не полностью соответствует требованиям задачи"
-        });
+        setTimeout(() => {
+          onSuccess();
+          onOpenChange(false);
+          setShowVerificationDialog(false);
+        }, 2000);
       }
     } catch (error) {
       console.error('Error verifying commit:', error);
@@ -356,7 +355,7 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
           )}
 
           {commits.length > 0 && (
-            <ScrollArea className="h-[300px] border rounded-md p-4">
+            <ScrollArea className="flex-1 border rounded-md p-4">
               <div className="space-y-2">
                 {commits.map((commit) => (
                   <div
@@ -395,41 +394,6 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
               </div>
             </ScrollArea>
           )}
-
-          {verificationResult && (
-            <div className={`p-4 border rounded-lg ${
-              verificationResult.passed ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
-            }`}>
-              <div className="flex items-start gap-3">
-                {verificationResult.passed ? (
-                  <CheckCircle2 className="h-5 w-5 text-green-500 shrink-0 mt-0.5" />
-                ) : (
-                  <XCircle className="h-5 w-5 text-red-500 shrink-0 mt-0.5" />
-                )}
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-2">
-                    <h4 className="font-semibold">
-                      {verificationResult.passed ? 'Проверка пройдена' : 'Проверка не пройдена'}
-                    </h4>
-                    <Badge variant="outline">
-                      Уверенность: {verificationResult.confidence}%
-                    </Badge>
-                  </div>
-                  <p className="text-sm mb-2">{verificationResult.feedback}</p>
-                  {verificationResult.issues && verificationResult.issues.length > 0 && (
-                    <div className="mt-2">
-                      <p className="text-sm font-medium mb-1">Обнаруженные проблемы:</p>
-                      <ul className="list-disc list-inside text-sm space-y-1">
-                        {verificationResult.issues.map((issue: string, idx: number) => (
-                          <li key={idx}>{issue}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
           </div>
         </ScrollArea>
 
@@ -452,6 +416,69 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      {/* Verification Dialog */}
+      <Dialog open={showVerificationDialog} onOpenChange={setShowVerificationDialog}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>
+              {isVerifying ? 'Проверка кода...' : verificationResult?.passed ? 'Проверка пройдена!' : 'Проверка не пройдена'}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="py-6">
+            {isVerifying ? (
+              <div className="flex flex-col items-center justify-center gap-4">
+                <Loader2 className="h-12 w-12 animate-spin text-primary" />
+                <p className="text-muted-foreground text-center">
+                  Пожалуйста, подождите. Идет анализ вашего кода...
+                </p>
+              </div>
+            ) : verificationResult && (
+              <div className={`p-6 border rounded-lg ${
+                verificationResult.passed ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
+              }`}>
+                <div className="flex items-start gap-4">
+                  {verificationResult.passed ? (
+                    <CheckCircle2 className="h-8 w-8 text-green-500 shrink-0 mt-1" />
+                  ) : (
+                    <XCircle className="h-8 w-8 text-red-500 shrink-0 mt-1" />
+                  )}
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-3">
+                      <h4 className="font-semibold text-lg">
+                        {verificationResult.passed ? 'Код соответствует требованиям' : 'Обнаружены проблемы'}
+                      </h4>
+                      <Badge variant="outline" className="text-sm">
+                        Уверенность: {verificationResult.confidence}%
+                      </Badge>
+                    </div>
+                    <p className="text-sm mb-4 leading-relaxed">{verificationResult.feedback}</p>
+                    {verificationResult.issues && verificationResult.issues.length > 0 && (
+                      <div className="mt-4">
+                        <p className="text-sm font-medium mb-2">Обнаруженные проблемы:</p>
+                        <ul className="list-disc list-inside text-sm space-y-2">
+                          {verificationResult.issues.map((issue: string, idx: number) => (
+                            <li key={idx} className="leading-relaxed">{issue}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!isVerifying && (
+            <DialogFooter>
+              <Button onClick={() => setShowVerificationDialog(false)}>
+                Закрыть
+              </Button>
+            </DialogFooter>
+          )}
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 };
