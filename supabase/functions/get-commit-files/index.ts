@@ -64,6 +64,34 @@ serve(async (req) => {
 
     const commit = await response.json();
 
+    // Try to detect branch if not provided
+    let detectedBranch = branch;
+    if (!detectedBranch) {
+      try {
+        const branchesResponse = await fetch(
+          `https://api.github.com/repos/${repo}/commits/${commitSha}/branches-where-head`,
+          {
+            headers: {
+              'Authorization': `Bearer ${GITHUB_TOKEN}`,
+              'Accept': 'application/vnd.github.v3+json',
+              'User-Agent': 'Lovable-Task-Manager',
+            },
+          }
+        );
+        
+        if (branchesResponse.ok) {
+          const branches = await branchesResponse.json();
+          if (branches && branches.length > 0) {
+            // Use the first branch (usually main/master)
+            detectedBranch = branches[0].name;
+            console.log(`Detected branch: ${detectedBranch}`);
+          }
+        }
+      } catch (e) {
+        console.warn('Could not detect branch:', e);
+      }
+    }
+
     // Helper: decode base64 to utf-8 string
     const decodeBase64 = (b64: string): string => {
       try {
@@ -86,7 +114,7 @@ serve(async (req) => {
           // First try the Contents API to get full file content for a specific ref
           try {
             const contentsResp = await fetch(
-              `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(file.filename)}?ref=${encodeURIComponent(branch || commitSha)}`,
+              `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(file.filename)}?ref=${encodeURIComponent(detectedBranch || commitSha)}`,
               {
                 headers: {
                   'Authorization': `Bearer ${GITHUB_TOKEN}`,
@@ -159,7 +187,7 @@ serve(async (req) => {
           author: commit.commit.author.name,
           date: commit.commit.author.date,
           url: commit.html_url,
-          branch: branch || null,
+          branch: detectedBranch || 'неизвестна',
         }
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
