@@ -17,6 +17,8 @@ interface TestRequest {
   taskId?: string | null;
   taskTitle?: string;
   taskDescription?: string;
+  fullContext?: boolean;
+  resumeRunId?: string | null;
 }
 
 serve(async (req) => {
@@ -25,7 +27,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, branch, commitSha, changedFiles, startupCommands, taskId, taskTitle, taskDescription }: TestRequest = await req.json();
+    const { repo, branch, commitSha, changedFiles, startupCommands, taskId, taskTitle, taskDescription, fullContext, resumeRunId }: TestRequest = await req.json();
 
     const SSH_HOST = Deno.env.get('SSH_HOST');
     const SSH_USER = Deno.env.get('SSH_USER');
@@ -61,22 +63,21 @@ serve(async (req) => {
     // Track current run for shutdown cleanup
     let currentRunId: string | null = null;
     
-    // Handle function shutdown to finalize incomplete runs
+    // Handle function shutdown to mark run as interrupted (not completed)
     addEventListener('beforeunload', async () => {
       if (currentRunId) {
-        console.log('Function shutting down, finalizing run:', currentRunId);
+        console.log('Function shutting down, marking run as interrupted:', currentRunId);
         try {
           await supabase
             .from('test_runs')
             .update({
-              status: 'completed',
+              status: 'failed',
               tests_passed: false,
-              summary: 'Выполнение прервано внешним ограничением среды выполнения (перезапуск или тайм-аут платформы). Повторите запуск — прогресс сохранён.',
-              ended_at: new Date().toISOString()
+              summary: '⚠️ Выполнение прервано рестартом функции. Запустите снова — run продолжится автоматически с сохранённого контекста.'
             })
             .eq('id', currentRunId);
         } catch (e) {
-          console.error('Failed to finalize run on shutdown:', e);
+          console.error('Failed to mark run as interrupted on shutdown:', e);
         }
       }
     });
@@ -87,7 +88,7 @@ serve(async (req) => {
     const workspaceId = `test_${Date.now()}`;
     const workspace = `/tmp/${workspaceId}`;
 
-    // Helper to execute SSH commands
+    // Helper to execute SSH commands with UTF-8 env
     const execSSHCommand = (command: string): Promise<string> => {
       return new Promise((resolve, reject) => {
         if (!sshConnected) {
@@ -95,7 +96,7 @@ serve(async (req) => {
           return;
         }
 
-        sshClient.exec(command, (err: Error | undefined, stream: any) => {
+        sshClient.exec(command, { env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }, (err: Error | undefined, stream: any) => {
           if (err) {
             reject(err);
             return;
@@ -169,32 +170,83 @@ serve(async (req) => {
 
           let runId: string | null = null;
           let finalized = false;
+          let isResuming = false;
 
         // start keepalive
         startHeartbeat();
 
         try {
-          // Create test run record
-          const { data: testRun, error: runError } = await supabase
-            .from('test_runs')
-            .insert({
-              user_id: user.id,
-              task_id: taskId,
-              repo,
-              branch,
-              commit_sha: commitSha,
-              startup_commands: startupCommands,
-              changed_files: changedFiles,
-              status: 'running'
-            })
-            .select()
-            .single();
+          // Try to resume if resumeRunId provided
+          if (resumeRunId) {
+            const { data: existingRun } = await supabase
+              .from('test_runs')
+              .select('*')
+              .eq('id', resumeRunId)
+              .eq('user_id', user.id)
+              .single();
 
-          if (runError) throw runError;
-          runId = testRun.id;
-          currentRunId = testRun.id; // Track for shutdown handler
+            if (existingRun && existingRun.status === 'failed' && !existingRun.tests_passed) {
+              runId = existingRun.id;
+              isResuming = true;
+              console.log('Resuming run:', runId);
+              
+              // Update status to running
+              await supabase
+                .from('test_runs')
+                .update({ status: 'running' })
+                .eq('id', runId);
+            }
+          }
 
-          sendMessage('run_started', { run_id: runId });
+          // If not resuming, check for last interrupted run for same task/commit
+          if (!runId && taskId) {
+            const { data: lastRun } = await supabase
+              .from('test_runs')
+              .select('*')
+              .eq('user_id', user.id)
+              .eq('task_id', taskId)
+              .eq('commit_sha', commitSha)
+              .eq('status', 'failed')
+              .is('tests_passed', false)
+              .order('created_at', { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            if (lastRun && lastRun.summary?.includes('прервано')) {
+              runId = lastRun.id;
+              isResuming = true;
+              console.log('Auto-resuming interrupted run:', runId);
+              
+              await supabase
+                .from('test_runs')
+                .update({ status: 'running' })
+                .eq('id', runId);
+            }
+          }
+
+          // Create new run if not resuming
+          if (!runId) {
+            const { data: testRun, error: runError } = await supabase
+              .from('test_runs')
+              .insert({
+                user_id: user.id,
+                task_id: taskId,
+                repo,
+                branch,
+                commit_sha: commitSha,
+                startup_commands: startupCommands,
+                changed_files: changedFiles,
+                status: 'running'
+              })
+              .select()
+              .single();
+
+            if (runError) throw runError;
+            runId = testRun.id;
+          }
+
+          currentRunId = runId; // Track for shutdown handler
+          sendMessage('run_started', { run_id: runId, is_resuming: isResuming });
 
           const saveMessage = async (role: string, content: string) => {
             if (runId) {
@@ -231,6 +283,14 @@ serve(async (req) => {
             }
           };
 
+          // If resuming, load previous conversation history
+          if (isResuming && runId) {
+            sendMessage('chat', { 
+              role: 'system', 
+              content: '🔄 Возобновление прерванного тестирования...' 
+            });
+          }
+
           sendMessage('chat', { 
             role: 'system', 
             content: '🔧 Подключение к серверу установлено' 
@@ -245,9 +305,6 @@ serve(async (req) => {
           await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
           const repoPath = `${workspace}/repo`;
           await execSSHCommand(`mkdir -p ${repoPath}`);
-          
-          // Set UTF-8 locale for all subsequent commands
-          await execSSHCommand(`export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8`);
 
           // Clone repository
           sendMessage('chat', { 
@@ -343,20 +400,28 @@ TESTS_PASSED: true/false
             console.error('Error loading custom prompt, using default:', error);
           }
 
-          // Prepare AI context (truncate large files to avoid timeouts)
+          // Prepare AI context (full or truncated based on fullContext flag)
+          const maxFileSize = fullContext ? 500000 : 20000; // 500k vs 20k chars
           const filesContext = Object.entries(fileContents)
             .map(([filename, content]) => {
-              const max = 20000;
               let body = content as string;
-              if (typeof content === 'string' && content.length > max) {
-                const head = content.slice(0, Math.floor(max * 0.6));
-                const tail = content.slice(-Math.floor(max * 0.3));
+              if (typeof content === 'string' && content.length > maxFileSize) {
+                const head = content.slice(0, Math.floor(maxFileSize * 0.6));
+                const tail = content.slice(-Math.floor(maxFileSize * 0.3));
                 const omitted = content.length - (head.length + tail.length);
                 body = `${head}\n\n...TRUNCATED (${omitted} chars omitted)...\n\n${tail}`;
               }
               return `File: ${filename}\n\`\`\`python\n${body}\n\`\`\``;
             })
             .join('\n\n');
+
+          if (fullContext) {
+            sendMessage('chat', { 
+              role: 'system', 
+              content: '📝 Режим полного контекста активирован — файлы не обрезаются' 
+            });
+            await saveMessage('system', '📝 Режим полного контекста активирован — файлы не обрезаются');
+          }
 
           const startupCommandsContext = startupCommands.length > 0
             ? `\n\n⚠️ ВАЖНО - Рекомендации от пользователя:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nОБЯЗАТЕЛЬНО учитывай эти рекомендации при написании и запуске тестов. Пользователь знает специфику проекта.`
@@ -392,6 +457,30 @@ ${filesContext}`;
 
           // AI conversation loop with gpt-5-codex
           const conversationHistory: string[] = [];
+
+          // If resuming, load previous messages into conversation history
+          if (isResuming && runId) {
+            const { data: previousMessages } = await supabase
+              .from('test_run_messages')
+              .select('*')
+              .eq('run_id', runId)
+              .order('created_at', { ascending: true });
+
+            if (previousMessages && previousMessages.length > 0) {
+              for (const msg of previousMessages) {
+                if (msg.role === 'assistant') {
+                  conversationHistory.push(`AI: ${msg.content}`);
+                } else if (msg.role === 'system' && msg.content.includes('Результат команды:')) {
+                  conversationHistory.push(`SYSTEM: ${msg.content}`);
+                }
+              }
+              sendMessage('chat', { 
+                role: 'system', 
+                content: `✅ Восстановлено ${conversationHistory.length} сообщений из предыдущего прогона` 
+              });
+              await saveMessage('system', `✅ Восстановлено ${conversationHistory.length} сообщений из предыдущего прогона`);
+            }
+          }
 
           let continueLoop = true;
           let loopCount = 0;

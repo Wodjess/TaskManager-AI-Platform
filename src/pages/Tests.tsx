@@ -79,6 +79,8 @@ const Tests = () => {
   const [showHistoryDialog, setShowHistoryDialog] = useState(false);
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [buildScript, setBuildScript] = useState<string>('');
+  const [fullContext, setFullContext] = useState(false);
+  const [lastRunIdForRetry, setLastRunIdForRetry] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -317,7 +319,7 @@ const Tests = () => {
     }
   };
 
-  const handleRunTests = async () => {
+  const handleRunTests = async (retryRunId?: string | null) => {
     if (!selectedTask) {
       toast({
         variant: 'destructive',
@@ -328,9 +330,11 @@ const Tests = () => {
     }
 
     setIsRunningTests(true);
-    setChatMessages([]);
-    setTestResults(null);
-    setSelectedRunId(null);
+    if (!retryRunId) {
+      setChatMessages([]);
+      setTestResults(null);
+      setSelectedRunId(null);
+    }
     setShowTestDialog(false);
 
     try {
@@ -378,7 +382,9 @@ const Tests = () => {
             startupCommands: commands,
             taskId: selectedTask.id,
             taskTitle: selectedTask.title,
-            taskDescription: selectedTask.description
+            taskDescription: selectedTask.description,
+            fullContext,
+            resumeRunId: retryRunId || null
           }),
         }
       );
@@ -415,6 +421,13 @@ const Tests = () => {
                 
                 if (data.type === 'run_started') {
                   setCurrentRunId(data.run_id);
+                  setLastRunIdForRetry(data.run_id);
+                  if (data.is_resuming) {
+                    toast({
+                      title: 'Возобновление',
+                      description: 'Продолжаем прерванное тестирование',
+                    });
+                  }
                 } else if (data.type === 'chat') {
                   setChatMessages(prev => [...prev, { role: data.role, content: data.content }]);
                 } else if (data.type === 'error') {
@@ -441,8 +454,21 @@ const Tests = () => {
           }
         }
         
-        // If stream ended without complete event, refresh runs list anyway
-        if (!completedReceived && selectedTask) {
+        // If stream ended without complete event, auto-retry with resume
+        if (!completedReceived && selectedTask && lastRunIdForRetry) {
+          fetchTestRunsForTask(selectedTask.id);
+          
+          toast({
+            title: 'Прерывание',
+            description: 'Тестирование прервано, автоматически продолжаем...',
+          });
+          
+          // Auto-retry after 2 seconds
+          setTimeout(() => {
+            handleRunTests(lastRunIdForRetry);
+          }, 2000);
+          return; // Don't set isRunningTests to false yet
+        } else if (!completedReceived && selectedTask) {
           fetchTestRunsForTask(selectedTask.id);
         }
       }
@@ -453,7 +479,6 @@ const Tests = () => {
         title: 'Ошибка',
         description: 'Не удалось запустить тестирование',
       });
-    } finally {
       setIsRunningTests(false);
     }
   };
@@ -699,11 +724,28 @@ const Tests = () => {
                   GPT-5 увидит эти команды как рекомендации, но сам решит, что выполнять
                 </p>
               </div>
+              <div className="space-y-2">
+                <div className="flex items-center space-x-2">
+                  <input
+                    type="checkbox"
+                    id="full-context"
+                    checked={fullContext}
+                    onChange={(e) => setFullContext(e.target.checked)}
+                    className="h-4 w-4"
+                  />
+                  <Label htmlFor="full-context" className="cursor-pointer">
+                    Полный контекст (не обрезать файлы)
+                  </Label>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  AI получит полное содержимое файлов без обрезки. Полезно для больших файлов, но увеличивает затраты.
+                </p>
+              </div>
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setShowTestDialog(false)}>
                   Отмена
                 </Button>
-                <Button onClick={handleRunTests}>
+                <Button onClick={() => handleRunTests(null)}>
                   <Play className="w-4 h-4 mr-2" />
                   Запустить тестирование
                 </Button>
