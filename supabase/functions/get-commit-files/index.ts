@@ -11,7 +11,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, commitSha } = await req.json();
+    const { repo, commitSha, branch } = await req.json();
     
     if (!repo || !commitSha) {
       return new Response(
@@ -63,30 +63,75 @@ serve(async (req) => {
     }
 
     const commit = await response.json();
+
+    // Helper: decode base64 to utf-8 string
+    const decodeBase64 = (b64: string): string => {
+      try {
+        const binary = atob(b64.replace(/\n/g, ''));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return new TextDecoder('utf-8').decode(bytes);
+      } catch (e) {
+        console.error('Base64 decode failed', e);
+        return '';
+      }
+    };
     
-    // Format files and fetch full content for each file
+    // Format files and fetch full content for each file (prefer Contents API)
     const filesWithContent = await Promise.all(
       commit.files.map(async (file: any) => {
         let content = '';
-        
-        // Fetch full file content from raw_url
-        if (file.raw_url && file.status !== 'removed') {
+
+        if (file.status !== 'removed') {
+          // First try the Contents API to get full file content for a specific ref
           try {
-            const contentResponse = await fetch(file.raw_url, {
-              headers: {
-                'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                'Accept': 'application/vnd.github.v3.raw',
-                'User-Agent': 'Lovable-Task-Manager',
-              },
-            });
-            
-            if (contentResponse.ok) {
-              content = await contentResponse.text();
+            const contentsResp = await fetch(
+              `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(file.filename)}?ref=${encodeURIComponent(branch || commitSha)}`,
+              {
+                headers: {
+                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                  'Accept': 'application/vnd.github.v3+json',
+                  'User-Agent': 'Lovable-Task-Manager',
+                },
+              }
+            );
+
+            if (contentsResp.ok) {
+              const contentsJson = await contentsResp.json();
+              if (contentsJson && contentsJson.content && contentsJson.encoding === 'base64') {
+                content = decodeBase64(contentsJson.content);
+              } else if (contentsJson && contentsJson.download_url) {
+                const dl = await fetch(contentsJson.download_url, {
+                  headers: {
+                    'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                    'User-Agent': 'Lovable-Task-Manager',
+                  },
+                });
+                if (dl.ok) content = await dl.text();
+              }
             } else {
-              console.error(`Failed to fetch content for ${file.filename}`);
+              console.warn(`Contents API failed for ${file.filename} (${contentsResp.status}), will try raw_url`);
             }
-          } catch (error) {
-            console.error(`Error fetching content for ${file.filename}:`, error);
+          } catch (e) {
+            console.warn(`Contents API error for ${file.filename}:`, e);
+          }
+
+          // Fallback to raw_url if content still empty
+          if (!content && file.raw_url) {
+            try {
+              const contentResponse = await fetch(file.raw_url, {
+                headers: {
+                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                  'Accept': 'application/vnd.github.v3.raw',
+                  'User-Agent': 'Lovable-Task-Manager',
+                },
+              });
+              if (contentResponse.ok) {
+                content = await contentResponse.text();
+              }
+            } catch (e) {
+              console.error(`Raw fetch failed for ${file.filename}:`, e);
+            }
           }
         }
         
@@ -98,7 +143,7 @@ serve(async (req) => {
           changes: file.changes,
           patch: file.patch,
           raw_url: file.raw_url,
-          content: content,
+          content,
         };
       })
     );
@@ -114,6 +159,7 @@ serve(async (req) => {
           author: commit.commit.author.name,
           date: commit.commit.author.date,
           url: commit.html_url,
+          branch: branch || null,
         }
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
