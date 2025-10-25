@@ -178,6 +178,33 @@ serve(async (req) => {
 
     console.log(`Found ${filesWithContent.length} files in commit`);
 
+    // Fetch build_and_run.sh from repository root
+    let buildScript = '';
+    try {
+      const buildScriptResp = await fetch(
+        `https://api.github.com/repos/${repo}/contents/build_and_run.sh?ref=${encodeURIComponent(detectedBranch || commitSha)}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${GITHUB_TOKEN}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'User-Agent': 'Lovable-Task-Manager',
+          },
+        }
+      );
+
+      if (buildScriptResp.ok) {
+        const buildScriptJson = await buildScriptResp.json();
+        if (buildScriptJson && buildScriptJson.content && buildScriptJson.encoding === 'base64') {
+          buildScript = decodeBase64(buildScriptJson.content);
+          console.log('Successfully fetched build_and_run.sh');
+        }
+      } else {
+        console.warn(`build_and_run.sh not found (${buildScriptResp.status})`);
+      }
+    } catch (e) {
+      console.warn('Error fetching build_and_run.sh:', e);
+    }
+
     return new Response(
       JSON.stringify({ 
         files: filesWithContent,
@@ -188,7 +215,8 @@ serve(async (req) => {
           date: commit.commit.author.date,
           url: commit.html_url,
           branch: detectedBranch || 'неизвестна',
-        }
+        },
+        buildScript
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

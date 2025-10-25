@@ -50,6 +50,12 @@ interface CommitInfo {
   branch?: string | null;
 }
 
+interface CommitFilesResponse {
+  files: CommitFile[];
+  commit: CommitInfo;
+  buildScript?: string;
+}
+
 const Tests = () => {
   const { user } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -70,6 +76,7 @@ const Tests = () => {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [showHistoryDialog, setShowHistoryDialog] = useState(false);
   const [showChatDialog, setShowChatDialog] = useState(false);
+  const [buildScript, setBuildScript] = useState<string>('');
 
   useEffect(() => {
     if (user) {
@@ -113,11 +120,11 @@ const Tests = () => {
         .map(f => f.filename);
 
       if (pythonFiles.length > 0) {
-        const defaultPrompt = `Проверь работу скрипта, который лежит в директории: ${pythonFiles.join(', ')}. Выясни, что принимает и возвращает скрипт и напиши тест, который протестирует работу скрипта. Тест надо написать на Python. Запустить скрипт можно с помощью этих команд: `;
+        const defaultPrompt = `Проверь работу скрипта, который лежит в директории: ${pythonFiles.join(', ')}. Выясни, что принимает и возвращает скрипт и напиши тест, который протестирует работу скрипта. Тест надо написать на Python. Запустить скрипт можно с помощью этих команд: ${buildScript}`;
         setStartupCommands(defaultPrompt);
       }
     }
-  }, [showTestDialog, commitFiles]);
+  }, [showTestDialog, commitFiles, buildScript]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -246,7 +253,7 @@ const Tests = () => {
 
     setFilesLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('get-commit-files', {
+      const { data, error } = await supabase.functions.invoke<CommitFilesResponse>('get-commit-files', {
         body: {
           repo: task.github_repo,
           commitSha: task.commit_sha,
@@ -258,6 +265,7 @@ const Tests = () => {
       
       setCommitFiles(data.files || []);
       setCommitInfo(data.commit);
+      setBuildScript(data.buildScript || '');
     } catch (error) {
       console.error('Error fetching commit files:', error);
       toast({
