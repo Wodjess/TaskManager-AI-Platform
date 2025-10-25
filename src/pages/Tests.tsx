@@ -64,6 +64,9 @@ const Tests = () => {
   const [chatMessages, setChatMessages] = useState<Array<{role: string; content: string}>>([]);
   const [testResults, setTestResults] = useState<any>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const [currentRunId, setCurrentRunId] = useState<string | null>(null);
+  const [testRuns, setTestRuns] = useState<any[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {

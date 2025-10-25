@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { Client } from "npm:ssh2@1.15.0";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,6 +14,7 @@ interface TestRequest {
   commitSha: string;
   changedFiles: string[];
   startupCommands: string[];
+  taskId?: string | null;
 }
 
 interface ChatMessage {
@@ -36,6 +38,18 @@ serve(async (req) => {
     const SSH_PASSWORD = Deno.env.get('SSH_PASSWORD');
     const OPENAI_API_KEY = Deno.env.get('OPENAI_KEY');
     const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+    const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
+
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const supabase = createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, {
+      global: { headers: { Authorization: authHeader } },
+    });
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
 
     if (!SSH_HOST || !SSH_USER || !SSH_PASSWORD) {
       throw new Error('SSH credentials not configured');
@@ -109,9 +123,7 @@ serve(async (req) => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
-        const sendMessage = (type: string, data: any) => {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...data })}\n\n`));
-        };
+// no-op
 
         try {
           sendMessage('chat', { 

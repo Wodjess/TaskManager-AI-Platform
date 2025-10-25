@@ -155,6 +155,106 @@ export type Database = {
         }
         Relationships: []
       }
+      test_run_messages: {
+        Row: {
+          content: string
+          created_at: string
+          id: string
+          role: string
+          run_id: string
+          user_id: string
+        }
+        Insert: {
+          content: string
+          created_at?: string
+          id?: string
+          role: string
+          run_id: string
+          user_id: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          id?: string
+          role?: string
+          run_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "test_run_messages_run_id_fkey"
+            columns: ["run_id"]
+            isOneToOne: false
+            referencedRelation: "test_runs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      test_runs: {
+        Row: {
+          branch: string | null
+          changed_files: string[] | null
+          commit_sha: string | null
+          created_at: string
+          ended_at: string | null
+          execution_log: string | null
+          id: string
+          repo: string
+          startup_commands: string[] | null
+          status: string
+          summary: string | null
+          task_id: string | null
+          tests_passed: boolean | null
+          total_commands: number | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          branch?: string | null
+          changed_files?: string[] | null
+          commit_sha?: string | null
+          created_at?: string
+          ended_at?: string | null
+          execution_log?: string | null
+          id?: string
+          repo: string
+          startup_commands?: string[] | null
+          status?: string
+          summary?: string | null
+          task_id?: string | null
+          tests_passed?: boolean | null
+          total_commands?: number | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          branch?: string | null
+          changed_files?: string[] | null
+          commit_sha?: string | null
+          created_at?: string
+          ended_at?: string | null
+          execution_log?: string | null
+          id?: string
+          repo?: string
+          startup_commands?: string[] | null
+          status?: string
+          summary?: string | null
+          task_id?: string | null
+          tests_passed?: boolean | null
+          total_commands?: number | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fk_task"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       user_roles: {
         Row: {
           created_at: string
