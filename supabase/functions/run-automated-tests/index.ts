@@ -196,13 +196,14 @@ serve(async (req) => {
             }
           }
 
-          // Setup workspace
+          // Setup workspace and repo directory
           sendMessage('chat', { 
             role: 'system', 
             content: `📁 Создание рабочей директории: ${workspace}` 
           });
           await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
-          await execSSHCommand(`mkdir -p ${workspace}`);
+          const repoPath = `${workspace}/repo`;
+          await execSSHCommand(`mkdir -p ${repoPath}`);
 
           // Clone repository
           sendMessage('chat', { 
@@ -213,8 +214,7 @@ serve(async (req) => {
             ? `https://${GITHUB_TOKEN}@github.com/${repo}.git`
             : `https://github.com/${repo}.git`;
           
-          await execSSHCommand(`cd ${workspace} && git clone -b ${branch} ${cloneUrl} repo 2>&1`);
-          const repoPath = `${workspace}/repo`;
+          await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
 
           // Run startup commands
           for (const cmd of startupCommands) {
