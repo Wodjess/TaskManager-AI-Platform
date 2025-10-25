@@ -271,23 +271,14 @@ serve(async (req) => {
             }
           }
 
-          // Run startup commands
-          for (const cmd of startupCommands) {
-            sendMessage('chat', { 
-              role: 'system', 
-              content: `⚙️ Выполнение: ${cmd}` 
-            });
-            const output = await execSSHCommand(`cd ${repoPath} && ${cmd} 2>&1`);
-            sendMessage('chat', { 
-              role: 'system', 
-              content: `📤 Результат:\n${output.substring(0, 500)}${output.length > 500 ? '...' : ''}` 
-            });
-          }
-
           // Prepare AI context
           const filesContext = Object.entries(fileContents)
             .map(([filename, content]) => `File: ${filename}\n\`\`\`python\n${content}\n\`\`\``)
             .join('\n\n');
+
+          const startupCommandsContext = startupCommands.length > 0
+            ? `\n\nПользователь предлагает следующие команды запуска:\n${startupCommands.map(cmd => `- ${cmd}`).join('\n')}\n\nТы можешь использовать эти команды или свои собственные, в зависимости от того, что будет работать лучше.`
+            : '';
 
           const systemPrompt = `Ты опытный DevOps инженер и тестировщик Python кода. Твоя задача:
 
@@ -304,7 +295,7 @@ serve(async (req) => {
 Ветка: ${branch}
 
 Измененные файлы:
-${filesContext}
+${filesContext}${startupCommandsContext}
 
 Используй команду execute_command для выполнения любых Ubuntu 24.04 команд на сервере.
 Ты можешь выполнять неограниченное количество команд.
