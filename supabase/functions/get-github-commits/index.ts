@@ -11,7 +11,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, branch = 'main' } = await req.json();
+    const { repo, branch = 'main', author } = await req.json();
     
     if (!repo) {
       return new Response(
@@ -29,11 +29,12 @@ serve(async (req) => {
       );
     }
 
-    console.log(`Fetching commits for repo: ${repo}, branch: ${branch}`);
+    console.log(`Fetching commits for repo: ${repo}, branch: ${branch}, author: ${author || 'all'}`);
 
-    // Fetch commits from GitHub API
+    // Fetch commits from GitHub API with optional author filter
+    const authorParam = author ? `&author=${author}` : '';
     const response = await fetch(
-      `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=20`,
+      `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=20${authorParam}`,
       {
         headers: {
           'Authorization': `Bearer ${GITHUB_TOKEN}`,
