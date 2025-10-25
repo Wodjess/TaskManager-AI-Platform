@@ -97,6 +97,13 @@ const Tests = () => {
     }
   }, [chatMessages]);
 
+  // Auto-open chat dialog when there are messages or a run is in progress
+  useEffect(() => {
+    if ((chatMessages.length > 0 || isRunningTests) && !showChatDialog) {
+      setShowChatDialog(true);
+    }
+  }, [chatMessages.length, isRunningTests]);
+
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
@@ -537,25 +544,6 @@ const Tests = () => {
                    </CardHeader>
                    <CardContent>
                      {/* Chat Button */}
-                     {(chatMessages.length > 0 || isRunningTests) && (
-                       <div className="mb-6 flex justify-center">
-                         <Button
-                           variant="outline"
-                           size="lg"
-                           onClick={() => setShowChatDialog(true)}
-                           className="gap-2"
-                         >
-                           <FileCode className="w-5 h-5" />
-                           Просмотреть чат тестирования
-                           {isRunningTests && (
-                             <Badge variant="outline" className="animate-pulse ml-2">
-                               <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-                               В процессе
-                             </Badge>
-                           )}
-                         </Button>
-                       </div>
-                     )}
 
                      {filesLoading ? (
                       <div className="flex items-center justify-center py-12">
