@@ -127,7 +127,8 @@ serve(async (req) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...data })}\n\n`));
         };
 
-        let runId: string | null = null;
+          let runId: string | null = null;
+          let finalized = false;
 
         try {
           // Create test run record
@@ -161,6 +162,30 @@ serve(async (req) => {
               });
             }
           };
+
+          const finalizeRun = async (opts: { status: 'completed' | 'failed'; tests_passed?: boolean; total_commands?: number; summary?: string; sendEvent?: boolean; }) => {
+            if (!runId) return;
+            await supabase
+              .from('test_runs')
+              .update({
+                status: opts.status,
+                tests_passed: typeof opts.tests_passed === 'boolean' ? opts.tests_passed : null,
+                total_commands: typeof opts.total_commands === 'number' ? opts.total_commands : null,
+                summary: opts.summary ?? null,
+                ended_at: new Date().toISOString()
+              })
+              .eq('id', runId);
+
+            finalized = true;
+            if (opts.sendEvent) {
+              sendMessage('complete', {
+                summary: opts.summary ?? '',
+                tests_passed: !!opts.tests_passed,
+                total_commands: opts.total_commands ?? 0,
+              });
+            }
+          };
+
           sendMessage('chat', { 
             role: 'system', 
             content: '🔧 Подключение к серверу установлено' 
@@ -426,25 +451,8 @@ ${filesContext}
                     content: JSON.stringify({ summary, tests_passed })
                   });
 
-                  // Update test run with results
-                  if (runId) {
-                    await supabase
-                      .from('test_runs')
-                      .update({
-                        status: 'completed',
-                        tests_passed,
-                        total_commands: loopCount,
-                        summary,
-                        ended_at: new Date().toISOString()
-                      })
-                      .eq('id', runId);
-                  }
-
-                  sendMessage('complete', { 
-                    summary, 
-                    tests_passed,
-                    total_commands: loopCount
-                  });
+                  // Finalize run with results
+                  await finalizeRun({ status: 'completed', tests_passed, total_commands: loopCount, summary, sendEvent: true });
 
                   continueLoop = false;
                   break;
@@ -462,23 +470,12 @@ ${filesContext}
             }
           }
 
-          // Check if testing completed without complete_testing being called
-          if (continueLoop) {
-            // Update run as completed (reached max loops or no tool calls)
-            if (runId) {
-              await supabase
-                .from('test_runs')
-                .update({
-                  status: 'completed',
-                  tests_passed: false,
-                  total_commands: loopCount,
-                  summary: loopCount >= maxLoops 
-                    ? 'Тестирование прервано: достигнут лимит итераций'
-                    : 'Тестирование завершено без явного результата',
-                  ended_at: new Date().toISOString()
-                })
-                .eq('id', runId);
-            }
+          // Ensure run is finalized if AI didn't call complete_testing
+          if (!finalized) {
+            const summary = loopCount >= maxLoops 
+              ? 'Тестирование прервано: достигнут лимит итераций'
+              : 'Тестирование завершено без явного результата';
+            await finalizeRun({ status: 'completed', tests_passed: false, total_commands: loopCount, summary, sendEvent: true });
           }
 
           // Cleanup
@@ -497,16 +494,7 @@ ${filesContext}
           sendMessage('error', { message: errorMessage });
           
           // Update run as failed
-          if (runId) {
-            await supabase
-              .from('test_runs')
-              .update({
-                status: 'failed',
-                summary: errorMessage,
-                ended_at: new Date().toISOString()
-              })
-              .eq('id', runId);
-          }
+          await finalizeRun({ status: 'failed', summary: errorMessage, sendEvent: false });
           
           try {
             await execSSHCommand(`rm -rf ${workspace}`);
