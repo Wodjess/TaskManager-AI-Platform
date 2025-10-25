@@ -374,7 +374,9 @@ const Tests = () => {
             commitSha: selectedTask.commit_sha,
             changedFiles,
             startupCommands: commands,
-            taskId: selectedTask.id
+            taskId: selectedTask.id,
+            taskTitle: selectedTask.title,
+            taskDescription: selectedTask.description
           }),
         }
       );
