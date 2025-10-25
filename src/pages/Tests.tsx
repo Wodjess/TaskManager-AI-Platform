@@ -740,8 +740,8 @@ const Tests = () => {
             setShowChatDialog(open);
           }}
         >
-          <DialogContent className="max-w-6xl max-h-[90vh]">
-            <DialogHeader>
+          <DialogContent className="max-w-6xl h-[90vh] flex flex-col">
+            <DialogHeader className="flex-shrink-0">
               <DialogTitle className="flex items-center gap-2">
                 💬 Чат: GPT-5 ↔️ Сервер
                 {isRunningTests && (
@@ -756,57 +756,59 @@ const Tests = () => {
               </DialogDescription>
             </DialogHeader>
             
-            {/* Test Results Summary */}
-            {testResults && (
-              <div className="p-4 rounded-md border-2 border-green-500/50 bg-green-500/10 mb-4">
-                <h3 className="font-semibold mb-2 flex items-center gap-2">
-                  <CheckCircle className="w-5 h-5 text-green-500" />
-                  Результаты тестирования
-                </h3>
-                <div className="space-y-2 text-sm">
-                  <div>
-                    <span className="font-medium">Статус:</span>{' '}
-                    <Badge variant={testResults.tests_passed ? 'default' : 'destructive'}>
-                      {testResults.tests_passed ? '✅ Успешно' : '❌ Есть проблемы'}
-                    </Badge>
-                  </div>
-                  <div>
-                    <span className="font-medium">Всего команд выполнено:</span> {testResults.total_commands}
-                  </div>
-                  <div className="mt-3 p-3 bg-muted rounded-md">
-                    <p className="font-medium mb-1">Итоговый отчет:</p>
-                    <p className="text-muted-foreground whitespace-pre-wrap">{testResults.summary}</p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Chat Messages */}
-            <ScrollArea ref={chatScrollRef} className="h-[60vh] pr-4">
-              <div className="space-y-3">
-                {chatMessages.map((msg, idx) => (
-                  <div 
-                    key={idx} 
-                    className={`p-3 rounded-md animate-fade-in ${
-                      msg.role === 'system' 
-                        ? 'bg-blue-500/10 border border-blue-500/20' 
-                        : msg.role === 'assistant'
-                        ? 'bg-purple-500/10 border border-purple-500/20'
-                        : 'bg-green-500/10 border border-green-500/20'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2">
-                      <Badge variant="secondary" className="text-xs shrink-0">
-                        {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5' : '⚙️ Сервер'}
+            <div className="flex-1 flex flex-col min-h-0 gap-4">
+              {/* Test Results Summary */}
+              {testResults && (
+                <div className="p-4 rounded-md border-2 border-green-500/50 bg-green-500/10 flex-shrink-0">
+                  <h3 className="font-semibold mb-2 flex items-center gap-2">
+                    <CheckCircle className="w-5 h-5 text-green-500" />
+                    Результаты тестирования
+                  </h3>
+                  <div className="space-y-2 text-sm">
+                    <div>
+                      <span className="font-medium">Статус:</span>{' '}
+                      <Badge variant={testResults.tests_passed ? 'default' : 'destructive'}>
+                        {testResults.tests_passed ? '✅ Успешно' : '❌ Есть проблемы'}
                       </Badge>
-                      <div className="text-sm whitespace-pre-wrap break-words flex-1 font-mono max-w-full">
-                        {msg.content}
-                      </div>
+                    </div>
+                    <div>
+                      <span className="font-medium">Всего команд выполнено:</span> {testResults.total_commands}
+                    </div>
+                    <div className="mt-3 p-3 bg-muted rounded-md">
+                      <p className="font-medium mb-1">Итоговый отчет:</p>
+                      <p className="text-muted-foreground whitespace-pre-wrap">{testResults.summary}</p>
                     </div>
                   </div>
-                ))}
-              </div>
-            </ScrollArea>
+                </div>
+              )}
+
+              {/* Chat Messages */}
+              <ScrollArea ref={chatScrollRef} className="flex-1 pr-4">
+                <div className="space-y-3">
+                  {chatMessages.map((msg, idx) => (
+                    <div 
+                      key={idx} 
+                      className={`p-3 rounded-md animate-fade-in ${
+                        msg.role === 'system' 
+                          ? 'bg-blue-500/10 border border-blue-500/20' 
+                          : msg.role === 'assistant'
+                          ? 'bg-purple-500/10 border border-purple-500/20'
+                          : 'bg-green-500/10 border border-green-500/20'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <Badge variant="secondary" className="text-xs shrink-0">
+                          {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5' : '⚙️ Сервер'}
+                        </Badge>
+                        <div className="text-sm whitespace-pre-wrap break-words flex-1 font-mono max-w-full">
+                          {msg.content}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
+            </div>
           </DialogContent>
         </Dialog>
       </div>
