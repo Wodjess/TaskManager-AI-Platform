@@ -17,3 +17,6 @@ verify_jwt = true
 
 [functions.verify-code-with-ai]
 verify_jwt = true
+
+[functions.continue-verification-chat]
+verify_jwt = true
