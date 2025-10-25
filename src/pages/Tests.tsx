@@ -430,27 +430,27 @@ const Tests = () => {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 max-w-full">
             {/* Tasks List */}
-            <div className="lg:col-span-1">
-              <Card className="h-full">
+            <div className="lg:col-span-1 min-w-0">
+              <Card className="h-full overflow-hidden">
                 <CardHeader>
                   <CardTitle>Задачи ({tasks.length})</CardTitle>
                 </CardHeader>
                 <CardContent className="p-0">
                   <ScrollArea className="h-[calc(100vh-300px)] min-h-[600px]">
-                    <div className="space-y-2 p-4">
+                    <div className="space-y-2 p-4 max-w-full">
                       {tasks.map((task) => (
                         <Button
                           key={task.id}
                           variant={selectedTask?.id === task.id ? 'secondary' : 'ghost'}
-                          className="w-full justify-start text-left h-auto py-3 px-4"
+                          className="w-full justify-start text-left h-auto py-3 px-4 overflow-hidden"
                           onClick={() => handleTaskClick(task)}
                         >
-                          <div className="flex flex-col gap-1 w-full min-w-0 max-w-full">
-                            <div className="flex items-start gap-2 min-w-0 max-w-full">
+                          <div className="flex flex-col gap-1 w-full min-w-0 max-w-full overflow-hidden">
+                            <div className="flex items-start gap-2 min-w-0 max-w-full overflow-hidden">
                               <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0 mt-0.5" />
-                              <span className="font-medium flex-1 min-w-0 max-w-full break-words overflow-wrap-anywhere">{task.title}</span>
+                              <span className="font-medium flex-1 min-w-0 max-w-full break-words hyphens-auto">{task.title}</span>
                             </div>
                             <span className="text-xs text-muted-foreground">
                               {new Date(task.completed_at).toLocaleDateString('ru-RU')}
@@ -465,7 +465,7 @@ const Tests = () => {
             </div>
 
             {/* Files and Testing View */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-2 min-w-0">
               {selectedTask ? (
                 <div className="space-y-6">
                   {/* Test History Sidebar */}
