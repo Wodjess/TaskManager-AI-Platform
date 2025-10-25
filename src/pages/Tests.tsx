@@ -775,7 +775,7 @@ const Tests = () => {
           <DialogContent className="max-w-6xl h-[90vh] flex flex-col">
             <DialogHeader className="flex-shrink-0">
               <DialogTitle className="flex items-center gap-2">
-                💬 Чат: GPT-5 ↔️ Сервер
+                💬 Чат: GPT-5 Codex ↔️ Сервер
                 {isRunningTests && (
                   <Badge variant="outline" className="animate-pulse">
                     <Loader2 className="w-3 h-3 mr-1 animate-spin" />
@@ -784,7 +784,7 @@ const Tests = () => {
                 )}
               </DialogTitle>
               <DialogDescription>
-                История общения между GPT-5 и сервером во время тестирования
+                История общения между GPT-5 Codex и сервером во время тестирования
               </DialogDescription>
             </DialogHeader>
             
@@ -838,7 +838,7 @@ const Tests = () => {
                     >
                       <div className="flex items-start gap-2">
                         <Badge variant="secondary" className="text-xs shrink-0">
-                          {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5' : '⚙️ Сервер'}
+                          {msg.role === 'system' ? '🖥️ Система' : msg.role === 'assistant' ? '🤖 GPT-5 Codex' : '⚙️ Сервер'}
                         </Badge>
                         <div className="text-sm whitespace-pre-wrap break-words flex-1 font-mono max-w-full">
                           {msg.content}

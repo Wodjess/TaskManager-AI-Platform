@@ -19,14 +19,6 @@ interface TestRequest {
   taskDescription?: string;
 }
 
-interface ChatMessage {
-  role: string;
-  content: string;
-  tool_calls?: any[];
-  tool_call_id?: string;
-  name?: string;
-}
-
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -303,20 +295,28 @@ serve(async (req) => {
 Измененные файлы:
 ${filesContext}${startupCommandsContext}
 
-Используй команду execute_command для выполнения любых Ubuntu 24.04 команд на сервере.
-Ты можешь выполнять неограниченное количество команд.
-Когда все тесты пройдут успешно, вызови команду complete_testing с результатами.`;
+ФОРМАТ ОТВЕТА:
+Ты должен отвечать в следующем формате:
+
+Для выполнения команды:
+COMMAND: <команда>
+REASON: <объяснение зачем эта команда>
+
+Для завершения тестирования:
+COMPLETE
+SUMMARY: <итоговое резюме>
+TESTS_PASSED: true/false
+
+Можешь выполнить только ОДНУ команду или ОДНО завершение за раз.`;
 
           sendMessage('chat', { 
             role: 'assistant', 
-            content: '🤖 GPT-5 начинает анализ и тестирование...' 
+            content: '🤖 GPT-5 Codex начинает анализ и тестирование...' 
           });
-          await saveMessage('assistant', '🤖 GPT-5 начинает анализ и тестирование...');
+          await saveMessage('assistant', '🤖 GPT-5 Codex начинает анализ и тестирование...');
 
-          // AI conversation loop
-          const conversationHistory: ChatMessage[] = [
-            { role: 'system', content: systemPrompt }
-          ];
+          // AI conversation loop with gpt-5-codex
+          const conversationHistory: string[] = [];
 
           let continueLoop = true;
           let loopCount = 0;
@@ -326,169 +326,144 @@ ${filesContext}${startupCommandsContext}
             loopCount++;
             console.log(`AI Loop iteration: ${loopCount}`);
 
-            const aiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+            // Build conversation input
+            const conversationInput = conversationHistory.length > 0
+              ? conversationHistory.join('\n\n') + '\n\nПродолжай работу.'
+              : 'Начни анализ и тестирование кода.';
+
+            const aiResponse = await fetch('https://api.openai.com/v1/responses', {
               method: 'POST',
               headers: {
                 'Authorization': `Bearer ${OPENAI_API_KEY}`,
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                model: 'gpt-5-2025-08-07',
-                messages: conversationHistory,
-                max_completion_tokens: 4000,
-                tools: [
-                  {
-                    type: 'function',
-                    function: {
-                      name: 'execute_command',
-                      description: 'Execute a Ubuntu 24.04 shell command on the server. Use this to install packages, create files, run tests, etc.',
-                      parameters: {
-                        type: 'object',
-                        properties: {
-                          command: {
-                            type: 'string',
-                            description: 'The shell command to execute'
-                          },
-                          reason: {
-                            type: 'string',
-                            description: 'Brief explanation of what this command does'
-                          }
-                        },
-                        required: ['command', 'reason']
-                      }
-                    }
-                  },
-                  {
-                    type: 'function',
-                    function: {
-                      name: 'complete_testing',
-                      description: 'Call this when all tests pass successfully and testing is complete',
-                      parameters: {
-                        type: 'object',
-                        properties: {
-                          summary: {
-                            type: 'string',
-                            description: 'Summary of testing results'
-                          },
-                          tests_passed: {
-                            type: 'boolean',
-                            description: 'Whether all tests passed'
-                          }
-                        },
-                        required: ['summary', 'tests_passed']
-                      }
-                    }
-                  }
-                ],
-                tool_choice: 'auto'
+                model: 'gpt-5-codex',
+                instructions: systemPrompt,
+                input: conversationInput,
+                max_output_tokens: 4000
               }),
             });
 
             if (!aiResponse.ok) {
+              const errorText = await aiResponse.text();
+              console.error('AI API error:', errorText);
               throw new Error(`AI API error: ${aiResponse.statusText}`);
             }
 
             const aiData = await aiResponse.json();
-            const message = aiData.choices[0].message;
+            console.log('AI response:', JSON.stringify(aiData));
 
-            // Add assistant message to history
-            conversationHistory.push(message);
-
-            // Display AI thinking
-            if (message.content) {
-              sendMessage('chat', { 
-                role: 'assistant', 
-                content: message.content 
-              });
-              await saveMessage('assistant', message.content);
-            }
-
-            // Handle tool calls
-            if (message.tool_calls && message.tool_calls.length > 0) {
-              for (const toolCall of message.tool_calls) {
-                const functionName = toolCall.function.name;
-                const functionArgs = JSON.parse(toolCall.function.arguments);
-
-                if (functionName === 'execute_command') {
-                  const { command, reason } = functionArgs;
-                  
-                  const cmdMsg = `💡 ${reason}\n🔧 Выполняю: \`${command}\``;
-                  sendMessage('chat', { 
-                    role: 'assistant', 
-                    content: cmdMsg
-                  });
-                  await saveMessage('assistant', cmdMsg);
-
-                  try {
-                    const output = await execSSHCommand(`cd ${repoPath} && ${command} 2>&1`);
-                    const displayOutput = output.length > 2000 
-                      ? output.substring(0, 2000) + '\n... (вывод обрезан)'
-                      : output;
-
-                    const resultMsg = `📤 Результат команды:\n\`\`\`\n${displayOutput}\n\`\`\``;
-                    sendMessage('chat', { 
-                      role: 'tool', 
-                      content: resultMsg
-                    });
-                    await saveMessage('tool', resultMsg);
-
-                    // Add tool result to conversation
-                    conversationHistory.push({
-                      role: 'tool',
-                      tool_call_id: toolCall.id,
-                      name: functionName,
-                      content: output
-                    });
-
-                  } catch (error) {
-                    const errorMsg = `Error executing command: ${error instanceof Error ? error.message : String(error)}`;
-                    
-                    sendMessage('chat', { 
-                      role: 'tool', 
-                      content: `❌ Ошибка: ${errorMsg}` 
-                    });
-
-                    conversationHistory.push({
-                      role: 'tool',
-                      tool_call_id: toolCall.id,
-                      name: functionName,
-                      content: errorMsg
-                    });
+            // Parse response from gpt-5-codex
+            let responseText = '';
+            try {
+              if (aiData.output && Array.isArray(aiData.output)) {
+                const messageOutput = aiData.output.find((item: any) => item.type === 'message');
+                if (messageOutput && messageOutput.content && Array.isArray(messageOutput.content)) {
+                  const textContent = messageOutput.content.find((c: any) => c.type === 'output_text');
+                  if (textContent && textContent.text) {
+                    responseText = textContent.text.trim();
                   }
-
-                } else if (functionName === 'complete_testing') {
-                  const { summary, tests_passed } = functionArgs;
-                  
-                  const completeMsg = `✅ Тестирование завершено!\n\n${summary}`;
-                  sendMessage('chat', { 
-                    role: 'assistant', 
-                    content: completeMsg
-                  });
-                  await saveMessage('assistant', completeMsg);
-
-                  conversationHistory.push({
-                    role: 'tool',
-                    tool_call_id: toolCall.id,
-                    name: functionName,
-                    content: JSON.stringify({ summary, tests_passed })
-                  });
-
-                  // Finalize run with results
-                  await finalizeRun({ status: 'completed', tests_passed, total_commands: loopCount, summary, sendEvent: true });
-
-                  continueLoop = false;
-                  break;
                 }
               }
-            } else {
-              // No tool calls, AI is done or stuck
-              if (loopCount >= maxLoops) {
+            } catch (e) {
+              console.error('Failed to parse AI response:', e);
+              throw new Error('Failed to parse AI response');
+            }
+
+            if (!responseText) {
+              throw new Error('Empty response from AI');
+            }
+
+            console.log('Parsed AI response:', responseText);
+
+            // Add AI response to conversation
+            conversationHistory.push(`AI: ${responseText}`);
+
+            // Display AI message
+            sendMessage('chat', { 
+              role: 'assistant', 
+              content: responseText
+            });
+            await saveMessage('assistant', responseText);
+
+            // Parse commands from response
+            if (responseText.includes('COMPLETE')) {
+              // Extract summary and tests_passed
+              const summaryMatch = responseText.match(/SUMMARY:\s*(.+?)(?=TESTS_PASSED:|$)/s);
+              const testsPassedMatch = responseText.match(/TESTS_PASSED:\s*(true|false)/i);
+              
+              const summary = summaryMatch ? summaryMatch[1].trim() : 'Тестирование завершено';
+              const tests_passed = testsPassedMatch ? testsPassedMatch[1].toLowerCase() === 'true' : false;
+
+              const completeMsg = `✅ Тестирование завершено!\n\n${summary}`;
+              sendMessage('chat', { 
+                role: 'system', 
+                content: completeMsg
+              });
+              await saveMessage('system', completeMsg);
+
+              // Finalize run with results
+              await finalizeRun({ status: 'completed', tests_passed, total_commands: loopCount, summary, sendEvent: true });
+
+              continueLoop = false;
+              break;
+
+            } else if (responseText.includes('COMMAND:')) {
+              // Extract command and reason
+              const commandMatch = responseText.match(/COMMAND:\s*(.+?)(?=\nREASON:|$)/s);
+              const reasonMatch = responseText.match(/REASON:\s*(.+?)$/s);
+
+              const command = commandMatch ? commandMatch[1].trim() : '';
+              const reason = reasonMatch ? reasonMatch[1].trim() : 'Executing command';
+
+              if (!command) {
+                const errorMsg = 'AI provided invalid command format';
                 sendMessage('chat', { 
                   role: 'system', 
-                  content: '⚠️ Достигнут лимит итераций' 
+                  content: `❌ Ошибка: ${errorMsg}` 
                 });
+                conversationHistory.push(`SYSTEM: ${errorMsg}`);
+                continue;
               }
-              continueLoop = false;
+
+              const cmdMsg = `🔧 Выполняю команду:\n\`\`\`bash\n${command}\n\`\`\`\n💭 ${reason}`;
+              sendMessage('chat', { 
+                role: 'system', 
+                content: cmdMsg
+              });
+              await saveMessage('system', cmdMsg);
+
+              try {
+                const output = await execSSHCommand(`cd ${repoPath} && ${command} 2>&1`);
+                const displayOutput = output.length > 2000 
+                  ? output.substring(0, 2000) + '\n... (вывод обрезан)'
+                  : output;
+
+                const resultMsg = `📤 Результат команды:\n\`\`\`\n${displayOutput}\n\`\`\``;
+                sendMessage('chat', { 
+                  role: 'system', 
+                  content: resultMsg
+                });
+                await saveMessage('system', resultMsg);
+
+                // Add command result to conversation
+                conversationHistory.push(`SYSTEM: Command executed successfully.\nOutput:\n${output}`);
+
+              } catch (error) {
+                const errorMsg = `Error executing command: ${error instanceof Error ? error.message : String(error)}`;
+                
+                sendMessage('chat', { 
+                  role: 'system', 
+                  content: `❌ Ошибка: ${errorMsg}` 
+                });
+                await saveMessage('system', `❌ Ошибка: ${errorMsg}`);
+
+                conversationHistory.push(`SYSTEM: Command failed.\nError: ${errorMsg}`);
+              }
+            } else {
+              // AI is thinking/explaining, continue loop
+              conversationHistory.push(`AI is analyzing...`);
             }
           }
 
