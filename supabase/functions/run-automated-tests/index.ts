@@ -31,6 +31,7 @@ serve(async (req) => {
     const SSH_USER = Deno.env.get('SSH_USER');
     const SSH_PASSWORD = Deno.env.get('SSH_PASSWORD');
     const OPENAI_API_KEY = Deno.env.get('OPENAI_KEY');
+    const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
     const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY');
@@ -49,8 +50,10 @@ serve(async (req) => {
       throw new Error('SSH credentials not configured');
     }
 
-    if (!OPENAI_API_KEY) {
-      throw new Error('OpenAI API key not configured');
+    const USE_LOVABLE = !!LOVABLE_API_KEY;
+
+    if (!USE_LOVABLE && !OPENAI_API_KEY) {
+      throw new Error('AI key not configured');
     }
 
     console.log(`Starting automated testing for ${repo}:${branch}`);
@@ -406,20 +409,40 @@ ${filesContext}`;
             const aiTimeoutMs = 999000;
             const aiTimeout = setTimeout(() => controller.abort(), aiTimeoutMs);
             try {
-              aiResponse = await fetch('https://api.openai.com/v1/responses', {
-                method: 'POST',
-                headers: {
-                  'Authorization': `Bearer ${OPENAI_API_KEY}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  model: 'gpt-5-codex',
-                  instructions: systemPrompt,
-                  input: conversationInput,
-                  max_output_tokens: 8000
-                }),
-                signal: controller.signal,
-              });
+              if (USE_LOVABLE) {
+                aiResponse = await fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Bearer ${LOVABLE_API_KEY}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    model: 'openai/gpt-5-mini',
+                    messages: [
+                      { role: 'system', content: systemPrompt },
+                      { role: 'user', content: conversationInput }
+                    ],
+                    stream: false,
+                    max_completion_tokens: 4000
+                  }),
+                  signal: controller.signal,
+                });
+              } else {
+                aiResponse = await fetch('https://api.openai.com/v1/responses', {
+                  method: 'POST',
+                  headers: {
+                    'Authorization': `Bearer ${OPENAI_API_KEY}`,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    model: 'gpt-5-codex',
+                    instructions: systemPrompt,
+                    input: conversationInput,
+                    max_output_tokens: 8000
+                  }),
+                  signal: controller.signal,
+                });
+              }
             } finally {
               clearTimeout(aiTimeout);
             }
@@ -433,10 +456,12 @@ ${filesContext}`;
             const aiData = await aiResponse.json();
             console.log('AI response:', JSON.stringify(aiData));
 
-            // Parse response from gpt-5-codex
+            // Parse response
             let responseText = '';
             try {
-              if (aiData.output && Array.isArray(aiData.output)) {
+              if (USE_LOVABLE) {
+                responseText = aiData?.choices?.[0]?.message?.content?.trim?.() || '';
+              } else if (aiData.output && Array.isArray(aiData.output)) {
                 const messageOutput = aiData.output.find((item: any) => item.type === 'message');
                 if (messageOutput && messageOutput.content && Array.isArray(messageOutput.content)) {
                   const textContent = messageOutput.content.find((c: any) => c.type === 'output_text');
