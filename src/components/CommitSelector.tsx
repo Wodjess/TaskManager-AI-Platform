@@ -286,15 +286,16 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[80vh]">
-        <DialogHeader>
+      <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col p-6">
+        <DialogHeader className="flex-shrink-0">
           <DialogTitle>Выберите коммит для проверки</DialogTitle>
           <DialogDescription>
             Задача: {taskTitle}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <ScrollArea className="flex-1 pr-4">
+          <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
               <Label htmlFor="repo">Репозиторий</Label>
@@ -434,9 +435,10 @@ const CommitSelector = ({ open, onOpenChange, taskId, taskTitle, taskDescription
               </div>
             </div>
           )}
-        </div>
+          </div>
+        </ScrollArea>
 
-        <DialogFooter>
+        <DialogFooter className="flex-shrink-0">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Отмена
           </Button>
