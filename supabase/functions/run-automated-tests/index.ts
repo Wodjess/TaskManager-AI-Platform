@@ -408,7 +408,7 @@ ${filesContext}`;
 
             let aiResponse: Response;
             const controller = new AbortController();
-            const aiTimeoutMs = 60000;
+            const aiTimeoutMs = 999000;
             const aiTimeout = setTimeout(() => controller.abort(), aiTimeoutMs);
             try {
               aiResponse = await fetch('https://api.openai.com/v1/responses', {
