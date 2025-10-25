@@ -759,9 +759,13 @@ const Tests = () => {
             <div className="flex-1 flex flex-col min-h-0 gap-4">
               {/* Test Results Summary */}
               {testResults && (
-                <div className="p-4 rounded-md border-2 border-green-500/50 bg-green-500/10 flex-shrink-0">
+                <div className={`p-4 rounded-md border-2 flex-shrink-0 ${
+                  testResults.tests_passed 
+                    ? 'border-green-500/50 bg-green-500/10' 
+                    : 'border-red-500/50 bg-red-500/10'
+                }`}>
                   <h3 className="font-semibold mb-2 flex items-center gap-2">
-                    <CheckCircle className="w-5 h-5 text-green-500" />
+                    <CheckCircle className={`w-5 h-5 ${testResults.tests_passed ? 'text-green-500' : 'text-red-500'}`} />
                     Результаты тестирования
                   </h3>
                   <div className="space-y-2 text-sm">
