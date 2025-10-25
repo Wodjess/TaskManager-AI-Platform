@@ -83,11 +83,14 @@ export type Database = {
           assigned_to: string | null
           canvas_edges: Json | null
           canvas_nodes: Json | null
+          code_review_passed: boolean | null
+          commit_sha: string | null
           completed_at: string | null
           created_at: string
           deadline: string | null
           description: string | null
           estimated_hours: number | null
+          github_repo: string | null
           id: string
           priority: number
           status: string
@@ -99,11 +102,14 @@ export type Database = {
           assigned_to?: string | null
           canvas_edges?: Json | null
           canvas_nodes?: Json | null
+          code_review_passed?: boolean | null
+          commit_sha?: string | null
           completed_at?: string | null
           created_at?: string
           deadline?: string | null
           description?: string | null
           estimated_hours?: number | null
+          github_repo?: string | null
           id?: string
           priority?: number
           status?: string
@@ -115,11 +121,14 @@ export type Database = {
           assigned_to?: string | null
           canvas_edges?: Json | null
           canvas_nodes?: Json | null
+          code_review_passed?: boolean | null
+          commit_sha?: string | null
           completed_at?: string | null
           created_at?: string
           deadline?: string | null
           description?: string | null
           estimated_hours?: number | null
+          github_repo?: string | null
           id?: string
           priority?: number
           status?: string
@@ -154,24 +163,24 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      has_role: {
-        Args:
-          | { _role: Database["public"]["Enums"]["app_role"]; _user_id: string }
-          | {
+      has_role:
+        | {
+            Args: {
+              _role: Database["public"]["Enums"]["app_role"]
+              _user_id: string
+            }
+            Returns: boolean
+          }
+        | {
+            Args: {
               _role: Database["public"]["Enums"]["app_role"]
               _user_id: string
               _workspace_id?: string
             }
-        Returns: boolean
-      }
-      increment_monthly_safety_scores: {
-        Args: Record<PropertyKey, never>
-        Returns: undefined
-      }
-      is_admin: {
-        Args: { _user_id?: string }
-        Returns: boolean
-      }
+            Returns: boolean
+          }
+      increment_monthly_safety_scores: { Args: never; Returns: undefined }
+      is_admin: { Args: { _user_id?: string }; Returns: boolean }
     }
     Enums: {
       app_role: "admin" | "user"
