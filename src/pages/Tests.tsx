@@ -434,31 +434,37 @@ const Tests = () => {
             {/* Tasks List */}
             <div className="lg:col-span-1 min-w-0">
               <Card className="h-full overflow-hidden">
-                <CardHeader>
+                <CardHeader className="pb-3">
                   <CardTitle>Задачи ({tasks.length})</CardTitle>
                 </CardHeader>
-                <CardContent className="p-0">
-                  <ScrollArea className="h-[calc(100vh-300px)] min-h-[600px]">
-                    <div className="space-y-2 p-4 max-w-full">
-                      {tasks.map((task) => (
-                        <Button
-                          key={task.id}
-                          variant={selectedTask?.id === task.id ? 'secondary' : 'ghost'}
-                          className="w-full justify-start text-left h-auto py-3 px-4 overflow-hidden"
-                          onClick={() => handleTaskClick(task)}
-                        >
-                          <div className="flex flex-col gap-1 w-full min-w-0 max-w-full overflow-hidden">
-                            <div className="flex items-start gap-2 min-w-0 max-w-full overflow-hidden">
-                              <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0 mt-0.5" />
-                              <span className="font-medium flex-1 min-w-0 max-w-full break-words hyphens-auto">{task.title}</span>
-                            </div>
-                            <span className="text-xs text-muted-foreground">
-                              {new Date(task.completed_at).toLocaleDateString('ru-RU')}
-                            </span>
-                          </div>
-                        </Button>
-                      ))}
-                    </div>
+                <CardContent className="p-0 overflow-hidden">
+                  <ScrollArea className="max-h-[calc(100vh-300px)] min-h-[600px] w-full">
+                    <ul className="p-4 flex flex-col gap-2 w-full max-w-full">
+                      {tasks.map((task) => {
+                        const isActive = selectedTask?.id === task.id;
+                        return (
+                          <li key={task.id} className="w-full max-w-full">
+                            <button
+                              type="button"
+                              onClick={() => handleTaskClick(task)}
+                              className={`w-full max-w-full text-left rounded-md px-4 py-3 transition outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-primary ${isActive ? 'bg-secondary' : 'hover:bg-muted/60'}`}
+                            >
+                              <div className="grid grid-cols-[auto,1fr] gap-2 items-start w-full max-w-full">
+                                <CheckCircle className="w-4 h-4 text-green-500 mt-0.5 shrink-0" />
+                                <div className="min-w-0 max-w-full">
+                                  <p className="font-medium leading-tight break-words break-all md:break-words">
+                                    {task.title}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {new Date(task.completed_at).toLocaleDateString('ru-RU')}
+                                  </p>
+                                </div>
+                              </div>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
                   </ScrollArea>
                 </CardContent>
               </Card>
