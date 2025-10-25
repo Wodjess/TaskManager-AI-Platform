@@ -119,11 +119,11 @@ Respond with a JSON object in this format:
     // Parse response from gpt-5-codex (Responses API format)
     let aiResponse;
     try {
-      // gpt-5-codex uses the Responses API format
+      // gpt-5-codex uses the Responses API format with output_text type
       if (openaiData.output && Array.isArray(openaiData.output)) {
         const messageOutput = openaiData.output.find((item: any) => item.type === 'message');
         if (messageOutput && messageOutput.content && Array.isArray(messageOutput.content)) {
-          const textContent = messageOutput.content.find((c: any) => c.type === 'text');
+          const textContent = messageOutput.content.find((c: any) => c.type === 'output_text');
           if (textContent && textContent.text) {
             // Remove markdown code blocks if present
             let jsonText = textContent.text.trim();
@@ -138,11 +138,19 @@ Respond with a JSON object in this format:
       }
       
       if (!aiResponse) {
+        console.error('Failed to extract response. Full output:', JSON.stringify(openaiData.output));
         throw new Error('Invalid response format from OpenAI');
       }
     } catch (parseError) {
       console.error('Error parsing OpenAI response:', parseError);
-      throw new Error('Failed to parse AI response');
+      return new Response(
+        JSON.stringify({ 
+          error: 'Failed to parse AI response', 
+          details: parseError instanceof Error ? parseError.message : 'Unknown parse error',
+          rawResponse: openaiData 
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     console.log('AI verification result:', aiResponse);
