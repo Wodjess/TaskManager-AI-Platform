@@ -31,7 +31,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, branch, commitSha, changedFiles, startupCommands }: TestRequest = await req.json();
+    const { repo, branch, commitSha, changedFiles, startupCommands, taskId }: TestRequest = await req.json();
 
     const SSH_HOST = Deno.env.get('SSH_HOST');
     const SSH_USER = Deno.env.get('SSH_USER');
@@ -123,19 +123,56 @@ serve(async (req) => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
-// no-op
+        const sendMessage = (type: string, data: any) => {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...data })}\n\n`));
+        };
+
+        let runId: string | null = null;
 
         try {
+          // Create test run record
+          const { data: testRun, error: runError } = await supabase
+            .from('test_runs')
+            .insert({
+              user_id: user.id,
+              task_id: taskId,
+              repo,
+              branch,
+              commit_sha: commitSha,
+              startup_commands: startupCommands,
+              changed_files: changedFiles,
+              status: 'running'
+            })
+            .select()
+            .single();
+
+          if (runError) throw runError;
+          runId = testRun.id;
+
+          sendMessage('run_started', { run_id: runId });
+
+          const saveMessage = async (role: string, content: string) => {
+            if (runId) {
+              await supabase.from('test_run_messages').insert({
+                run_id: runId,
+                user_id: user.id,
+                role,
+                content
+              });
+            }
+          };
           sendMessage('chat', { 
             role: 'system', 
             content: '🔧 Подключение к серверу установлено' 
           });
+          await saveMessage('system', '🔧 Подключение к серверу установлено');
 
           // Fetch file contents from GitHub
           sendMessage('chat', { 
             role: 'system', 
             content: '📥 Загрузка содержимого файлов из GitHub...' 
           });
+          await saveMessage('system', '📥 Загрузка содержимого файлов из GitHub...');
 
           const fileContents: Record<string, string> = {};
           for (const file of changedFiles) {
@@ -164,6 +201,7 @@ serve(async (req) => {
             role: 'system', 
             content: `📁 Создание рабочей директории: ${workspace}` 
           });
+          await saveMessage('system', `📁 Создание рабочей директории: ${workspace}`);
           await execSSHCommand(`mkdir -p ${workspace}`);
 
           // Clone repository
@@ -220,6 +258,7 @@ ${filesContext}
             role: 'assistant', 
             content: '🤖 GPT-5 начинает анализ и тестирование...' 
           });
+          await saveMessage('assistant', '🤖 GPT-5 начинает анализ и тестирование...');
 
           // AI conversation loop
           const conversationHistory: ChatMessage[] = [
@@ -308,6 +347,7 @@ ${filesContext}
                 role: 'assistant', 
                 content: message.content 
               });
+              await saveMessage('assistant', message.content);
             }
 
             // Handle tool calls
@@ -319,10 +359,12 @@ ${filesContext}
                 if (functionName === 'execute_command') {
                   const { command, reason } = functionArgs;
                   
+                  const cmdMsg = `💡 ${reason}\n🔧 Выполняю: \`${command}\``;
                   sendMessage('chat', { 
                     role: 'assistant', 
-                    content: `💡 ${reason}\n🔧 Выполняю: \`${command}\`` 
+                    content: cmdMsg
                   });
+                  await saveMessage('assistant', cmdMsg);
 
                   try {
                     const output = await execSSHCommand(`cd ${repoPath} && ${command} 2>&1`);
@@ -330,10 +372,12 @@ ${filesContext}
                       ? output.substring(0, 2000) + '\n... (вывод обрезан)'
                       : output;
 
+                    const resultMsg = `📤 Результат команды:\n\`\`\`\n${displayOutput}\n\`\`\``;
                     sendMessage('chat', { 
                       role: 'tool', 
-                      content: `📤 Результат команды:\n\`\`\`\n${displayOutput}\n\`\`\`` 
+                      content: resultMsg
                     });
+                    await saveMessage('tool', resultMsg);
 
                     // Add tool result to conversation
                     conversationHistory.push({
@@ -362,10 +406,12 @@ ${filesContext}
                 } else if (functionName === 'complete_testing') {
                   const { summary, tests_passed } = functionArgs;
                   
+                  const completeMsg = `✅ Тестирование завершено!\n\n${summary}`;
                   sendMessage('chat', { 
                     role: 'assistant', 
-                    content: `✅ Тестирование завершено!\n\n${summary}` 
+                    content: completeMsg
                   });
+                  await saveMessage('assistant', completeMsg);
 
                   conversationHistory.push({
                     role: 'tool',
@@ -373,6 +419,20 @@ ${filesContext}
                     name: functionName,
                     content: JSON.stringify({ summary, tests_passed })
                   });
+
+                  // Update test run with results
+                  if (runId) {
+                    await supabase
+                      .from('test_runs')
+                      .update({
+                        status: 'completed',
+                        tests_passed,
+                        total_commands: loopCount,
+                        summary,
+                        ended_at: new Date().toISOString()
+                      })
+                      .eq('id', runId);
+                  }
 
                   sendMessage('complete', { 
                     summary, 
@@ -409,6 +469,18 @@ ${filesContext}
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error);
           sendMessage('error', { message: errorMessage });
+          
+          // Update run as failed
+          if (runId) {
+            await supabase
+              .from('test_runs')
+              .update({
+                status: 'failed',
+                summary: errorMessage,
+                ended_at: new Date().toISOString()
+              })
+              .eq('id', runId);
+          }
           
           try {
             await execSSHCommand(`rm -rf ${workspace}`);
