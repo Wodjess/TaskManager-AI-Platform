@@ -281,7 +281,7 @@ export const VerificationReview = () => {
                   }`}
                 >
                   <div className="text-xs font-medium text-muted-foreground mb-2">
-                    {message.role === 'context' ? 'Контекст проверки' : message.role === 'user' ? 'Вы' : 'GPT-5-Codex'}
+                    {message.role === 'context' ? 'Контекст проверки' : message.role === 'user' ? 'Вы' : 'Codex'}
                   </div>
                   <div className="whitespace-pre-wrap text-sm">{message.content}</div>
                 </div>
@@ -289,7 +289,7 @@ export const VerificationReview = () => {
               {isSending && (
                 <div className="p-4 rounded-lg bg-secondary/50 mr-8">
                   <div className="text-xs font-medium text-muted-foreground mb-2">
-                    GPT-5-Codex
+                    Codex
                   </div>
                   <div className="text-sm text-muted-foreground">
                     <span className="inline-block animate-pulse">Печатает</span>
