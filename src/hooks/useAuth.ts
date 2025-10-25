@@ -109,13 +109,19 @@ export const useAuth = () => {
 
   const signOut = async () => {
     const { error } = await supabase.auth.signOut();
-    if (error) {
+    
+    // Игнорируем ошибки отсутствия сессии - пользователь уже не авторизован
+    if (error && !error.message.includes('session') && !error.message.includes('Session')) {
       toast({
         variant: "destructive",
         title: "Ошибка выхода",
         description: error.message,
       });
     } else {
+      // Очищаем состояние локально
+      setUser(null);
+      setSession(null);
+      
       toast({
         title: "Выход выполнен",
         description: "До свидания!",
