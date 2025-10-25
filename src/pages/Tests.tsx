@@ -367,17 +367,25 @@ const Tests = () => {
 
       if (reader) {
         let completedReceived = false;
+        let buffer = '';
+        
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          const text = decoder.decode(value);
-          const lines = text.split('\n');
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          
+          // Keep the last incomplete line in buffer
+          buffer = lines.pop() || '';
 
           for (const line of lines) {
             if (line.startsWith('data: ')) {
+              const jsonStr = line.slice(6).trim();
+              if (!jsonStr) continue;
+              
               try {
-                const data = JSON.parse(line.slice(6));
+                const data = JSON.parse(jsonStr);
                 
                 if (data.type === 'run_started') {
                   setCurrentRunId(data.run_id);
@@ -401,16 +409,16 @@ const Tests = () => {
                   fetchTestRunsForTask(selectedTask.id);
                 }
               } catch (e) {
-                console.error('Failed to parse SSE data:', e);
+                console.error('Failed to parse SSE data:', e, 'line:', jsonStr);
               }
             }
           }
         }
         
-          // If stream ended without complete event, refresh runs list anyway
-          if (!completedReceived && selectedTask) {
-            fetchTestRunsForTask(selectedTask.id);
-          }
+        // If stream ended without complete event, refresh runs list anyway
+        if (!completedReceived && selectedTask) {
+          fetchTestRunsForTask(selectedTask.id);
+        }
       }
     } catch (error) {
       console.error('Error running tests:', error);
