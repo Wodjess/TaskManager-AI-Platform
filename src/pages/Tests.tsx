@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
-import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History, XCircle } from 'lucide-react';
+import { CheckCircle, FileCode, GitBranch, Github, Play, Loader2, History, XCircle, Settings } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -18,6 +18,8 @@ import {
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TestPromptEditor } from '@/components/TestPromptEditor';
 
 interface Task {
   id: string;
@@ -479,7 +481,20 @@ const Tests = () => {
           </p>
         </div>
 
-        {tasks.length === 0 ? (
+        <Tabs defaultValue="tasks" className="w-full">
+          <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
+            <TabsTrigger value="tasks">
+              <FileCode className="mr-2 h-4 w-4" />
+              Задачи и тесты
+            </TabsTrigger>
+            <TabsTrigger value="settings">
+              <Settings className="mr-2 h-4 w-4" />
+              Настройка промпта
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="tasks" className="mt-0">
+            {tasks.length === 0 ? (
           <Card>
             <CardContent className="flex flex-col items-center justify-center py-12">
               <CheckCircle className="w-12 h-12 text-muted-foreground mb-4" />
@@ -851,6 +866,12 @@ const Tests = () => {
             </div>
           </DialogContent>
         </Dialog>
+          </TabsContent>
+
+          <TabsContent value="settings" className="mt-0">
+            <TestPromptEditor />
+          </TabsContent>
+        </Tabs>
       </div>
     </UserLayout>
   );
