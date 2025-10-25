@@ -433,7 +433,7 @@ ${filesContext}`;
                           { role: 'user', content: conversationInput }
                         ],
                         stream: false,
-                        max_completion_tokens: 4000
+                        max_completion_tokens: 128000
                       }),
                       signal: controller.signal,
                     });
