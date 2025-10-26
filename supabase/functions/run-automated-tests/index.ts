@@ -77,25 +77,8 @@ serve(async (req) => {
     // Track current run for shutdown cleanup
     let currentRunId: string | null = null;
 
-    // Handle function shutdown to mark run as interrupted (not completed)
-    addEventListener("beforeunload", async () => {
-      if (currentRunId) {
-        console.log("Function shutting down, marking run as interrupted:", currentRunId);
-        try {
-          await supabase
-            .from("test_runs")
-            .update({
-              status: "failed",
-              tests_passed: false,
-              summary:
-                "⚠️ Выполнение прервано. Запустите тестирование заново.",
-            })
-            .eq("id", currentRunId);
-        } catch (e) {
-          console.error("Failed to mark run as interrupted on shutdown:", e);
-        }
-      }
-    });
+    // Note: We no longer mark runs as failed on shutdown since shutdown is a normal platform event
+    // The client-side polling will detect if a run didn't complete and can show appropriate status
 
     // Create SSH client once
     const sshClient = new Client();
@@ -384,7 +367,14 @@ serve(async (req) => {
           }
 
           // Load custom prompt from database
-          let baseSystemPrompt = `Ты опытный DevOps инженер и QA Python кода. Твоя задача написать pytest которые протестируют код и запустить их на сервере Ubuntu 24.04 к которому у тебя будет доступ. Важно смотреть все файлы не целиком, а по частям, чтобы избежать засорение консоли, потому что это может привести к плохим последствиям.
+          let baseSystemPrompt = `Ты опытный DevOps инженер и QA Python кода. Твоя задача написать pytest которые протестируют код и запустить их на сервере Ubuntu 24.04 к которому у тебя будет доступ.
+
+КРИТИЧЕСКИ ВАЖНО - ПРАВИЛА КОМАНД:
+1. НИКОГДА не используй heredoc (<<EOF, <<'PY' и т.д.) - это часто вызывает синтаксические ошибки
+2. Создавай файлы через python -c с простым кодом
+3. Разбивай сложные операции на несколько простых команд
+4. Каждая команда должна быть короткой и понятной
+5. Используй && для последовательности команд, но не более 3-4 команд подряд
 
 ФОРМАТ ОТВЕТА:
 Ты должен отвечать в следующем формате:
@@ -398,8 +388,22 @@ COMPLETE
 SUMMARY: <детальное итоговое резюме>
 TESTS_PASSED: true/false
 
-ВАЖНО ПРО ЗАВЕРШЕНИЕ:
-- Ты можешь завершить тестирование ТОЛЬКО ЕСЛИ НАПИСАЛ PYTEST и у тебя есть вердикт по коду, который ты должен вынести, как опытный QA
+ВАЖНЫЕ ОГРАНИЧЕНИЯ:
+- Можешь выполнить только ОДНУ команду за раз
+- Команда должна быть максимально простой
+- НЕ используй сложные bash-конструкции с heredoc
+- Создавай pytest файлы через echo или python -c
+- Ты можешь завершить тестирование ТОЛЬКО ЕСЛИ НАПИСАЛ PYTEST и у тебя есть вердикт по коду
+
+ПРИМЕРЫ ПРАВИЛЬНЫХ КОМАНД:
+✅ python -c "with open('test.py', 'w') as f: f.write('import pytest\\ndef test_example(): assert True')"
+✅ cd /tmp/repo && mkdir -p tests && ls -la
+✅ pytest -v tests/test_file.py
+
+ПРИМЕРЫ НЕПРАВИЛЬНЫХ КОМАНД:
+❌ cat > test.py <<'EOF' ... (heredoc - ЗАПРЕЩЕНО!)
+❌ bash -c "множество && команд && через && && и еще больше" (слишком сложно)
+
 ВАЖНО ПРО SUMMARY:
 Когда завершаешь тестирование, напиши МАКСИМАЛЬНО ПОДРОБНОЕ резюме (не менее 500 слов), которое должно включать:
 - Полное описание всех выполненных шагов и команд
@@ -408,9 +412,7 @@ TESTS_PASSED: true/false
 - Описание всех найденных и исправленных проблем
 - Результаты финального запуска тестов с цифрами и метриками
 - Рекомендации по дальнейшему улучшению кода и тестов
-- Общая оценка качества кода и покрытия тестами
-
-Можешь выполнить только ОДНУ команду или ОДНО завершение за раз.`;
+- Общая оценка качества кода и покрытия тестами`;
 
           try {
             const { data: customPrompt } = await supabase
@@ -467,10 +469,12 @@ TESTS_PASSED: true/false
           const operationalConstraints = `
           
 Ограничения выполнения:
-- Приоритет: как можно быстрее напиши и запусти pytest по измененным файлам.
-- Минимизируй разведку окружения, максимум 1-2 простых команды перед написанием тестов.
-- Если требования неясны — всё равно пиши базовые тесты по сигнатурам и очевидной логике.
-- Отдавай короткие команды; избегай долгих операций и лишних установок пакетов.`;
+- Приоритет: как можно быстрее напиши и запусти pytest по измененным файлам
+- Используй ПРОСТЫЕ команды - одна операция за раз
+- НЕ используй сложные bash конструкции или heredoc
+- Создавай тестовые файлы через python -c или простой echo
+- Если нужна сложная логика - разбей на несколько простых команд
+- Минимизируй разведку окружения - максимум 1-2 команды перед написанием тестов`;
 
           const systemPrompt = `${baseSystemPrompt}${operationalConstraints}
 
