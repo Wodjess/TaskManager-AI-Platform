@@ -80,6 +80,9 @@ const Tests = () => {
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [buildScript, setBuildScript] = useState<string>('');
   const [fullContext, setFullContext] = useState(false);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const statusPollIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const sseTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -318,6 +321,72 @@ const Tests = () => {
     }
   };
 
+  // Cleanup function for stopping test run
+  const cleanupTestRun = () => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+    if (statusPollIntervalRef.current) {
+      clearInterval(statusPollIntervalRef.current);
+      statusPollIntervalRef.current = null;
+    }
+    if (sseTimeoutRef.current) {
+      clearTimeout(sseTimeoutRef.current);
+      sseTimeoutRef.current = null;
+    }
+    setIsRunningTests(false);
+  };
+
+  // Poll test run status from database
+  const startStatusPolling = (runId: string) => {
+    if (statusPollIntervalRef.current) {
+      clearInterval(statusPollIntervalRef.current);
+    }
+
+    statusPollIntervalRef.current = setInterval(async () => {
+      try {
+        const { data: runData } = await supabase
+          .from('test_runs')
+          .select('status, tests_passed, total_commands, summary')
+          .eq('id', runId)
+          .single();
+
+        if (runData && (runData.status === 'completed' || runData.status === 'failed')) {
+          cleanupTestRun();
+          
+          if (runData.status === 'failed') {
+            setChatMessages(prev => [...prev, {
+              role: 'system',
+              content: `⚠️ Тестирование прервано: ${runData.summary || 'Неизвестная ошибка'}`
+            }]);
+            toast({
+              variant: 'destructive',
+              title: 'Тестирование прервано',
+              description: runData.summary || 'Проверьте логи для деталей',
+            });
+          } else {
+            setTestResults({
+              summary: runData.summary,
+              tests_passed: runData.tests_passed,
+              total_commands: runData.total_commands
+            });
+            toast({
+              title: 'Тестирование завершено',
+              description: `Выполнено ${runData.total_commands || 0} команд`,
+            });
+          }
+          
+          if (selectedTask) {
+            fetchTestRunsForTask(selectedTask.id);
+          }
+        }
+      } catch (error) {
+        console.error('Error polling test run status:', error);
+      }
+    }, 10000); // Poll every 10 seconds
+  };
+
   const handleRunTests = async () => {
     if (!selectedTask) {
       toast({
@@ -334,6 +403,20 @@ const Tests = () => {
     setSelectedRunId(null);
     setShowTestDialog(false);
 
+    // Set SSE timeout (5 minutes)
+    sseTimeoutRef.current = setTimeout(() => {
+      cleanupTestRun();
+      setChatMessages(prev => [...prev, {
+        role: 'system',
+        content: '⏱️ Превышено время ожидания (5 минут). Проверьте историю тестов для получения статуса.'
+      }]);
+      toast({
+        variant: 'destructive',
+        title: 'Таймаут',
+        description: 'Превышено время ожидания ответа от сервера',
+      });
+    }, 5 * 60 * 1000); // 5 minutes
+
     try {
       const commands = startupCommands.split('\n').filter(cmd => cmd.trim());
       const changedFiles = commitFiles
@@ -347,7 +430,7 @@ const Tests = () => {
           title: 'Ошибка',
           description: 'Нет Python файлов для тестирования',
         });
-        setIsRunningTests(false);
+        cleanupTestRun();
         return;
       }
 
@@ -359,7 +442,7 @@ const Tests = () => {
           title: 'Ошибка',
           description: 'Необходимо войти в систему',
         });
-        setIsRunningTests(false);
+        cleanupTestRun();
         return;
       }
 
@@ -395,10 +478,14 @@ const Tests = () => {
 
       if (reader) {
         let buffer = '';
+        let runIdForPolling: string | null = null;
         
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            console.log('SSE stream ended');
+            break;
+          }
 
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split('\n');
@@ -407,6 +494,11 @@ const Tests = () => {
           buffer = lines.pop() || '';
 
           for (const line of lines) {
+            // Skip heartbeat events and empty lines
+            if (line.startsWith('event: heartbeat') || line.trim() === '' || line.startsWith(':')) {
+              continue;
+            }
+
             if (line.startsWith('data: ')) {
               const jsonStr = line.slice(6).trim();
               if (!jsonStr) continue;
@@ -416,6 +508,9 @@ const Tests = () => {
                 
                 if (data.type === 'run_started') {
                   setCurrentRunId(data.run_id);
+                  runIdForPolling = data.run_id;
+                  // Start polling status in background
+                  startStatusPolling(data.run_id);
                 } else if (data.type === 'chat') {
                   setChatMessages(prev => [...prev, { role: data.role, content: data.content }]);
                 } else if (data.type === 'error') {
@@ -431,7 +526,10 @@ const Tests = () => {
                     title: 'Тестирование завершено',
                     description: `Выполнено ${data.total_commands} команд`,
                   });
-                  fetchTestRunsForTask(selectedTask.id);
+                  if (selectedTask) {
+                    fetchTestRunsForTask(selectedTask.id);
+                  }
+                  cleanupTestRun();
                 }
               } catch (e) {
                 console.error('Failed to parse SSE data:', e, 'line:', jsonStr);
@@ -440,18 +538,24 @@ const Tests = () => {
           }
         }
         
+        // Stream ended, cleanup
+        cleanupTestRun();
         if (selectedTask) {
           fetchTestRunsForTask(selectedTask.id);
         }
       }
     } catch (error) {
       console.error('Error running tests:', error);
+      setChatMessages(prev => [...prev, {
+        role: 'system',
+        content: `❌ Ошибка подключения: ${error instanceof Error ? error.message : 'Неизвестная ошибка'}`
+      }]);
       toast({
         variant: 'destructive',
         title: 'Ошибка',
         description: 'Не удалось запустить тестирование',
       });
-      setIsRunningTests(false);
+      cleanupTestRun();
     }
   };
 
