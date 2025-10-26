@@ -229,29 +229,29 @@ serve(async (req) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type, ...data })}\n\n`));
         };
 
-        // Heartbeat to keep SSE alive during long operations
-        let heartbeatId: number | undefined;
-        const startHeartbeat = () => {
-          heartbeatId = setInterval(() => {
+        // Keep-alive to prevent platform from killing the function
+        let keepAliveId: number | undefined;
+        const startKeepAlive = () => {
+          keepAliveId = setInterval(() => {
             try {
-              controller.enqueue(encoder.encode(`event: heartbeat\ndata: {\"t\": ${Date.now()} }\n\n`));
-            } catch (_) {
-              // ignore
+              controller.enqueue(encoder.encode(`:keepalive ${Date.now()}\n\n`));
+            } catch (e) {
+              console.error("Keep-alive send failed:", e);
             }
-          }, 5000) as unknown as number;
+          }, 20000) as unknown as number; // Every 20 seconds
         };
-        const stopHeartbeat = () => {
-          if (heartbeatId !== undefined) {
-            clearInterval(heartbeatId as unknown as number);
-            heartbeatId = undefined;
+        const stopKeepAlive = () => {
+          if (keepAliveId !== undefined) {
+            clearInterval(keepAliveId as unknown as number);
+            keepAliveId = undefined;
           }
         };
 
         let runId: string | null = null;
         let finalized = false;
 
-        // start keepalive
-        startHeartbeat();
+        // start keep-alive
+        startKeepAlive();
 
         try {
           // Create new run
@@ -544,7 +544,7 @@ ${filesContext}`;
             let aiResponse: Response | null = null;
             let retryCount = 0;
             const maxRetries = 5;
-            const retryTimeoutMs = 120000; // 2 minutes per attempt
+            const retryTimeoutMs = 90000; // 90 seconds per attempt
 
             while (retryCount < maxRetries && !aiResponse) {
               try {
@@ -566,7 +566,7 @@ ${filesContext}`;
                           { role: "user", content: conversationInput },
                         ],
                         stream: false,
-                        max_completion_tokens: 128000,
+                        max_completion_tokens: 8000, // Reduced from 128000 for faster responses
                       }),
                       signal: controller.signal,
                     });
@@ -581,7 +581,7 @@ ${filesContext}`;
                         model: "gpt-5-codex",
                         instructions: systemPrompt,
                         input: conversationInput,
-                        max_output_tokens: 8000,
+                        max_output_tokens: 4000, // Reduced for faster responses
                       }),
                       signal: controller.signal,
                     });
@@ -765,7 +765,7 @@ ${filesContext}`;
           await execSSHCommand(`rm -rf ${workspace}`);
 
           sshClient.end();
-          stopHeartbeat();
+          stopKeepAlive();
           controller.close();
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error);
@@ -779,7 +779,7 @@ ${filesContext}`;
           } catch {}
 
           sshClient.end();
-          stopHeartbeat();
+          stopKeepAlive();
           controller.close();
         }
       },
