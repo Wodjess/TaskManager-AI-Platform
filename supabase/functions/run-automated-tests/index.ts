@@ -18,7 +18,6 @@ interface TestRequest {
   taskTitle?: string;
   taskDescription?: string;
   fullContext?: boolean;
-  resumeRunId?: string | null;
 }
 
 serve(async (req) => {
@@ -37,7 +36,6 @@ serve(async (req) => {
       taskTitle,
       taskDescription,
       fullContext,
-      resumeRunId,
     }: TestRequest = await req.json();
 
     const SSH_HOST = Deno.env.get("SSH_HOST");
@@ -251,77 +249,32 @@ serve(async (req) => {
 
         let runId: string | null = null;
         let finalized = false;
-        let isResuming = false;
 
         // start keepalive
         startHeartbeat();
 
         try {
-          // Try to resume if resumeRunId provided
-          if (resumeRunId) {
-            const { data: existingRun } = await supabase
-              .from("test_runs")
-              .select("*")
-              .eq("id", resumeRunId)
-              .eq("user_id", user.id)
-              .single();
+          // Create new run
+          const { data: testRun, error: runError } = await supabase
+            .from("test_runs")
+            .insert({
+              user_id: user.id,
+              task_id: taskId,
+              repo,
+              branch,
+              commit_sha: commitSha,
+              startup_commands: startupCommands,
+              changed_files: changedFiles,
+              status: "running",
+            })
+            .select()
+            .single();
 
-            if (existingRun && existingRun.status === "failed" && !existingRun.tests_passed) {
-              runId = existingRun.id;
-              isResuming = true;
-              console.log("Resuming run:", runId);
-
-              // Update status to running
-              await supabase.from("test_runs").update({ status: "running" }).eq("id", runId);
-            }
-          }
-
-          // If not resuming, check for last interrupted run for same task/commit
-          if (!runId && taskId) {
-            const { data: lastRun } = await supabase
-              .from("test_runs")
-              .select("*")
-              .eq("user_id", user.id)
-              .eq("task_id", taskId)
-              .eq("commit_sha", commitSha)
-              .eq("status", "failed")
-              .is("tests_passed", false)
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-
-            if (lastRun && lastRun.summary?.includes("прервано")) {
-              runId = lastRun.id;
-              isResuming = true;
-              console.log("Auto-resuming interrupted run:", runId);
-
-              await supabase.from("test_runs").update({ status: "running" }).eq("id", runId);
-            }
-          }
-
-          // Create new run if not resuming
-          if (!runId) {
-            const { data: testRun, error: runError } = await supabase
-              .from("test_runs")
-              .insert({
-                user_id: user.id,
-                task_id: taskId,
-                repo,
-                branch,
-                commit_sha: commitSha,
-                startup_commands: startupCommands,
-                changed_files: changedFiles,
-                status: "running",
-              })
-              .select()
-              .single();
-
-            if (runError) throw runError;
-            runId = testRun.id;
-          }
+          if (runError) throw runError;
+          runId = testRun.id;
 
           currentRunId = runId; // Track for shutdown handler
-          sendMessage("run_started", { run_id: runId, is_resuming: isResuming });
+          sendMessage("run_started", { run_id: runId });
 
           const saveMessage = async (role: string, content: string) => {
             if (runId) {
@@ -363,14 +316,6 @@ serve(async (req) => {
               });
             }
           };
-
-          // If resuming, load previous conversation history
-          if (isResuming && runId) {
-            sendMessage("chat", {
-              role: "system",
-              content: "🔄 Возобновление прерванного тестирования...",
-            });
-          }
 
           sendMessage("chat", {
             role: "system",

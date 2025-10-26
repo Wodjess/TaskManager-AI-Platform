@@ -80,7 +80,6 @@ const Tests = () => {
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [buildScript, setBuildScript] = useState<string>('');
   const [fullContext, setFullContext] = useState(false);
-  const [lastRunIdForRetry, setLastRunIdForRetry] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -319,7 +318,7 @@ const Tests = () => {
     }
   };
 
-  const handleRunTests = async (retryRunId?: string | null) => {
+  const handleRunTests = async () => {
     if (!selectedTask) {
       toast({
         variant: 'destructive',
@@ -330,11 +329,9 @@ const Tests = () => {
     }
 
     setIsRunningTests(true);
-    if (!retryRunId) {
-      setChatMessages([]);
-      setTestResults(null);
-      setSelectedRunId(null);
-    }
+    setChatMessages([]);
+    setTestResults(null);
+    setSelectedRunId(null);
     setShowTestDialog(false);
 
     try {
@@ -384,7 +381,6 @@ const Tests = () => {
             taskTitle: selectedTask.title,
             taskDescription: selectedTask.description,
             fullContext,
-            resumeRunId: retryRunId || null
           }),
         }
       );
@@ -398,7 +394,6 @@ const Tests = () => {
       const decoder = new TextDecoder();
 
       if (reader) {
-        let completedReceived = false;
         let buffer = '';
         
         while (true) {
@@ -421,13 +416,6 @@ const Tests = () => {
                 
                 if (data.type === 'run_started') {
                   setCurrentRunId(data.run_id);
-                  setLastRunIdForRetry(data.run_id);
-                  if (data.is_resuming) {
-                    toast({
-                      title: 'Возобновление',
-                      description: 'Продолжаем прерванное тестирование',
-                    });
-                  }
                 } else if (data.type === 'chat') {
                   setChatMessages(prev => [...prev, { role: data.role, content: data.content }]);
                 } else if (data.type === 'error') {
@@ -438,13 +426,11 @@ const Tests = () => {
                     description: data.message,
                   });
                 } else if (data.type === 'complete') {
-                  completedReceived = true;
                   setTestResults(data);
                   toast({
                     title: 'Тестирование завершено',
                     description: `Выполнено ${data.total_commands} команд`,
                   });
-                  // Refresh runs list
                   fetchTestRunsForTask(selectedTask.id);
                 }
               } catch (e) {
@@ -454,21 +440,7 @@ const Tests = () => {
           }
         }
         
-        // If stream ended without complete event, auto-retry with resume
-        if (!completedReceived && selectedTask && lastRunIdForRetry) {
-          fetchTestRunsForTask(selectedTask.id);
-          
-          toast({
-            title: 'Прерывание',
-            description: 'Тестирование прервано, автоматически продолжаем...',
-          });
-          
-          // Auto-retry after 2 seconds
-          setTimeout(() => {
-            handleRunTests(lastRunIdForRetry);
-          }, 2000);
-          return; // Don't set isRunningTests to false yet
-        } else if (!completedReceived && selectedTask) {
+        if (selectedTask) {
           fetchTestRunsForTask(selectedTask.id);
         }
       }
@@ -745,7 +717,7 @@ const Tests = () => {
                 <Button variant="outline" onClick={() => setShowTestDialog(false)}>
                   Отмена
                 </Button>
-                <Button onClick={() => handleRunTests(null)}>
+                <Button onClick={() => handleRunTests()}>
                   <Play className="w-4 h-4 mr-2" />
                   Запустить тестирование
                 </Button>
