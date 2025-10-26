@@ -88,7 +88,7 @@ serve(async (req) => {
               status: "failed",
               tests_passed: false,
               summary:
-                "⚠️ Выполнение прервано рестартом функции. Запустите снова — run продолжится автоматически с сохранённого контекста.",
+                "⚠️ Выполнение прервано. Запустите тестирование заново.",
             })
             .eq("id", currentRunId);
         } catch (e) {
@@ -258,66 +258,27 @@ serve(async (req) => {
         startKeepAlive();
 
         try {
-          // Check for existing running/failed run for this task to resume
-          let testRun = null;
-          let isResuming = false;
+          // Create new run
+          const { data: testRun, error: runError } = await supabase
+            .from("test_runs")
+            .insert({
+              user_id: user.id,
+              task_id: taskId,
+              repo,
+              branch,
+              commit_sha: commitSha,
+              startup_commands: startupCommands,
+              changed_files: changedFiles,
+              status: "running",
+            })
+            .select()
+            .single();
 
-          if (taskId) {
-            const { data: existingRun } = await supabase
-              .from("test_runs")
-              .select("*")
-              .eq("task_id", taskId)
-              .eq("commit_sha", commitSha)
-              .in("status", ["running", "failed"])
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-
-            if (existingRun) {
-              // Resume existing run
-              testRun = existingRun;
-              isResuming = true;
-              runId = existingRun.id;
-
-              // Update status back to running
-              await supabase
-                .from("test_runs")
-                .update({ status: "running", updated_at: new Date().toISOString() })
-                .eq("id", runId);
-
-              sendMessage("run_started", { run_id: runId });
-              sendMessage("chat", {
-                role: "system",
-                content: `🔄 Продолжение прерванного запуска (ID: ${runId.slice(0, 8)}...)`,
-              });
-              await saveMessage("system", `🔄 Продолжение прерванного запуска (ID: ${runId.slice(0, 8)}...)`);
-            }
-          }
-
-          // Create new run if not resuming
-          if (!isResuming) {
-            const { data: newRun, error: runError } = await supabase
-              .from("test_runs")
-              .insert({
-                user_id: user.id,
-                task_id: taskId,
-                repo,
-                branch,
-                commit_sha: commitSha,
-                startup_commands: startupCommands,
-                changed_files: changedFiles,
-                status: "running",
-              })
-              .select()
-              .single();
-
-            if (runError) throw runError;
-            testRun = newRun;
-            runId = newRun.id;
-            sendMessage("run_started", { run_id: runId });
-          }
+          if (runError) throw runError;
+          runId = testRun.id;
 
           currentRunId = runId; // Track for shutdown handler
+          sendMessage("run_started", { run_id: runId });
           const saveMessage = async (role: string, content: string) => {
             if (runId) {
               await supabase.from("test_run_messages").insert({
@@ -540,32 +501,20 @@ ${filesContext}`;
               conversationHistory.splice(0, conversationHistory.length - MAX_HISTORY_ITEMS);
             }
           };
-          // If resuming, load previous messages into conversation history
-          if (isResuming && runId) {
-            const { data: previousMessages } = await supabase
-              .from("test_run_messages")
-              .select("*")
-              .eq("run_id", runId)
-              .order("created_at", { ascending: true });
-
-            if (previousMessages && previousMessages.length > 0) {
-              for (const msg of previousMessages) {
-                if (msg.role === "assistant") {
-                  pushToHistory(`AI: ${truncateForMemory(msg.content)}`);
-                } else if (msg.role === "system" && msg.content.includes("Результат команды:")) {
-                  pushToHistory(`SYSTEM: ${truncateForMemory(msg.content)}`);
-                }
-              }
-              sendMessage("chat", {
-                role: "system",
-                content: `✅ Восстановлено ${conversationHistory.length} сообщений из предыдущего прогона`,
-              });
-              await saveMessage(
-                "system",
-                `✅ Восстановлено ${conversationHistory.length} сообщений из предыдущего прогона`,
-              );
+          
+          // AI conversation loop with gpt-5-codex
+          const conversationHistory: string[] = [];
+          const MAX_HISTORY_ITEMS = 24;
+          const truncateForMemory = (text: string, limit = 4000) => {
+            if (text.length <= limit) return text;
+            return `${text.slice(0, Math.floor(limit * 0.7))}\n... [output truncated] ...\n${text.slice(-Math.floor(limit * 0.2))}`;
+          };
+          const pushToHistory = (entry: string) => {
+            conversationHistory.push(entry);
+            if (conversationHistory.length > MAX_HISTORY_ITEMS) {
+              conversationHistory.splice(0, conversationHistory.length - MAX_HISTORY_ITEMS);
             }
-          }
+          };
 
           let continueLoop = true;
           let loopCount = 0;
