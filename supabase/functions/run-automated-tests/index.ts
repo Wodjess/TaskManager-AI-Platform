@@ -502,20 +502,6 @@ ${filesContext}`;
             }
           };
           
-          // AI conversation loop with gpt-5-codex
-          const conversationHistory: string[] = [];
-          const MAX_HISTORY_ITEMS = 24;
-          const truncateForMemory = (text: string, limit = 4000) => {
-            if (text.length <= limit) return text;
-            return `${text.slice(0, Math.floor(limit * 0.7))}\n... [output truncated] ...\n${text.slice(-Math.floor(limit * 0.2))}`;
-          };
-          const pushToHistory = (entry: string) => {
-            conversationHistory.push(entry);
-            if (conversationHistory.length > MAX_HISTORY_ITEMS) {
-              conversationHistory.splice(0, conversationHistory.length - MAX_HISTORY_ITEMS);
-            }
-          };
-
           let continueLoop = true;
           let loopCount = 0;
           let lastIterTs = Date.now();
