@@ -47,20 +47,6 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                   Задачи
                 </NavLink>
                 <NavLink
-                  to="/tests"
-                  className={({ isActive }) =>
-                    cn(
-                      "flex items-center gap-2 px-4 py-2 rounded-md transition-all border-2",
-                      isActive
-                        ? "border-primary text-primary"
-                        : "border-transparent text-muted-foreground hover:border-muted hover:text-foreground"
-                    )
-                  }
-                >
-                  <CheckCircle className="w-4 h-4" />
-                  Тесты
-                </NavLink>
-                <NavLink
                   to="/kpi"
                   className={({ isActive }) =>
                     cn(
