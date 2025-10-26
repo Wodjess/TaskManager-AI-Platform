@@ -111,13 +111,6 @@ const Tests = () => {
     }
   }, [chatMessages]);
 
-  // Auto-open chat dialog when there are messages or a run is in progress
-  useEffect(() => {
-    if ((chatMessages.length > 0 || isRunningTests) && !showChatDialog) {
-      setShowChatDialog(true);
-    }
-  }, [chatMessages.length, isRunningTests]);
-
   // Generate default command prompt when test dialog opens
   useEffect(() => {
     if (showTestDialog && commitFiles.length > 0) {
