@@ -83,7 +83,26 @@ serve(async (req) => {
     });
 
     // Create SSH client once with auto-reconnect support
-    const sshClient = new Client();
+    const createSSHClient = () => {
+      const client = new Client();
+      const handleDisconnect = (event: string, error?: Error) => {
+        sshConnected = false;
+        sshConnecting = null;
+        if (error) {
+          console.error(`SSH client ${event}:`, error);
+        } else {
+          console.log(`SSH client ${event}`);
+        }
+      };
+
+      client.on('close', () => handleDisconnect('close'));
+      client.on('end', () => handleDisconnect('end'));
+      client.on('error', (err: Error) => handleDisconnect('error', err));
+
+      return client;
+    };
+
+    let sshClient = createSSHClient();
     let sshConnected = false;
     let sshConnecting: Promise<void> | null = null;
     const sshConfig = {
@@ -95,39 +114,56 @@ serve(async (req) => {
       keepaliveCountMax: 86400,
     } as const;
 
-    const connectSSH = async () => {
-      if (sshConnected) return;
+    const resetSSHClient = () => {
+      try {
+        sshClient.end();
+      } catch (_) {}
+      sshClient = createSSHClient();
+      sshConnected = false;
+      sshConnecting = null;
+    };
+
+    const disposeSSHClient = () => {
+      try {
+        sshClient.end();
+      } catch (_) {}
+      sshConnected = false;
+      sshConnecting = null;
+    };
+
+    const connectSSH = async (force = false) => {
+      if (sshConnected && !force) return;
       if (sshConnecting) {
         return sshConnecting;
       }
 
       sshConnecting = new Promise<void>((resolve, reject) => {
-        const cleanup = () => {
-          sshClient.removeListener('ready', handleReady);
-          sshClient.removeListener('error', handleError);
-        };
+        const client = sshClient;
 
         const handleReady = () => {
           sshConnected = true;
           sshConnecting = null;
-          cleanup();
+          client.removeListener('error', handleError);
           resolve();
         };
 
         const handleError = (err: Error) => {
           sshConnected = false;
           sshConnecting = null;
-          cleanup();
+          client.removeListener('ready', handleReady);
+          resetSSHClient();
           reject(err);
         };
 
-        sshClient.on('ready', handleReady);
-        sshClient.on('error', handleError);
+        client.once('ready', handleReady);
+        client.once('error', handleError);
 
         try {
-          sshClient.connect({ ...sshConfig });
+          client.connect({ ...sshConfig, readyTimeout: 30000 });
         } catch (err) {
-          cleanup();
+          client.removeListener('ready', handleReady);
+          client.removeListener('error', handleError);
+          resetSSHClient();
           sshConnecting = null;
           reject(err as Error);
         }
@@ -136,25 +172,14 @@ serve(async (req) => {
       return sshConnecting;
     };
 
-    sshClient.on('close', () => {
-      sshConnected = false;
-    });
-
-    sshClient.on('end', () => {
-      sshConnected = false;
-    });
-
-    sshClient.on('error', () => {
-      sshConnected = false;
-    });
-
     const workspaceId = `test_${Date.now()}`;
     const workspace = `/tmp/${workspaceId}`;
 
     // Helper to execute SSH commands with UTF-8 env
     const execSSHCommand = async (command: string): Promise<string> => {
       const runCommand = () => new Promise<string>((resolve, reject) => {
-        sshClient.exec(command, { env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }, (err: Error | undefined, stream: any) => {
+        const client = sshClient;
+        client.exec(command, { env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }, (err: Error | undefined, stream: any) => {
           if (err) {
             reject(err);
             return;
@@ -162,6 +187,19 @@ serve(async (req) => {
 
           let output = '';
           let errorOutput = '';
+          let commandTimedOut = false;
+
+          const COMMAND_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes per command
+          const timeoutId = setTimeout(() => {
+            commandTimedOut = true;
+            try {
+              if (typeof stream.close === 'function') {
+                stream.close();
+              } else if (typeof stream.destroy === 'function') {
+                stream.destroy();
+              }
+            } catch (_) {}
+          }, COMMAND_TIMEOUT_MS);
 
           stream.on('data', (data: Buffer) => {
             output += data.toString('utf8');
@@ -172,28 +210,44 @@ serve(async (req) => {
           });
 
           stream.on('close', (code: number) => {
+            clearTimeout(timeoutId);
+            if (commandTimedOut) {
+              reject(new Error(`Command timed out after ${COMMAND_TIMEOUT_MS / 60000} minutes`));
+              return;
+            }
             const fullOutput = output + (errorOutput ? '\n[STDERR]\n' + errorOutput : '');
             resolve(fullOutput || `Command executed with exit code ${code}`);
+          });
+
+          stream.on('error', (streamErr: Error) => {
+            clearTimeout(timeoutId);
+            reject(streamErr);
           });
         });
       });
 
       let attempts = 0;
-      const maxAttempts = 2;
+      const maxAttempts = 3;
 
       while (attempts < maxAttempts) {
         attempts++;
         try {
           if (!sshConnected) {
-            await connectSSH();
+            await connectSSH(attempts > 1);
           }
           return await runCommand();
         } catch (err) {
           sshConnected = false;
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          const isRecoverable = /ECONNRESET|ENOTCONN|EPIPE|Not connected|Socket closed/i.test(errorMessage);
+          if (isRecoverable) {
+            console.warn(`SSH command attempt ${attempts} failed (${errorMessage}). Reconnecting...`);
+            resetSSHClient();
+          }
           if (attempts >= maxAttempts) {
             throw err;
           }
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await new Promise((resolve) => setTimeout(resolve, 750));
         }
       }
 
@@ -557,12 +611,43 @@ ${filesContext}`;
           let continueLoop = true;
           let loopCount = 0;
           let lastIterTs = Date.now();
+          let lastCommandTs = Date.now();
+          let idleReminderIssued = false;
+          let testsReminderIssued = false;
+          let testsAttempted = false;
+          const sessionStartTs = Date.now();
           while (continueLoop) {
             loopCount++;
             const nowTs = Date.now();
             const sincePrev = nowTs - lastIterTs;
             lastIterTs = nowTs;
             console.log(`AI Loop iteration: ${loopCount} (Δ ${sincePrev} ms)`);
+            const idleDuration = Date.now() - lastCommandTs;
+            if (!idleReminderIssued && idleDuration > 3 * 60 * 1000) {
+              const reminder = '⏱️ Напоминание: держи SSH-сессию активной. Если нужно время на анализ — запусти короткую команду (например, `ls`) и возвращайся к написанию pytest.';
+              sendMessage('chat', {
+                role: 'system',
+                content: reminder
+              });
+              await saveMessage('system', reminder);
+              pushToHistory(`SYSTEM: ${truncateForMemory(reminder)}`);
+              idleReminderIssued = true;
+            }
+
+            if (!testsAttempted && !testsReminderIssued) {
+              const elapsedSinceStart = Date.now() - sessionStartTs;
+              if (loopCount >= 6 || elapsedSinceStart > 5 * 60 * 1000) {
+                const reminder = '🧪 Фокус: цель QA — написать и запустить pytest для проверки кода. Перейди к подготовке тестов и их запуску при первой возможности.';
+                sendMessage('chat', {
+                  role: 'system',
+                  content: reminder
+                });
+                await saveMessage('system', reminder);
+                pushToHistory(`SYSTEM: ${truncateForMemory(reminder)}`);
+                testsReminderIssued = true;
+              }
+            }
+
             // Build conversation input
             const conversationInput = conversationHistory.length > 0
               ? conversationHistory.join('\n\n') + '\n\nПродолжай работу.'
@@ -745,17 +830,24 @@ ${filesContext}`;
 
                 // Add command result to conversation
                 pushToHistory(`SYSTEM: Command executed successfully.\nOutput:\n${truncateForMemory(output)}`);
+                lastCommandTs = Date.now();
+                idleReminderIssued = false;
+                if (command.includes('pytest')) {
+                  testsAttempted = true;
+                }
 
               } catch (error) {
                 const errorMsg = `Error executing command: ${error instanceof Error ? error.message : String(error)}`;
-                
-                sendMessage('chat', { 
-                  role: 'system', 
-                  content: `❌ Ошибка: ${errorMsg}` 
+
+                sendMessage('chat', {
+                  role: 'system',
+                  content: `❌ Ошибка: ${errorMsg}`
                 });
                 await saveMessage('system', `❌ Ошибка: ${errorMsg}`);
 
                 pushToHistory(`SYSTEM: Command failed.\nError: ${truncateForMemory(errorMsg)}`);
+                lastCommandTs = Date.now();
+                idleReminderIssued = false;
               }
             } else {
               // AI is thinking/explaining, continue loop
@@ -777,7 +869,7 @@ ${filesContext}`;
           await saveMessage('system', '🧹 Очистка рабочей директории...');
           await execSSHCommand(`rm -rf ${workspace}`);
 
-          sshClient.end();
+          disposeSSHClient();
           stopHeartbeat();
           controller.close();
 
@@ -792,7 +884,7 @@ ${filesContext}`;
             await execSSHCommand(`rm -rf ${workspace}`);
           } catch {}
           
-          sshClient.end();
+          disposeSSHClient();
           stopHeartbeat();
           controller.close();
         }
