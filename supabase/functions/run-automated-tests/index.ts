@@ -258,28 +258,66 @@ serve(async (req) => {
         startKeepAlive();
 
         try {
-          // Create new run
-          const { data: testRun, error: runError } = await supabase
-            .from("test_runs")
-            .insert({
-              user_id: user.id,
-              task_id: taskId,
-              repo,
-              branch,
-              commit_sha: commitSha,
-              startup_commands: startupCommands,
-              changed_files: changedFiles,
-              status: "running",
-            })
-            .select()
-            .single();
+          // Check for existing running/failed run for this task to resume
+          let testRun = null;
+          let isResuming = false;
 
-          if (runError) throw runError;
-          runId = testRun.id;
+          if (taskId) {
+            const { data: existingRun } = await supabase
+              .from("test_runs")
+              .select("*")
+              .eq("task_id", taskId)
+              .eq("commit_sha", commitSha)
+              .in("status", ["running", "failed"])
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+
+            if (existingRun) {
+              // Resume existing run
+              testRun = existingRun;
+              isResuming = true;
+              runId = existingRun.id;
+
+              // Update status back to running
+              await supabase
+                .from("test_runs")
+                .update({ status: "running", updated_at: new Date().toISOString() })
+                .eq("id", runId);
+
+              sendMessage("run_started", { run_id: runId });
+              sendMessage("chat", {
+                role: "system",
+                content: `🔄 Продолжение прерванного запуска (ID: ${runId.slice(0, 8)}...)`,
+              });
+              await saveMessage("system", `🔄 Продолжение прерванного запуска (ID: ${runId.slice(0, 8)}...)`);
+            }
+          }
+
+          // Create new run if not resuming
+          if (!isResuming) {
+            const { data: newRun, error: runError } = await supabase
+              .from("test_runs")
+              .insert({
+                user_id: user.id,
+                task_id: taskId,
+                repo,
+                branch,
+                commit_sha: commitSha,
+                startup_commands: startupCommands,
+                changed_files: changedFiles,
+                status: "running",
+              })
+              .select()
+              .single();
+
+            if (runError) throw runError;
+            testRun = newRun;
+            runId = newRun.id;
+            sendMessage("run_started", { run_id: runId });
+          }
 
           currentRunId = runId; // Track for shutdown handler
-          sendMessage("run_started", { run_id: runId });
-
           const saveMessage = async (role: string, content: string) => {
             if (runId) {
               await supabase.from("test_run_messages").insert({
