@@ -231,16 +231,20 @@ serve(async (req) => {
 
         // Keep-alive to prevent platform from killing the function
         let keepAliveId: number | undefined;
+        let keepAliveStopped = false;
         const startKeepAlive = () => {
           keepAliveId = setInterval(() => {
+            if (keepAliveStopped) return;
             try {
               controller.enqueue(encoder.encode(`:keepalive ${Date.now()}\n\n`));
             } catch (e) {
-              console.error("Keep-alive send failed:", e);
+              // Stream already closed, stop trying to send
+              stopKeepAlive();
             }
           }, 20000) as unknown as number; // Every 20 seconds
         };
         const stopKeepAlive = () => {
+          keepAliveStopped = true;
           if (keepAliveId !== undefined) {
             clearInterval(keepAliveId as unknown as number);
             keepAliveId = undefined;
