@@ -82,20 +82,78 @@ serve(async (req) => {
       }
     });
 
-    // Create SSH client once
+    // Create SSH client once with auto-reconnect support
     const sshClient = new Client();
     let sshConnected = false;
+    let sshConnecting: Promise<void> | null = null;
+    const sshConfig = {
+      host: SSH_HOST,
+      port: 22,
+      username: SSH_USER,
+      password: SSH_PASSWORD,
+      keepaliveInterval: 5000,
+      keepaliveCountMax: 86400,
+    } as const;
+
+    const connectSSH = async () => {
+      if (sshConnected) return;
+      if (sshConnecting) {
+        return sshConnecting;
+      }
+
+      sshConnecting = new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          sshClient.removeListener('ready', handleReady);
+          sshClient.removeListener('error', handleError);
+        };
+
+        const handleReady = () => {
+          sshConnected = true;
+          sshConnecting = null;
+          cleanup();
+          resolve();
+        };
+
+        const handleError = (err: Error) => {
+          sshConnected = false;
+          sshConnecting = null;
+          cleanup();
+          reject(err);
+        };
+
+        sshClient.on('ready', handleReady);
+        sshClient.on('error', handleError);
+
+        try {
+          sshClient.connect({ ...sshConfig });
+        } catch (err) {
+          cleanup();
+          sshConnecting = null;
+          reject(err as Error);
+        }
+      });
+
+      return sshConnecting;
+    };
+
+    sshClient.on('close', () => {
+      sshConnected = false;
+    });
+
+    sshClient.on('end', () => {
+      sshConnected = false;
+    });
+
+    sshClient.on('error', () => {
+      sshConnected = false;
+    });
+
     const workspaceId = `test_${Date.now()}`;
     const workspace = `/tmp/${workspaceId}`;
 
     // Helper to execute SSH commands with UTF-8 env
-    const execSSHCommand = (command: string): Promise<string> => {
-      return new Promise((resolve, reject) => {
-        if (!sshConnected) {
-          reject(new Error('SSH not connected'));
-          return;
-        }
-
+    const execSSHCommand = async (command: string): Promise<string> => {
+      const runCommand = () => new Promise<string>((resolve, reject) => {
         sshClient.exec(command, { env: { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } }, (err: Error | undefined, stream: any) => {
           if (err) {
             reject(err);
@@ -119,28 +177,31 @@ serve(async (req) => {
           });
         });
       });
+
+      let attempts = 0;
+      const maxAttempts = 2;
+
+      while (attempts < maxAttempts) {
+        attempts++;
+        try {
+          if (!sshConnected) {
+            await connectSSH();
+          }
+          return await runCommand();
+        } catch (err) {
+          sshConnected = false;
+          if (attempts >= maxAttempts) {
+            throw err;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+
+      throw new Error('Failed to execute SSH command');
     };
 
     // Connect SSH
-    await new Promise<void>((resolve, reject) => {
-      sshClient.on('ready', () => {
-        sshConnected = true;
-        resolve();
-      });
-
-      sshClient.on('error', (err: Error) => {
-        reject(err);
-      });
-
-      sshClient.connect({
-        host: SSH_HOST,
-        port: 22,
-        username: SSH_USER,
-        password: SSH_PASSWORD,
-        keepaliveInterval: 5000,
-        keepaliveCountMax: 86400,
-      });
-    });
+    await connectSSH();
 
     // Create streaming response
     const encoder = new TextEncoder();
@@ -457,6 +518,17 @@ ${filesContext}`;
 
           // AI conversation loop with gpt-5-codex
           const conversationHistory: string[] = [];
+          const MAX_HISTORY_ITEMS = 24;
+          const truncateForMemory = (text: string, limit = 4000) => {
+            if (text.length <= limit) return text;
+            return `${text.slice(0, Math.floor(limit * 0.7))}\n... [output truncated] ...\n${text.slice(-Math.floor(limit * 0.2))}`;
+          };
+          const pushToHistory = (entry: string) => {
+            conversationHistory.push(entry);
+            if (conversationHistory.length > MAX_HISTORY_ITEMS) {
+              conversationHistory.splice(0, conversationHistory.length - MAX_HISTORY_ITEMS);
+            }
+          };
 
           // If resuming, load previous messages into conversation history
           if (isResuming && runId) {
@@ -469,9 +541,9 @@ ${filesContext}`;
             if (previousMessages && previousMessages.length > 0) {
               for (const msg of previousMessages) {
                 if (msg.role === 'assistant') {
-                  conversationHistory.push(`AI: ${msg.content}`);
+                  pushToHistory(`AI: ${truncateForMemory(msg.content)}`);
                 } else if (msg.role === 'system' && msg.content.includes('Результат команды:')) {
-                  conversationHistory.push(`SYSTEM: ${msg.content}`);
+                  pushToHistory(`SYSTEM: ${truncateForMemory(msg.content)}`);
                 }
               }
               sendMessage('chat', { 
@@ -602,7 +674,7 @@ ${filesContext}`;
             console.log('Parsed AI response:', responseText);
 
             // Add AI response to conversation
-            conversationHistory.push(`AI: ${responseText}`);
+            pushToHistory(`AI: ${truncateForMemory(responseText)}`);
 
             // Display AI message
             sendMessage('chat', { 
@@ -647,7 +719,7 @@ ${filesContext}`;
                   role: 'system', 
                   content: `❌ Ошибка: ${errorMsg}` 
                 });
-                conversationHistory.push(`SYSTEM: ${errorMsg}`);
+                pushToHistory(`SYSTEM: ${truncateForMemory(errorMsg)}`);
                 continue;
               }
 
@@ -672,7 +744,7 @@ ${filesContext}`;
                 await saveMessage('system', resultMsg);
 
                 // Add command result to conversation
-                conversationHistory.push(`SYSTEM: Command executed successfully.\nOutput:\n${output}`);
+                pushToHistory(`SYSTEM: Command executed successfully.\nOutput:\n${truncateForMemory(output)}`);
 
               } catch (error) {
                 const errorMsg = `Error executing command: ${error instanceof Error ? error.message : String(error)}`;
@@ -683,11 +755,11 @@ ${filesContext}`;
                 });
                 await saveMessage('system', `❌ Ошибка: ${errorMsg}`);
 
-                conversationHistory.push(`SYSTEM: Command failed.\nError: ${errorMsg}`);
+                pushToHistory(`SYSTEM: Command failed.\nError: ${truncateForMemory(errorMsg)}`);
               }
             } else {
               // AI is thinking/explaining, continue loop
-              conversationHistory.push(`AI is analyzing...`);
+              pushToHistory('AI is analyzing...');
             }
           }
 
