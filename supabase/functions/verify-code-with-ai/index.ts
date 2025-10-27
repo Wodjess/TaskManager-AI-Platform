@@ -128,19 +128,28 @@ Respond with a JSON object in this format:
   "issues": ["list of any issues found, or empty array if none"]
 }`;
 
-    console.log('Sending verification request to OpenAI using gpt-5-codex...');
+    console.log('Sending verification request to OpenAI using gpt-5...');
 
-    const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
+    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5-codex',
-        instructions: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified.',
-        input: prompt,
-        max_output_tokens: 2000
+        model: 'gpt-5-2025-08-07',
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object.'
+          },
+          {
+            role: 'user',
+            content: prompt
+          }
+        ],
+        response_format: { type: 'json_object' },
+        max_completion_tokens: 4000
       }),
     });
 
@@ -154,35 +163,31 @@ Respond with a JSON object in this format:
     }
 
     const openaiData = await openaiResponse.json();
-    console.log('OpenAI raw response:', JSON.stringify(openaiData));
+    console.log('OpenAI response status:', openaiData.choices?.[0]?.finish_reason);
     
-    // Extract reasoning summary from gpt-5-codex response
-    const reasoningOutput = openaiData.output?.find((item: any) => item.type === 'reasoning');
-    
-    // Parse response from gpt-5-codex (Responses API format)
+    // Parse response from Chat Completions API
     let aiResponse;
     try {
-      // gpt-5-codex uses the Responses API format with output_text type
-      if (openaiData.output && Array.isArray(openaiData.output)) {
-        const messageOutput = openaiData.output.find((item: any) => item.type === 'message');
-        if (messageOutput && messageOutput.content && Array.isArray(messageOutput.content)) {
-          const textContent = messageOutput.content.find((c: any) => c.type === 'output_text');
-          if (textContent && textContent.text) {
-            // Remove markdown code blocks if present
-            let jsonText = textContent.text.trim();
-            if (jsonText.startsWith('```json')) {
-              jsonText = jsonText.replace(/^```json\n/, '').replace(/\n```$/, '');
-            } else if (jsonText.startsWith('```')) {
-              jsonText = jsonText.replace(/^```\n/, '').replace(/\n```$/, '');
-            }
-            aiResponse = JSON.parse(jsonText);
-          }
-        }
+      const messageContent = openaiData.choices?.[0]?.message?.content;
+      if (!messageContent) {
+        console.error('No message content in response:', JSON.stringify(openaiData));
+        throw new Error('No content in OpenAI response');
       }
       
-      if (!aiResponse) {
-        console.error('Failed to extract response. Full output:', JSON.stringify(openaiData.output));
-        throw new Error('Invalid response format from OpenAI');
+      aiResponse = JSON.parse(messageContent);
+      
+      // Validate required fields
+      if (typeof aiResponse.passed !== 'boolean') {
+        throw new Error('Missing or invalid "passed" field');
+      }
+      if (typeof aiResponse.confidence !== 'number') {
+        throw new Error('Missing or invalid "confidence" field');
+      }
+      if (typeof aiResponse.feedback !== 'string') {
+        throw new Error('Missing or invalid "feedback" field');
+      }
+      if (!Array.isArray(aiResponse.issues)) {
+        aiResponse.issues = [];
       }
     } catch (parseError) {
       console.error('Error parsing OpenAI response:', parseError);
@@ -223,7 +228,6 @@ Respond with a JSON object in this format:
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          ai_reasoning_summary: reasoningOutput,
           ai_verification_context: prompt,
           ai_full_response: openaiData,
           verification_history: updatedHistory,
