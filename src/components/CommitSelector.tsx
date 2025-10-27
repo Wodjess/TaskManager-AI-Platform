@@ -404,7 +404,7 @@ const CommitSelector = ({
 
       {/* Verification Dialog */}
       <Dialog open={showVerificationDialog} onOpenChange={setShowVerificationDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[80vw] max-w-none">
           <DialogHeader>
             <DialogTitle>
               {isVerifying ? 'Проверка кода...' : verificationResult?.passed ? 'Проверка пройдена!' : 'Проверка не пройдена'}
