@@ -141,7 +141,7 @@ Respond with a JSON object in this format:
         messages: [
           {
             role: 'system',
-            content: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object.'
+            content: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object. Be concise in your feedback.'
           },
           {
             role: 'user',
@@ -149,7 +149,7 @@ Respond with a JSON object in this format:
           }
         ],
         response_format: { type: 'json_object' },
-        max_completion_tokens: 4000
+        max_completion_tokens: 8000
       }),
     });
 
@@ -164,11 +164,27 @@ Respond with a JSON object in this format:
 
     const openaiData = await openaiResponse.json();
     console.log('OpenAI response status:', openaiData.choices?.[0]?.finish_reason);
+    console.log('Token usage:', JSON.stringify(openaiData.usage));
     
     // Parse response from Chat Completions API
     let aiResponse;
     try {
       const messageContent = openaiData.choices?.[0]?.message?.content;
+      const finishReason = openaiData.choices?.[0]?.finish_reason;
+      
+      // Handle case where model ran out of tokens
+      if (finishReason === 'length' && !messageContent) {
+        console.error('Model hit token limit without producing output');
+        return new Response(
+          JSON.stringify({ 
+            error: 'AI verification timeout', 
+            details: 'The code review took too long. Try with a smaller commit or simpler changes.',
+            rawResponse: openaiData 
+          }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      
       if (!messageContent) {
         console.error('No message content in response:', JSON.stringify(openaiData));
         throw new Error('No content in OpenAI response');
