@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
+import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
@@ -34,6 +35,7 @@ interface Task {
 
 const Tasks = () => {
   const { user } = useAuth();
+  const { isAdmin } = useUserRole();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const [userProfile, setUserProfile] = useState<{ username: string } | null>(null);
@@ -167,6 +169,7 @@ const Tasks = () => {
               onStatusChange={handleStatusChange}
               currentUsername={userProfile?.username || 'user'}
               currentUserId={user?.id || ''}
+              isAdmin={isAdmin}
             />
           ))}
         </div>
