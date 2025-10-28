@@ -231,6 +231,7 @@ Respond with a JSON object in this format:
         commit_message: commitData.commit.message,
         commit_author: commitData.commit.author.name,
         files_changed: files.length,
+        changes_diff: changesDescription,
         result: aiResponse
       };
       
