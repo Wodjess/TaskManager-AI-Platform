@@ -1011,6 +1011,7 @@ const AdminPanel = () => {
                       task={task} 
                       showAssignee={true}
                       isAdmin={true}
+                      onStatusChange={handleStatusChange}
                       onEditTask={(task) => {
                         setEditingTask(task);
                         setEditTaskCanvas({ 
