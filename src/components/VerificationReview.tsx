@@ -116,11 +116,36 @@ export const VerificationReview = () => {
       return;
     }
 
-    // Initialize messages with context
+    // Build context with all commits from verification history
+    let contextContent = `Описание задачи:\n${task.description || 'Не указано'}\n\n`;
+    
+    if (task.verification_history && Array.isArray(task.verification_history) && task.verification_history.length > 0) {
+      contextContent += `История проверок (всего попыток: ${task.verification_history.length}):\n\n`;
+      task.verification_history.forEach((attempt: any, index: number) => {
+        contextContent += `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n`;
+        contextContent += `• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n`;
+        contextContent += `• Автор: ${attempt.commit_author}\n`;
+        contextContent += `• Файлов изменено: ${attempt.files_changed}\n`;
+        contextContent += `• Результат: ${attempt.result.passed ? '✅ ПРИНЯТО' : '❌ ОТКЛОНЕНО'} (Уверенность: ${attempt.result.confidence}%)\n`;
+        contextContent += `• Обратная связь: ${attempt.result.feedback}\n`;
+        if (attempt.result.issues && attempt.result.issues.length > 0) {
+          contextContent += `• Проблемы:\n`;
+          attempt.result.issues.forEach((issue: string) => {
+            contextContent += `  - ${issue}\n`;
+          });
+        }
+        contextContent += '\n';
+      });
+    } else {
+      // Use old context format if no history
+      contextContent = task.ai_verification_context;
+    }
+
+    // Initialize messages with enhanced context
     const initialMessages: Message[] = [
       {
         role: 'context',
-        content: task.ai_verification_context,
+        content: contextContent,
       },
     ];
 
