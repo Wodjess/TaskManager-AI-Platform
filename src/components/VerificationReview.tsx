@@ -280,7 +280,7 @@ export const VerificationReview = () => {
 
       {/* Chat Dialog */}
       <Dialog open={showChatDialog} onOpenChange={(open) => !open && handleCloseChatDialog()}>
-        <DialogContent className="max-w-4xl max-h-[80vh] flex flex-col">
+        <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col">
           <DialogHeader>
             <DialogTitle>{selectedTask?.title}</DialogTitle>
           </DialogHeader>
