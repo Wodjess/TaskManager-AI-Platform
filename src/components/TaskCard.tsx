@@ -169,6 +169,17 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
             
             {isAdmin && (
               <div className="flex gap-1">
+                {task.status !== 'completed' && onStatusChange && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onStatusChange(task.id, 'completed')}
+                    className="shrink-0"
+                    title="Завершить задачу досрочно"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                  </Button>
+                )}
                 {onEditTask && (
                   <Button
                     size="sm"
