@@ -6,8 +6,9 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Send, CheckCircle2, XCircle } from 'lucide-react';
+import { Send, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useUserRole } from '@/hooks/useUserRole';
 
 interface User {
   id: string;
@@ -42,6 +43,7 @@ export const VerificationReview = () => {
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
+  const { isAdmin } = useUserRole();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -219,6 +221,47 @@ export const VerificationReview = () => {
     setInputMessage('');
   };
 
+  const clearVerificationHistory = async () => {
+    if (!isAdmin || !selectedTask) return;
+
+    try {
+      const { error } = await supabase
+        .from('tasks')
+        .update({
+          verification_history: [],
+          ai_verification_context: null,
+          ai_reasoning_summary: null,
+          ai_full_response: null,
+          last_ai_verification_at: null,
+          last_ai_verification_by: null,
+        })
+        .eq('id', selectedTask.id);
+
+      if (error) throw error;
+
+      toast({
+        title: 'Успешно',
+        description: 'История верификации очищена',
+      });
+
+      // Update the task in local state
+      setTasks(prev => prev.map(t => 
+        t.id === selectedTask.id 
+          ? { ...t, verification_history: [], ai_verification_context: null }
+          : t
+      ));
+      
+      handleCloseChatDialog();
+    } catch (error) {
+      console.error('Error clearing verification history:', error);
+      toast({
+        title: 'Ошибка',
+        description: 'Не удалось очистить историю верификации',
+        variant: 'destructive',
+      });
+    }
+  };
+
   return (
     <div className="space-y-6">
       {isLoading ? (
@@ -295,7 +338,20 @@ export const VerificationReview = () => {
       <Dialog open={showChatDialog} onOpenChange={(open) => !open && handleCloseChatDialog()}>
         <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col">
           <DialogHeader>
-            <DialogTitle>{selectedTask?.title}</DialogTitle>
+            <div className="flex items-center justify-between">
+              <DialogTitle>{selectedTask?.title}</DialogTitle>
+              {isAdmin && selectedTask?.verification_history && selectedTask.verification_history.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearVerificationHistory}
+                  className="text-destructive hover:text-destructive"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Очистить историю
+                </Button>
+              )}
+            </div>
           </DialogHeader>
           
           <div className="flex-1 overflow-y-auto pr-4 min-h-0">
