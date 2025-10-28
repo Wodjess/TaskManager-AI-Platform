@@ -127,10 +127,16 @@ export const VerificationReview = () => {
     // Add each verification attempt as separate context + assistant messages
     if (task.verification_history && Array.isArray(task.verification_history) && task.verification_history.length > 0) {
       task.verification_history.forEach((attempt: any, index: number) => {
-        // Add commit context
+        // Add commit context with diff
+        let commitContext = `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n• Автор: ${attempt.commit_author}\n• Файлов изменено: ${attempt.files_changed}`;
+        
+        if (attempt.changes_diff) {
+          commitContext += `\n\nИзменения в коде:\n${attempt.changes_diff}`;
+        }
+        
         initialMessages.push({
           role: 'context',
-          content: `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n• Автор: ${attempt.commit_author}\n• Файлов изменено: ${attempt.files_changed}`,
+          content: commitContext,
         });
         
         // Add verification result
@@ -312,7 +318,26 @@ export const VerificationReview = () => {
                         <div className="text-xs font-medium text-muted-foreground mb-2">
                           Контекст проверки
                         </div>
-                        <div className="whitespace-pre-wrap text-sm">{message.content}</div>
+                        <div className="text-sm">
+                          {message.content.split('\n\nИзменения в коде:\n').map((part, idx) => {
+                            if (idx === 0) {
+                              // First part - commit info
+                              return <div key={idx} className="whitespace-pre-wrap mb-2">{part}</div>;
+                            } else {
+                              // Second part - diff code
+                              return (
+                                <div key={idx} className="mt-3">
+                                  <div className="text-xs font-medium text-muted-foreground mb-2">
+                                    Изменения в коде:
+                                  </div>
+                                  <div className="bg-background p-3 rounded border border-border overflow-x-auto">
+                                    <pre className="text-xs font-mono whitespace-pre">{part}</pre>
+                                  </div>
+                                </div>
+                              );
+                            }
+                          })}
+                        </div>
                       </div>
                     ) : message.role === 'user' ? (
                       <div className="p-4 rounded-lg bg-primary/10 ml-8">
