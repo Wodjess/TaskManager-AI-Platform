@@ -28,6 +28,8 @@ interface Task {
   };
   last_ai_verification_at?: string | null;
   last_ai_verification_by?: string | null;
+  verification_history?: any[];
+  ai_verification_context?: string | null;
 }
 
 const Tasks = () => {

@@ -6,6 +6,7 @@ import TaskDescription from './TaskDescription';
 import TaskCanvas from './TaskCanvas';
 import { useState } from 'react';
 import CommitSelector from './CommitSelector';
+import { TaskVerificationChat } from './TaskVerificationChat';
 
 interface Task {
   id: string;
@@ -24,6 +25,8 @@ interface Task {
   };
   last_ai_verification_at?: string | null;
   last_ai_verification_by?: string | null;
+  verification_history?: any[];
+  ai_verification_context?: string | null;
 }
 
 interface TaskCardProps {
@@ -238,13 +241,16 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
                 </Button>
               )}
               {task.status === 'in_progress' && (
-                <Button
-                  size="sm"
-                  onClick={handleCompleteClick}
-                  className="whitespace-nowrap"
-                >
-                  Завершить
-                </Button>
+                <>
+                  <TaskVerificationChat task={task} />
+                  <Button
+                    size="sm"
+                    onClick={handleCompleteClick}
+                    className="whitespace-nowrap"
+                  >
+                    Завершить
+                  </Button>
+                </>
               )}
             </div>
           )}
