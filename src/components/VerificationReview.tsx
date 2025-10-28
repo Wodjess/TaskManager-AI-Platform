@@ -116,42 +116,24 @@ export const VerificationReview = () => {
       return;
     }
 
-    // Build context with all commits from verification history
-    let contextContent = `Описание задачи:\n${task.description || 'Не указано'}\n\n`;
-    
-    if (task.verification_history && Array.isArray(task.verification_history) && task.verification_history.length > 0) {
-      contextContent += `История проверок (всего попыток: ${task.verification_history.length}):\n\n`;
-      task.verification_history.forEach((attempt: any, index: number) => {
-        contextContent += `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n`;
-        contextContent += `• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n`;
-        contextContent += `• Автор: ${attempt.commit_author}\n`;
-        contextContent += `• Файлов изменено: ${attempt.files_changed}\n`;
-        contextContent += `• Результат: ${attempt.result.passed ? '✅ ПРИНЯТО' : '❌ ОТКЛОНЕНО'} (Уверенность: ${attempt.result.confidence}%)\n`;
-        contextContent += `• Обратная связь: ${attempt.result.feedback}\n`;
-        if (attempt.result.issues && attempt.result.issues.length > 0) {
-          contextContent += `• Проблемы:\n`;
-          attempt.result.issues.forEach((issue: string) => {
-            contextContent += `  - ${issue}\n`;
-          });
-        }
-        contextContent += '\n';
-      });
-    } else {
-      // Use old context format if no history
-      contextContent = task.ai_verification_context;
-    }
-
-    // Initialize messages with enhanced context
+    // Initialize messages with task description context
     const initialMessages: Message[] = [
       {
         role: 'context',
-        content: contextContent,
+        content: `Описание задачи:\n${task.description || 'Не указано'}`,
       },
     ];
 
-    // Add all verification history as assistant messages
-    if (task.verification_history && Array.isArray(task.verification_history)) {
-      task.verification_history.forEach((attempt: any) => {
+    // Add each verification attempt as separate context + assistant messages
+    if (task.verification_history && Array.isArray(task.verification_history) && task.verification_history.length > 0) {
+      task.verification_history.forEach((attempt: any, index: number) => {
+        // Add commit context
+        initialMessages.push({
+          role: 'context',
+          content: `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n• Автор: ${attempt.commit_author}\n• Файлов изменено: ${attempt.files_changed}`,
+        });
+        
+        // Add verification result
         initialMessages.push({
           role: 'assistant',
           content: JSON.stringify(attempt.result),
