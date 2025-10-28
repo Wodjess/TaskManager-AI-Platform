@@ -126,11 +126,10 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     <>
       <Button
         variant="outline"
-        size="sm"
+        size="icon"
         onClick={handleOpen}
       >
-        <MessageSquare className="h-4 w-4 mr-2" />
-        Проверка кода
+        <MessageSquare className="h-4 w-4" />
       </Button>
 
       <Dialog open={showDialog} onOpenChange={(open) => !open && handleClose()}>
