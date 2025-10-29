@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,10 +7,9 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, LogOut } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import AdminLayout from '@/components/AdminLayout';
 import {
   Table,
   TableBody,
@@ -69,9 +68,15 @@ interface TaskStats {
 }
 
 const AdminKPI = () => {
-  const { user, loading: authLoading } = useAuth();
+  const navigate = useNavigate();
+  const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole();
   const { toast } = useToast();
+  
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/auth');
+  };
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
     total: 0,
@@ -791,8 +796,23 @@ const AdminKPI = () => {
   }
 
   return (
-    <AdminLayout>
-      <div className="space-y-6">
+    <div className="min-h-screen bg-background">
+      <header className="border-b bg-card">
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <User className="w-6 h-6" />
+              <span className="font-semibold">SwiftTask</span>
+            </div>
+            <Button variant="outline" onClick={handleSignOut}>
+              <LogOut className="w-4 h-4 mr-2" />
+              Выйти
+            </Button>
+          </div>
+        </div>
+      </header>
+      <main className="container mx-auto px-4 py-8">
+        <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
               <h1 className="font-bold text-4xl text-slate-100">KPI и оценка задач</h1>
@@ -1572,7 +1592,8 @@ const AdminKPI = () => {
           </div>
         </DialogContent>
       </Dialog>
-    </AdminLayout>
+      </main>
+    </div>
   );
 };
 

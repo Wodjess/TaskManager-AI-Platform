@@ -1,18 +1,25 @@
 import { useState, useEffect } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import AdminPanel from '@/components/AdminPanel';
-import AdminLayout from '@/components/AdminLayout';
 import UserLayout from '@/components/UserLayout';
 import Tasks from './Tasks';
+import { LogOut, User } from 'lucide-react';
 
 const Index = () => {
   console.log('Index component rendering...');
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole();
   const [profile, setProfile] = useState<any>(null);
+  const navigate = useNavigate();
+  
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/auth');
+  };
 
   console.log('Auth state:', {
     user: !!user,
@@ -62,9 +69,25 @@ const Index = () => {
 
   if (isAdmin) {
     return (
-      <AdminLayout username={profile?.username}>
-        <AdminPanel />
-      </AdminLayout>
+      <div className="min-h-screen bg-background">
+        <header className="border-b bg-card">
+          <div className="container mx-auto px-4 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <User className="w-6 h-6" />
+                <span className="font-semibold">SwiftTask</span>
+              </div>
+              <Button variant="outline" onClick={handleSignOut}>
+                <LogOut className="w-4 h-4 mr-2" />
+                Выйти
+              </Button>
+            </div>
+          </div>
+        </header>
+        <main className="container mx-auto px-4 py-8">
+          <AdminPanel />
+        </main>
+      </div>
     );
   }
 
