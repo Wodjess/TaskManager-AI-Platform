@@ -27,6 +27,7 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
   
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+  const remoteAudioRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const channelRef = useRef<any>(null);
 
@@ -98,9 +99,9 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
         }));
         setParticipants(participantsList);
 
-        // Create peer connections for existing participants
+        // Create peer connections for existing participants (always create offer for existing)
         participantsList.forEach(participant => {
-          createPeerConnection(participant.userId, participant.username);
+          createPeerConnection(participant.userId, participant.username, true);
         });
       }
     }
@@ -128,20 +129,26 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
             .eq('user_id', newUserId)
             .single();
 
-          if (profile) {
-            const newParticipant = {
-              userId: newUserId,
-              username: profile.username || 'User',
-            };
-            
-            setParticipants(prev => [...prev, newParticipant]);
-            createPeerConnection(newUserId, profile.username);
-
-            toast({
-              title: 'Участник присоединился',
-              description: `${profile.username} присоединился к звонку`,
-            });
+        if (profile) {
+          const newParticipant = {
+            userId: newUserId,
+            username: profile.username || 'User',
+          };
+          
+          setParticipants(prev => [...prev, newParticipant]);
+          
+          // Only create offer if current user's ID is less than new user's ID (to avoid double offers)
+          if (currentUserId < newUserId) {
+            createPeerConnection(newUserId, profile.username, true);
+          } else {
+            createPeerConnection(newUserId, profile.username, false);
           }
+
+          toast({
+            title: 'Участник присоединился',
+            description: `${profile.username} присоединился к звонку`,
+          });
+        }
         }
       )
       .on(
@@ -157,13 +164,21 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
             const leftUserId = payload.new.user_id;
             setParticipants(prev => prev.filter(p => p.userId !== leftUserId));
             
-            // Close peer connection
+            // Close peer connection and audio
             const pc = peerConnectionsRef.current.get(leftUserId);
             if (pc) {
               pc.close();
               peerConnectionsRef.current.delete(leftUserId);
-              remoteStreamsRef.current.delete(leftUserId);
             }
+            
+            const audioEl = remoteAudioRef.current.get(leftUserId);
+            if (audioEl) {
+              audioEl.srcObject = null;
+              audioEl.remove();
+              remoteAudioRef.current.delete(leftUserId);
+            }
+            
+            remoteStreamsRef.current.delete(leftUserId);
           }
         }
       )
@@ -195,6 +210,11 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
           try {
             switch (signal_type) {
               case 'offer':
+                if (pc.signalingState === 'stable' || pc.signalingState === 'have-local-offer') {
+                  // Ignore offer if we already have a connection or sent an offer
+                  console.log('Ignoring offer, connection already established');
+                  break;
+                }
                 await pc.setRemoteDescription(new RTCSessionDescription(signal_data));
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
@@ -208,11 +228,15 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
                 break;
 
               case 'answer':
-                await pc.setRemoteDescription(new RTCSessionDescription(signal_data));
+                if (pc.signalingState === 'have-local-offer') {
+                  await pc.setRemoteDescription(new RTCSessionDescription(signal_data));
+                }
                 break;
 
               case 'ice-candidate':
-                await pc.addIceCandidate(new RTCIceCandidate(signal_data));
+                if (pc.remoteDescription) {
+                  await pc.addIceCandidate(new RTCIceCandidate(signal_data));
+                }
                 break;
             }
           } catch (error) {
@@ -223,7 +247,7 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
       .subscribe();
   };
 
-  const createPeerConnection = async (userId: string, username: string) => {
+  const createPeerConnection = async (userId: string, username: string, shouldOffer: boolean = true) => {
     if (peerConnectionsRef.current.has(userId)) return;
 
     const configuration = {
@@ -243,10 +267,22 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
       });
     }
 
-    // Handle remote stream
+    // Handle remote stream with audio element
     pc.ontrack = (event) => {
+      console.log('Received remote track from:', username);
       const [remoteStream] = event.streams;
       remoteStreamsRef.current.set(userId, remoteStream);
+      
+      // Create or update audio element for this participant
+      let audioEl = remoteAudioRef.current.get(userId);
+      if (!audioEl) {
+        audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        document.body.appendChild(audioEl);
+        remoteAudioRef.current.set(userId, audioEl);
+      }
+      audioEl.srcObject = remoteStream;
+      
       // Trigger re-render
       setParticipants(prev => [...prev]);
     };
@@ -263,16 +299,18 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
       }
     };
 
-    // Create and send offer
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    
-    await supabase.from('group_call_signals').insert([{
-      call_id: callId,
-      sender_id: currentUserId,
-      signal_type: 'offer',
-      signal_data: offer as any,
-    }]);
+    // Only create offer if we should (to avoid both peers sending offers)
+    if (shouldOffer) {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      
+      await supabase.from('group_call_signals').insert([{
+        call_id: callId,
+        sender_id: currentUserId,
+        signal_type: 'offer',
+        signal_data: offer as any,
+      }]);
+    }
   };
 
   const toggleMute = () => {
@@ -353,6 +391,13 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
     peerConnectionsRef.current.forEach(pc => pc.close());
     peerConnectionsRef.current.clear();
     remoteStreamsRef.current.clear();
+    
+    // Clean up audio elements
+    remoteAudioRef.current.forEach(audioEl => {
+      audioEl.srcObject = null;
+      audioEl.remove();
+    });
+    remoteAudioRef.current.clear();
 
     if (channelRef.current) {
       supabase.removeChannel(channelRef.current);
