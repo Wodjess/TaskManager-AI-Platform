@@ -10,7 +10,7 @@ import { Send, Users, ChevronLeft, Bell, BellOff } from 'lucide-react';
 import UserLayout from '@/components/UserLayout';
 import { cn } from '@/lib/utils';
 import { requestNotificationPermission, showNotification, getNotificationPermission } from '@/utils/notifications';
-import { playMessageSentSound } from '@/utils/sounds';
+import { playMessageSentSound, playMessageReceivedSound } from '@/utils/sounds';
 
 interface Message {
   id: string;
@@ -219,6 +219,9 @@ const Chat = () => {
             return;
           }
 
+          // Play received message sound
+          playMessageReceivedSound();
+
           // Fetch sender info
           const { data: senderProfile } = await supabase
             .from('profiles')
@@ -265,6 +268,9 @@ const Chat = () => {
             filter: `sender_id=eq.${selectedUser.user_id},receiver_id=eq.${user!.id}`,
           },
           async (payload) => {
+            // Play sound for received message
+            playMessageReceivedSound();
+            
             const newMsg = {
               ...payload.new,
               profiles: { username: selectedUser.username },
@@ -289,6 +295,11 @@ const Chat = () => {
             table: 'chat_messages',
           },
           async (payload) => {
+            // Play sound only if message is from another user
+            if (payload.new.user_id !== user!.id) {
+              playMessageReceivedSound();
+            }
+            
             const { data: profileData } = await supabase
               .from('profiles')
               .select('username')

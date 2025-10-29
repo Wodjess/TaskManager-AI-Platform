@@ -1,4 +1,5 @@
 let messageSentAudio: HTMLAudioElement | null = null;
+let messageReceivedAudio: HTMLAudioElement | null = null;
 
 export const playMessageSentSound = () => {
   try {
@@ -17,8 +18,28 @@ export const playMessageSentSound = () => {
   }
 };
 
+export const playMessageReceivedSound = () => {
+  try {
+    if (!messageReceivedAudio) {
+      messageReceivedAudio = new Audio('/sounds/message-received.wav');
+      messageReceivedAudio.volume = 0.5; // Set volume to 50%
+    }
+    
+    // Reset audio to start if it's already playing
+    messageReceivedAudio.currentTime = 0;
+    messageReceivedAudio.play().catch(error => {
+      console.error('Error playing sound:', error);
+    });
+  } catch (error) {
+    console.error('Error initializing audio:', error);
+  }
+};
+
 export const setMessageSoundVolume = (volume: number) => {
   if (messageSentAudio) {
     messageSentAudio.volume = Math.max(0, Math.min(1, volume));
+  }
+  if (messageReceivedAudio) {
+    messageReceivedAudio.volume = Math.max(0, Math.min(1, volume));
   }
 };
