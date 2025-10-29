@@ -805,6 +805,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
                   size="sm"
                   onClick={handleStartGroupCall}
                   className="gap-2"
+                  disabled={true}
                 >
                   <Users className="w-4 h-4" />
                   Групповой звонок
