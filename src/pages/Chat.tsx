@@ -10,6 +10,7 @@ import { Send, Users, ChevronLeft, Bell, BellOff } from 'lucide-react';
 import UserLayout from '@/components/UserLayout';
 import { cn } from '@/lib/utils';
 import { requestNotificationPermission, showNotification, getNotificationPermission } from '@/utils/notifications';
+import { playMessageSentSound } from '@/utils/sounds';
 
 interface Message {
   id: string;
@@ -339,6 +340,9 @@ const Chat = () => {
         if (error) throw error;
       }
 
+      // Play sound after successful send
+      playMessageSentSound();
+      
       setNewMessage('');
     } catch (error) {
       console.error('Error sending message:', error);
