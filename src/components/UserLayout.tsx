@@ -72,7 +72,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                   }
                 >
                   <MessageSquare className="w-4 h-4" />
-                  Чат
+                  Макс
                 </NavLink>
               </nav>
             </div>
