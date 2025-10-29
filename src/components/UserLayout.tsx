@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
-import { LogOut, User, ListTodo, TrendingUp, CheckCircle } from 'lucide-react';
+import { LogOut, User, ListTodo, TrendingUp, MessageSquare } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface UserLayoutProps {
@@ -59,6 +59,20 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                 >
                   <TrendingUp className="w-4 h-4" />
                   KPI
+                </NavLink>
+                <NavLink
+                  to="/chat"
+                  className={({ isActive }) =>
+                    cn(
+                      "flex items-center gap-2 px-4 py-2 rounded-md transition-all border-2",
+                      isActive
+                        ? "border-primary text-primary"
+                        : "border-transparent text-muted-foreground hover:border-muted hover:text-foreground"
+                    )
+                  }
+                >
+                  <MessageSquare className="w-4 h-4" />
+                  Чат
                 </NavLink>
               </nav>
             </div>
