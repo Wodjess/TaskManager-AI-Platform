@@ -69,7 +69,10 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
 
   const handleAcceptCall = () => {
     if (!incomingCall || !user) return;
-    setActiveCall(incomingCall);
+    setActiveCall({
+      ...incomingCall,
+      username: incomingCall.username,
+    });
     setIncomingCall(null);
   };
 

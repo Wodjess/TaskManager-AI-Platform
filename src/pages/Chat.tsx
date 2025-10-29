@@ -49,7 +49,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const [username, setUsername] = useState('');
   const [showUserList, setShowUserList] = useState(true);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
-  const [activeCall, setActiveCall] = useState<{ userId: string; username: string } | null>(null);
+  const [activeCall, setActiveCall] = useState<{ userId: string; username: string; isIncoming: boolean } | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ userId: string; username: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const globalNotificationChannelRef = useRef<any>(null);
@@ -468,13 +468,17 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     setActiveCall({
       userId: selectedUser.user_id,
       username: selectedUser.username,
+      isIncoming: false,
     });
   };
 
   const handleAcceptCall = () => {
     if (!incomingCall) return;
     
-    setActiveCall(incomingCall);
+    setActiveCall({
+      ...incomingCall,
+      isIncoming: true,
+    });
     setIncomingCall(null);
   };
 
@@ -704,7 +708,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           targetUserId={activeCall.userId}
           targetUsername={activeCall.username}
           onCallEnd={handleEndCall}
-          isIncoming={false}
+          isIncoming={activeCall.isIncoming}
         />
       )}
 
