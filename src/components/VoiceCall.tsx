@@ -113,8 +113,31 @@ const VoiceCall = ({ currentUserId, targetUserId, targetUsername, onCallEnd, isI
           signal_type: 'offer',
           signal_data: offer as any,
         }]);
-      }
+      } else {
+        // Receiver: fetch the latest offer and respond
+        const { data: lastOffer } = await supabase
+          .from('call_signals')
+          .select('signal_data')
+          .eq('caller_id', targetUserId)
+          .eq('receiver_id', currentUserId)
+          .eq('signal_type', 'offer')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
+        if (lastOffer?.signal_data) {
+          await pc.setRemoteDescription(new RTCSessionDescription(lastOffer.signal_data as any));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+
+          await supabase.from('call_signals').insert([{
+            caller_id: currentUserId,
+            receiver_id: targetUserId,
+            signal_type: 'answer',
+            signal_data: answer as any,
+          }]);
+        }
+      }
     } catch (error) {
       console.error('Error initializing call:', error);
       toast({
