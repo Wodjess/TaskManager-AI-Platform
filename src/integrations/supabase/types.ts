@@ -14,6 +14,33 @@ export type Database = {
   }
   public: {
     Tables: {
+      call_signals: {
+        Row: {
+          caller_id: string
+          created_at: string
+          id: string
+          receiver_id: string
+          signal_data: Json | null
+          signal_type: string
+        }
+        Insert: {
+          caller_id: string
+          created_at?: string
+          id?: string
+          receiver_id: string
+          signal_data?: Json | null
+          signal_type: string
+        }
+        Update: {
+          caller_id?: string
+          created_at?: string
+          id?: string
+          receiver_id?: string
+          signal_data?: Json | null
+          signal_type?: string
+        }
+        Relationships: []
+      }
       chat_messages: {
         Row: {
           created_at: string

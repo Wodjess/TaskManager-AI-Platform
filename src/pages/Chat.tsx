@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
-import { Send, Users, ChevronLeft, Bell, BellOff } from 'lucide-react';
+import { Send, Users, ChevronLeft, Bell, BellOff, Phone } from 'lucide-react';
 import UserLayout from '@/components/UserLayout';
 import { cn } from '@/lib/utils';
 import { requestNotificationPermission, showNotification, getNotificationPermission } from '@/utils/notifications';
 import { playMessageSentSound, playMessageReceivedSound } from '@/utils/sounds';
+import VoiceCall from '@/components/VoiceCall';
+import IncomingCallDialog from '@/components/IncomingCallDialog';
 
 interface Message {
   id: string;
@@ -43,8 +45,11 @@ const Chat = () => {
   const [username, setUsername] = useState('');
   const [showUserList, setShowUserList] = useState(true);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [activeCall, setActiveCall] = useState<{ userId: string; username: string } | null>(null);
+  const [incomingCall, setIncomingCall] = useState<{ userId: string; username: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const globalNotificationChannelRef = useRef<any>(null);
+  const callSignalsChannelRef = useRef<any>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -64,9 +69,13 @@ const Chat = () => {
     // Set up global notification listener for all private messages
     const globalCleanup = setupGlobalNotifications();
     
+    // Set up call signals listener
+    const callCleanup = subscribeToCallSignals();
+    
     return () => {
       cleanup?.();
       globalCleanup?.();
+      callCleanup?.();
     };
   }, [user, authLoading, navigate, selectedUser]);
 
@@ -401,6 +410,88 @@ const Chat = () => {
     setShowUserList(true);
   };
 
+  const subscribeToCallSignals = () => {
+    if (!user) return;
+
+    // Clean up existing channel
+    if (callSignalsChannelRef.current) {
+      supabase.removeChannel(callSignalsChannelRef.current);
+    }
+
+    const channel = supabase
+      .channel('incoming-calls')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'call_signals',
+          filter: `receiver_id=eq.${user.id}`,
+        },
+        async (payload) => {
+          if (payload.new.signal_type === 'offer') {
+            // Fetch caller info
+            const { data: callerProfile } = await supabase
+              .from('profiles')
+              .select('username')
+              .eq('user_id', payload.new.caller_id)
+              .single();
+
+            if (callerProfile) {
+              setIncomingCall({
+                userId: payload.new.caller_id,
+                username: callerProfile.username,
+              });
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    callSignalsChannelRef.current = channel;
+
+    return () => {
+      if (callSignalsChannelRef.current) {
+        supabase.removeChannel(callSignalsChannelRef.current);
+        callSignalsChannelRef.current = null;
+      }
+    };
+  };
+
+  const handleStartCall = () => {
+    if (!selectedUser) return;
+    
+    setActiveCall({
+      userId: selectedUser.user_id,
+      username: selectedUser.username,
+    });
+  };
+
+  const handleAcceptCall = () => {
+    if (!incomingCall) return;
+    
+    setActiveCall(incomingCall);
+    setIncomingCall(null);
+  };
+
+  const handleRejectCall = async () => {
+    if (!incomingCall) return;
+
+    // Send call-end signal
+    await supabase.from('call_signals').insert([{
+      caller_id: user!.id,
+      receiver_id: incomingCall.userId,
+      signal_type: 'call-end',
+      signal_data: {},
+    }]);
+
+    setIncomingCall(null);
+  };
+
+  const handleEndCall = () => {
+    setActiveCall(null);
+  };
+
   if (!user) return null;
 
   return (
@@ -485,7 +576,19 @@ const Chat = () => {
                 </p>
               </div>
             </div>
-            <Button
+            <div className="flex items-center gap-2">
+              {selectedUser && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleStartCall}
+                  className="gap-2"
+                >
+                  <Phone className="w-4 h-4" />
+                  Позвонить
+                </Button>
+              )}
+              <Button
               variant="ghost"
               size="sm"
               onClick={async () => {
@@ -519,6 +622,7 @@ const Chat = () => {
                 <BellOff className="w-4 h-4" />
               )}
             </Button>
+            </div>
           </div>
 
           <ScrollArea className="flex-1 p-4">
@@ -588,6 +692,25 @@ const Chat = () => {
           </div>
         </div>
       </div>
+
+      {/* Active Call */}
+      {activeCall && (
+        <VoiceCall
+          currentUserId={user.id}
+          targetUserId={activeCall.userId}
+          targetUsername={activeCall.username}
+          onCallEnd={handleEndCall}
+          isIncoming={false}
+        />
+      )}
+
+      {/* Incoming Call Dialog */}
+      <IncomingCallDialog
+        open={!!incomingCall}
+        callerUsername={incomingCall?.username || ''}
+        onAccept={handleAcceptCall}
+        onReject={handleRejectCall}
+      />
     </UserLayout>
   );
 };
