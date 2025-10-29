@@ -13,6 +13,7 @@ import { requestNotificationPermission, showNotification, getNotificationPermiss
 import { playMessageSentSound, playMessageReceivedSound, playIncomingCallSound, stopIncomingCallSound } from '@/utils/sounds';
 import VoiceCall from '@/components/VoiceCall';
 import IncomingCallDialog from '@/components/IncomingCallDialog';
+import GroupCall from '@/components/GroupCall';
 
 interface Message {
   id: string;
@@ -51,6 +52,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [activeCall, setActiveCall] = useState<{ userId: string; username: string; isIncoming: boolean } | null>(null);
   const [incomingCall, setIncomingCall] = useState<{ userId: string; username: string } | null>(null);
+  const [groupCallId, setGroupCallId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const globalNotificationChannelRef = useRef<any>(null);
   const callSignalsChannelRef = useRef<any>(null);
@@ -68,6 +70,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     fetchUsername();
     fetchUsers();
     fetchMessages();
+    checkActiveGroupCall();
     const cleanup = subscribeToMessages();
     
     // Set up global notification listener for all private messages
@@ -76,10 +79,14 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     // Set up call signals listener
     const callCleanup = subscribeToCallSignals();
     
+    // Subscribe to group calls
+    const groupCallCleanup = subscribeToGroupCalls();
+    
     return () => {
       cleanup?.();
       globalCleanup?.();
       callCleanup?.();
+      groupCallCleanup?.();
     };
   }, [user, authLoading, navigate, selectedUser]);
 
@@ -503,6 +510,134 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     setActiveCall(null);
   };
 
+  const checkActiveGroupCall = async () => {
+    if (!user) return;
+
+    const { data: activeCall } = await supabase
+      .from('group_calls')
+      .select('id')
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (activeCall) {
+      // Check if user is already a participant
+      const { data: participant } = await supabase
+        .from('group_call_participants')
+        .select('id')
+        .eq('call_id', activeCall.id)
+        .eq('user_id', user.id)
+        .is('left_at', null)
+        .maybeSingle();
+
+      if (participant) {
+        setGroupCallId(activeCall.id);
+      }
+    }
+  };
+
+  const subscribeToGroupCalls = () => {
+    if (!user) return;
+
+    const channel = supabase
+      .channel('group-calls-global')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'group_calls',
+        },
+        (payload) => {
+          toast({
+            title: 'Групповой звонок начался',
+            description: 'В общем чате начался групповой звонок',
+            action: (
+              <Button
+                size="sm"
+                onClick={() => handleJoinGroupCall(payload.new.id)}
+              >
+                Присоединиться
+              </Button>
+            ),
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  };
+
+  const handleStartGroupCall = async () => {
+    if (!user) return;
+
+    try {
+      const { data: existingCall } = await supabase
+        .from('group_calls')
+        .select('id')
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (existingCall) {
+        toast({
+          title: 'Звонок уже идет',
+          description: 'В общем чате уже идет групповой звонок',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      const { data: newCall, error } = await supabase
+        .from('group_calls')
+        .insert({
+          created_by: user.id,
+        })
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setGroupCallId(newCall.id);
+      toast({
+        title: 'Групповой звонок начат',
+        description: 'Другие пользователи могут присоединиться',
+      });
+    } catch (error) {
+      console.error('Error starting group call:', error);
+      toast({
+        title: 'Ошибка',
+        description: 'Не удалось начать групповой звонок',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleJoinGroupCall = async (callId: string) => {
+    setGroupCallId(callId);
+  };
+
+  const handleLeaveGroupCall = async () => {
+    if (!groupCallId || !user) return;
+
+    // Check if user is the creator
+    const { data: call } = await supabase
+      .from('group_calls')
+      .select('created_by')
+      .eq('id', groupCallId)
+      .single();
+
+    if (call?.created_by === user.id) {
+      // End the call for everyone
+      await supabase
+        .from('group_calls')
+        .update({ is_active: false, ended_at: new Date().toISOString() })
+        .eq('id', groupCallId);
+    }
+
+    setGroupCallId(null);
+  };
+
   if (!user) return null;
 
   const chatContent = (
@@ -597,6 +732,17 @@ const Chat = ({ noLayout = false }: ChatProps) => {
                 >
                   <Phone className="w-4 h-4" />
                   Позвонить
+                </Button>
+              )}
+              {!selectedUser && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleStartGroupCall}
+                  className="gap-2"
+                >
+                  <Users className="w-4 h-4" />
+                  Групповой звонок
                 </Button>
               )}
               <Button
@@ -722,6 +868,16 @@ const Chat = ({ noLayout = false }: ChatProps) => {
         onAccept={handleAcceptCall}
         onReject={handleRejectCall}
       />
+
+      {/* Group Call */}
+      {groupCallId && (
+        <GroupCall
+          callId={groupCallId}
+          currentUserId={user.id}
+          currentUsername={username}
+          onCallEnd={handleLeaveGroupCall}
+        />
+      )}
     </>
   );
 
