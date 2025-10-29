@@ -1,24 +1,97 @@
-import { ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { ReactNode, useEffect, useState, useRef } from 'react';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
 import { LogOut, User, ListTodo, TrendingUp, MessageSquare } from 'lucide-react';
 import { cn } from '@/lib/utils';
-
+import { supabase } from '@/integrations/supabase/client';
+import VoiceCall from '@/components/VoiceCall';
+import IncomingCallDialog from '@/components/IncomingCallDialog';
 interface UserLayoutProps {
   children: ReactNode;
   username?: string;
 }
-
 const UserLayout = ({ children, username }: UserLayoutProps) => {
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const [incomingCall, setIncomingCall] = useState<{ userId: string; username: string } | null>(null);
+  const [activeCall, setActiveCall] = useState<{ userId: string; username: string } | null>(null);
+  const callSignalsChannelRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!user) return;
+
+    if (callSignalsChannelRef.current) {
+      supabase.removeChannel(callSignalsChannelRef.current);
+      callSignalsChannelRef.current = null;
+    }
+
+    const channel = supabase
+      .channel('incoming-calls-global')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'call_signals',
+          filter: `receiver_id=eq.${user.id}`,
+        },
+        async (payload) => {
+          if (payload.new.signal_type === 'offer') {
+            const { data: callerProfile } = await supabase
+              .from('profiles')
+              .select('username')
+              .eq('user_id', payload.new.caller_id)
+              .single();
+
+            if (callerProfile) {
+              setIncomingCall({
+                userId: payload.new.caller_id,
+                username: callerProfile.username,
+              });
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    callSignalsChannelRef.current = channel;
+
+    return () => {
+      if (callSignalsChannelRef.current) {
+        supabase.removeChannel(callSignalsChannelRef.current);
+        callSignalsChannelRef.current = null;
+      }
+    };
+  }, [user]);
+
+  const handleAcceptCall = () => {
+    if (!incomingCall || !user) return;
+    setActiveCall(incomingCall);
+    setIncomingCall(null);
+  };
+
+  const handleRejectCall = async () => {
+    if (!incomingCall || !user) return;
+    await supabase.from('call_signals').insert([{ 
+      caller_id: user.id, 
+      receiver_id: incomingCall.userId, 
+      signal_type: 'call-end', 
+      signal_data: {} 
+    }]);
+    setIncomingCall(null);
+  };
+
+  const handleEndCall = () => {
+    setActiveCall(null);
+  };
 
   const handleSignOut = async () => {
     await signOut();
     navigate('/auth');
   };
-
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b bg-card">
@@ -95,6 +168,25 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
       <main className="container mx-auto px-4 py-8">
         {children}
       </main>
+
+      {activeCall && user && (
+        <VoiceCall
+          currentUserId={user.id}
+          targetUserId={activeCall.userId}
+          targetUsername={activeCall.username}
+          onCallEnd={handleEndCall}
+          isIncoming
+        />
+      )}
+
+      {user && !location.pathname.includes('/chat') && (
+        <IncomingCallDialog
+          open={!!incomingCall}
+          callerUsername={incomingCall?.username || ''}
+          onAccept={handleAcceptCall}
+          onReject={handleRejectCall}
+        />
+      )}
     </div>
   );
 };
