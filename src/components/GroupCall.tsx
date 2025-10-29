@@ -322,6 +322,21 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
       .eq('call_id', callId)
       .eq('user_id', currentUserId);
 
+    // Check if any participants remain
+    const { data: remainingParticipants } = await supabase
+      .from('group_call_participants')
+      .select('id')
+      .eq('call_id', callId)
+      .is('left_at', null);
+
+    // If no participants remain, end the call
+    if (!remainingParticipants || remainingParticipants.length === 0) {
+      await supabase
+        .from('group_calls')
+        .update({ is_active: false, ended_at: new Date().toISOString() })
+        .eq('id', callId);
+    }
+
     cleanup();
     onCallEnd();
   };

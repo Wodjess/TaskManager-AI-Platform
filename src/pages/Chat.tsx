@@ -520,6 +520,22 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       .maybeSingle();
 
     if (activeCall) {
+      // Check if there are any active participants
+      const { data: activeParticipants } = await supabase
+        .from('group_call_participants')
+        .select('id')
+        .eq('call_id', activeCall.id)
+        .is('left_at', null);
+
+      // If no active participants, end the call
+      if (!activeParticipants || activeParticipants.length === 0) {
+        await supabase
+          .from('group_calls')
+          .update({ is_active: false, ended_at: new Date().toISOString() })
+          .eq('id', activeCall.id);
+        return;
+      }
+
       // Check if user is already a participant
       const { data: participant } = await supabase
         .from('group_call_participants')
@@ -573,6 +589,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     if (!user) return;
 
     try {
+      // Check for existing active call
       const { data: existingCall } = await supabase
         .from('group_calls')
         .select('id')
@@ -580,12 +597,27 @@ const Chat = ({ noLayout = false }: ChatProps) => {
         .maybeSingle();
 
       if (existingCall) {
-        toast({
-          title: 'Звонок уже идет',
-          description: 'В общем чате уже идет групповой звонок',
-          variant: 'destructive',
-        });
-        return;
+        // Check if there are any active participants
+        const { data: activeParticipants } = await supabase
+          .from('group_call_participants')
+          .select('id')
+          .eq('call_id', existingCall.id)
+          .is('left_at', null);
+
+        // If no active participants, end the stale call and create a new one
+        if (!activeParticipants || activeParticipants.length === 0) {
+          await supabase
+            .from('group_calls')
+            .update({ is_active: false, ended_at: new Date().toISOString() })
+            .eq('id', existingCall.id);
+        } else {
+          toast({
+            title: 'Звонок уже идет',
+            description: 'В общем чате уже идет групповой звонок',
+            variant: 'destructive',
+          });
+          return;
+        }
       }
 
       const { data: newCall, error } = await supabase
@@ -620,22 +652,34 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const handleLeaveGroupCall = async () => {
     if (!groupCallId || !user) return;
 
-    // Check if user is the creator
-    const { data: call } = await supabase
-      .from('group_calls')
-      .select('created_by')
-      .eq('id', groupCallId)
-      .single();
-
-    if (call?.created_by === user.id) {
-      // End the call for everyone
+    try {
+      // Mark user as left
       await supabase
-        .from('group_calls')
-        .update({ is_active: false, ended_at: new Date().toISOString() })
-        .eq('id', groupCallId);
-    }
+        .from('group_call_participants')
+        .update({ left_at: new Date().toISOString() })
+        .eq('call_id', groupCallId)
+        .eq('user_id', user.id);
 
-    setGroupCallId(null);
+      // Check if any participants remain
+      const { data: remainingParticipants } = await supabase
+        .from('group_call_participants')
+        .select('id')
+        .eq('call_id', groupCallId)
+        .is('left_at', null);
+
+      // If no participants remain, end the call
+      if (!remainingParticipants || remainingParticipants.length === 0) {
+        await supabase
+          .from('group_calls')
+          .update({ is_active: false, ended_at: new Date().toISOString() })
+          .eq('id', groupCallId);
+      }
+
+      setGroupCallId(null);
+    } catch (error) {
+      console.error('Error leaving group call:', error);
+      setGroupCallId(null);
+    }
   };
 
   if (!user) return null;
