@@ -1463,7 +1463,7 @@ const AdminPanel = () => {
         </TabsContent>
 
         <TabsContent value="chat" className="mt-6">
-          <Chat />
+          <Chat noLayout />
         </TabsContent>
       </Tabs>
     </div>
