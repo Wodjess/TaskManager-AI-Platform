@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useToast } from '@/hooks/use-toast';
-import { Send, Users, ChevronLeft } from 'lucide-react';
+import { Send, Users, ChevronLeft, Bell, BellOff } from 'lucide-react';
 import UserLayout from '@/components/UserLayout';
 import { cn } from '@/lib/utils';
+import { requestNotificationPermission, showNotification, getNotificationPermission } from '@/utils/notifications';
 
 interface Message {
   id: string;
@@ -31,6 +32,7 @@ interface User {
 const Chat = () => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const { toast } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -39,7 +41,9 @@ const Chat = () => {
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
   const [showUserList, setShowUserList] = useState(true);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const globalNotificationChannelRef = useRef<any>(null);
 
   useEffect(() => {
     if (authLoading) return;
@@ -48,16 +52,57 @@ const Chat = () => {
       return;
     }
 
+    // Request notification permission on mount
+    checkAndRequestNotifications();
+
     fetchUsername();
     fetchUsers();
     fetchMessages();
     const cleanup = subscribeToMessages();
-    return () => cleanup?.();
+    
+    // Set up global notification listener for all private messages
+    const globalCleanup = setupGlobalNotifications();
+    
+    return () => {
+      cleanup?.();
+      globalCleanup?.();
+    };
   }, [user, authLoading, navigate, selectedUser]);
 
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  const checkAndRequestNotifications = async () => {
+    const permission = getNotificationPermission();
+    
+    if (permission === 'default') {
+      // Show a toast asking for permission
+      toast({
+        title: 'Уведомления',
+        description: 'Разрешите уведомления, чтобы получать сообщения',
+        action: (
+          <Button
+            size="sm"
+            onClick={async () => {
+              const granted = await requestNotificationPermission();
+              setNotificationsEnabled(granted);
+              if (granted) {
+                toast({
+                  title: 'Уведомления включены',
+                  description: 'Вы будете получать уведомления о новых сообщениях',
+                });
+              }
+            }}
+          >
+            Разрешить
+          </Button>
+        ),
+      });
+    } else if (permission === 'granted') {
+      setNotificationsEnabled(true);
+    }
+  };
 
   const fetchUsername = async () => {
     if (!user) return;
@@ -146,6 +191,63 @@ const Chat = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const setupGlobalNotifications = () => {
+    if (!user) return;
+
+    // Clean up existing channel
+    if (globalNotificationChannelRef.current) {
+      supabase.removeChannel(globalNotificationChannelRef.current);
+    }
+
+    // Subscribe to all private messages where user is receiver
+    const channel = supabase
+      .channel('global-private-messages')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'private_messages',
+          filter: `receiver_id=eq.${user.id}`,
+        },
+        async (payload) => {
+          // Don't show notification if user is already viewing this chat
+          if (selectedUser?.user_id === payload.new.sender_id) {
+            return;
+          }
+
+          // Fetch sender info
+          const { data: senderProfile } = await supabase
+            .from('profiles')
+            .select('username, full_name')
+            .eq('user_id', payload.new.sender_id)
+            .single();
+
+          // Show notification
+          if (notificationsEnabled && senderProfile) {
+            showNotification(
+              `Новое сообщение от ${senderProfile.username}`,
+              {
+                body: payload.new.message.substring(0, 100),
+                tag: `chat-${payload.new.sender_id}`,
+                requireInteraction: false,
+              }
+            );
+          }
+        }
+      )
+      .subscribe();
+
+    globalNotificationChannelRef.current = channel;
+
+    return () => {
+      if (globalNotificationChannelRef.current) {
+        supabase.removeChannel(globalNotificationChannelRef.current);
+        globalNotificationChannelRef.current = null;
+      }
+    };
   };
 
   const subscribeToMessages = () => {
@@ -328,26 +430,62 @@ const Chat = () => {
 
         {/* Chat Area */}
         <div className="flex-1 flex flex-col">
-          <div className="bg-background border-b p-4 flex items-center gap-2">
-            {!showUserList && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowUserList(true)}
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-            )}
-            <div>
-              <h1 className="text-xl font-bold">
-                {selectedUser ? selectedUser.username : 'Общий чат'}
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                {selectedUser
-                  ? `Личная переписка с ${selectedUser.full_name}`
-                  : 'Общайтесь с другими исполнителями'}
-              </p>
+          <div className="bg-background border-b p-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              {!showUserList && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowUserList(true)}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+              )}
+              <div>
+                <h1 className="text-xl font-bold">
+                  {selectedUser ? selectedUser.username : 'Общий чат'}
+                </h1>
+                <p className="text-xs text-muted-foreground">
+                  {selectedUser
+                    ? `Личная переписка с ${selectedUser.full_name}`
+                    : 'Общайтесь с другими исполнителями'}
+                </p>
+              </div>
             </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={async () => {
+                if (notificationsEnabled) {
+                  toast({
+                    title: 'Уведомления',
+                    description: 'Уведомления уже включены',
+                  });
+                } else {
+                  const granted = await requestNotificationPermission();
+                  setNotificationsEnabled(granted);
+                  if (granted) {
+                    toast({
+                      title: 'Уведомления включены',
+                      description: 'Вы будете получать уведомления о новых сообщениях',
+                    });
+                  } else {
+                    toast({
+                      title: 'Уведомления отклонены',
+                      description: 'Разрешите уведомления в настройках браузера',
+                      variant: 'destructive',
+                    });
+                  }
+                }
+              }}
+              title={notificationsEnabled ? 'Уведомления включены' : 'Включить уведомления'}
+            >
+              {notificationsEnabled ? (
+                <Bell className="w-4 h-4 text-primary" />
+              ) : (
+                <BellOff className="w-4 h-4" />
+              )}
+            </Button>
           </div>
 
           <ScrollArea className="flex-1 p-4">
