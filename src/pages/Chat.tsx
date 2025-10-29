@@ -76,8 +76,8 @@ const Chat = ({ noLayout = false }: ChatProps) => {
     // Set up global notification listener for all private messages
     const globalCleanup = setupGlobalNotifications();
     
-    // Set up call signals listener
-    const callCleanup = subscribeToCallSignals();
+    // Set up call signals listener (disabled during group call)
+    const callCleanup = !groupCallId ? subscribeToCallSignals() : undefined;
     
     // Subscribe to group calls
     const groupCallCleanup = subscribeToGroupCalls();
@@ -88,7 +88,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       callCleanup?.();
       groupCallCleanup?.();
     };
-  }, [user, authLoading, navigate, selectedUser]);
+  }, [user, authLoading, navigate, selectedUser, groupCallId]);
 
   useEffect(() => {
     scrollToBottom();
@@ -773,6 +773,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
                   size="sm"
                   onClick={handleStartCall}
                   className="gap-2"
+                  disabled={!!groupCallId}
                 >
                   <Phone className="w-4 h-4" />
                   Позвонить
@@ -895,7 +896,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       </div>
 
       {/* Active Call */}
-      {activeCall && (
+      {!groupCallId && activeCall && (
         <VoiceCall
           currentUserId={user.id}
           targetUserId={activeCall.userId}
@@ -906,12 +907,14 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       )}
 
       {/* Incoming Call Dialog */}
-      <IncomingCallDialog
-        open={!!incomingCall}
-        callerUsername={incomingCall?.username || ''}
-        onAccept={handleAcceptCall}
-        onReject={handleRejectCall}
-      />
+      {!groupCallId && (
+        <IncomingCallDialog
+          open={!!incomingCall}
+          callerUsername={incomingCall?.username || ''}
+          onAccept={handleAcceptCall}
+          onReject={handleRejectCall}
+        />
+      )}
 
       {/* Group Call */}
       {groupCallId && (
