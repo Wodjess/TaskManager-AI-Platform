@@ -27,7 +27,7 @@ const Chat = () => {
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!user) {
@@ -129,9 +129,7 @@ const Chat = () => {
   };
 
   const scrollToBottom = () => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -178,50 +176,53 @@ const Chat = () => {
           </p>
         </div>
 
-        <ScrollArea className="flex-1 p-4" ref={scrollRef}>
-          {loading ? (
-            <div className="flex items-center justify-center h-full">
-              <p className="text-muted-foreground">Загрузка сообщений...</p>
-            </div>
-          ) : messages.length === 0 ? (
-            <div className="flex items-center justify-center h-full">
-              <p className="text-muted-foreground">
-                Пока нет сообщений. Начните общение!
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {messages.map((msg) => {
-                const isOwnMessage = msg.user_id === user.id;
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex ${
-                      isOwnMessage ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
+        <ScrollArea className="flex-1 p-4">
+          <div className="min-h-full">
+            {loading ? (
+              <div className="flex items-center justify-center min-h-[400px]">
+                <p className="text-muted-foreground">Загрузка сообщений...</p>
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="flex items-center justify-center min-h-[400px]">
+                <p className="text-muted-foreground">
+                  Пока нет сообщений. Начните общение!
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4 pb-4">
+                {messages.map((msg) => {
+                  const isOwnMessage = msg.user_id === user.id;
+                  return (
                     <div
-                      className={`max-w-[70%] rounded-lg p-3 ${
-                        isOwnMessage
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-muted'
+                      key={msg.id}
+                      className={`flex ${
+                        isOwnMessage ? 'justify-end' : 'justify-start'
                       }`}
                     >
-                      <div className="flex items-baseline gap-2 mb-1">
-                        <span className="font-semibold text-sm">
-                          {msg.profiles?.username || 'Пользователь'}
-                        </span>
-                        <span className="text-xs opacity-70">
-                          {formatTime(msg.created_at)}
-                        </span>
+                      <div
+                        className={`max-w-[70%] rounded-lg p-3 ${
+                          isOwnMessage
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted'
+                        }`}
+                      >
+                        <div className="flex items-baseline gap-2 mb-1">
+                          <span className="font-semibold text-sm">
+                            {msg.profiles?.username || 'Пользователь'}
+                          </span>
+                          <span className="text-xs opacity-70">
+                            {formatTime(msg.created_at)}
+                          </span>
+                        </div>
+                        <p className="text-sm break-words">{msg.message}</p>
                       </div>
-                      <p className="text-sm break-words">{msg.message}</p>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+                <div ref={messagesEndRef} />
+              </div>
+            )}
+          </div>
         </ScrollArea>
 
         <div className="border-t p-4 bg-background">
