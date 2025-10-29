@@ -20,6 +20,7 @@ import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
 import { VerificationReview } from './VerificationReview';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import Chat from '@/pages/Chat';
 
 interface User {
   id: string;
@@ -637,11 +638,12 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex items-center justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-4 max-w-4xl">
+          <TabsList className="grid grid-cols-5 max-w-5xl">
             <TabsTrigger value="management">Управление задачами</TabsTrigger>
             <TabsTrigger value="users">Управление пользователями</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
             <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
+            <TabsTrigger value="chat">Чат</TabsTrigger>
           </TabsList>
 
           <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
@@ -1458,6 +1460,10 @@ const AdminPanel = () => {
               title="KPI Dashboard"
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="chat" className="mt-6">
+          <Chat />
         </TabsContent>
       </Tabs>
     </div>
