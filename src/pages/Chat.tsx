@@ -334,21 +334,39 @@ const Chat = () => {
     try {
       if (selectedUser) {
         // Send private message
-        const { error } = await supabase.from('private_messages').insert({
+        const { data, error } = await supabase.from('private_messages').insert({
           sender_id: user.id,
           receiver_id: selectedUser.user_id,
           message: newMessage.trim(),
-        });
+        }).select().single();
 
         if (error) throw error;
+
+        // Add message locally immediately
+        if (data) {
+          const newMsg = {
+            ...data,
+            profiles: { username: username },
+          } as Message;
+          setMessages((prev) => [...prev, newMsg]);
+        }
       } else {
         // Send public message
-        const { error } = await supabase.from('chat_messages').insert({
+        const { data, error } = await supabase.from('chat_messages').insert({
           user_id: user.id,
           message: newMessage.trim(),
-        });
+        }).select().single();
 
         if (error) throw error;
+
+        // Add message locally immediately
+        if (data) {
+          const newMsg = {
+            ...data,
+            profiles: { username: username },
+          } as Message;
+          setMessages((prev) => [...prev, newMsg]);
+        }
       }
 
       // Play sound after successful send
