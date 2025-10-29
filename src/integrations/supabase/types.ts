@@ -94,6 +94,41 @@ export type Database = {
           },
         ]
       }
+      group_call_signals: {
+        Row: {
+          call_id: string
+          created_at: string
+          id: string
+          sender_id: string
+          signal_data: Json | null
+          signal_type: string
+        }
+        Insert: {
+          call_id: string
+          created_at?: string
+          id?: string
+          sender_id: string
+          signal_data?: Json | null
+          signal_type: string
+        }
+        Update: {
+          call_id?: string
+          created_at?: string
+          id?: string
+          sender_id?: string
+          signal_data?: Json | null
+          signal_type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "group_call_signals_call_id_fkey"
+            columns: ["call_id"]
+            isOneToOne: false
+            referencedRelation: "group_calls"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       group_calls: {
         Row: {
           created_at: string

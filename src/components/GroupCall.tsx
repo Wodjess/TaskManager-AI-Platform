@@ -174,18 +174,22 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
 
   const subscribeToSignals = () => {
     const signalChannel = supabase
-      .channel(`group-call-signals-${callId}-${currentUserId}`)
+      .channel(`group-call-signals-${callId}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
-          table: 'call_signals',
-          filter: `receiver_id=eq.${currentUserId}`,
+          table: 'group_call_signals',
+          filter: `call_id=eq.${callId}`,
         },
         async (payload) => {
-          const { signal_type, signal_data, caller_id } = payload.new;
-          const pc = peerConnectionsRef.current.get(caller_id);
+          const { signal_type, signal_data, sender_id } = payload.new;
+          
+          // Ignore own signals
+          if (sender_id === currentUserId) return;
+          
+          const pc = peerConnectionsRef.current.get(sender_id);
           if (!pc) return;
 
           try {
@@ -195,9 +199,9 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
                 
-                await supabase.from('call_signals').insert([{
-                  caller_id: currentUserId,
-                  receiver_id: caller_id,
+                await supabase.from('group_call_signals').insert([{
+                  call_id: callId,
+                  sender_id: currentUserId,
                   signal_type: 'answer',
                   signal_data: answer as any,
                 }]);
@@ -250,9 +254,9 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
     // Handle ICE candidates
     pc.onicecandidate = async (event) => {
       if (event.candidate) {
-        await supabase.from('call_signals').insert([{
-          caller_id: currentUserId,
-          receiver_id: userId,
+        await supabase.from('group_call_signals').insert([{
+          call_id: callId,
+          sender_id: currentUserId,
           signal_type: 'ice-candidate',
           signal_data: event.candidate.toJSON() as any,
         }]);
@@ -263,9 +267,9 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     
-    await supabase.from('call_signals').insert([{
-      caller_id: currentUserId,
-      receiver_id: userId,
+    await supabase.from('group_call_signals').insert([{
+      call_id: callId,
+      sender_id: currentUserId,
       signal_type: 'offer',
       signal_data: offer as any,
     }]);
