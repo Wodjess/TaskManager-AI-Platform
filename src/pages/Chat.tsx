@@ -32,7 +32,11 @@ interface User {
   full_name: string;
 }
 
-const Chat = () => {
+interface ChatProps {
+  noLayout?: boolean;
+}
+
+const Chat = ({ noLayout = false }: ChatProps) => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -494,8 +498,8 @@ const Chat = () => {
 
   if (!user) return null;
 
-  return (
-    <UserLayout username={username}>
+  const chatContent = (
+    <>
       <div className="flex h-[calc(100vh-180px)] gap-0">
         {/* User List Sidebar */}
         <div
@@ -711,6 +715,12 @@ const Chat = () => {
         onAccept={handleAcceptCall}
         onReject={handleRejectCall}
       />
+    </>
+  );
+
+  return noLayout ? chatContent : (
+    <UserLayout username={username}>
+      {chatContent}
     </UserLayout>
   );
 };
