@@ -1,5 +1,6 @@
 let messageSentAudio: HTMLAudioElement | null = null;
 let messageReceivedAudio: HTMLAudioElement | null = null;
+let incomingCallAudio: HTMLAudioElement | null = null;
 
 export const playMessageSentSound = () => {
   try {
@@ -41,5 +42,29 @@ export const setMessageSoundVolume = (volume: number) => {
   }
   if (messageReceivedAudio) {
     messageReceivedAudio.volume = Math.max(0, Math.min(1, volume));
+  }
+};
+
+export const playIncomingCallSound = () => {
+  try {
+    if (!incomingCallAudio) {
+      incomingCallAudio = new Audio('/sounds/incoming-call.mp3');
+      incomingCallAudio.volume = 0.7;
+      incomingCallAudio.loop = true; // Loop until answered/rejected
+    }
+    
+    incomingCallAudio.currentTime = 0;
+    incomingCallAudio.play().catch(error => {
+      console.error('Error playing incoming call sound:', error);
+    });
+  } catch (error) {
+    console.error('Error initializing incoming call audio:', error);
+  }
+};
+
+export const stopIncomingCallSound = () => {
+  if (incomingCallAudio) {
+    incomingCallAudio.pause();
+    incomingCallAudio.currentTime = 0;
   }
 };

@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import VoiceCall from '@/components/VoiceCall';
 import IncomingCallDialog from '@/components/IncomingCallDialog';
+import { playIncomingCallSound, stopIncomingCallSound } from '@/utils/sounds';
 interface UserLayoutProps {
   children: ReactNode;
   username?: string;
@@ -51,6 +52,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                 userId: payload.new.caller_id,
                 username: callerProfile.username,
               });
+              playIncomingCallSound();
             }
           }
         }
@@ -69,6 +71,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
 
   const handleAcceptCall = () => {
     if (!incomingCall || !user) return;
+    stopIncomingCallSound();
     setActiveCall({
       ...incomingCall,
       username: incomingCall.username,
@@ -78,6 +81,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
 
   const handleRejectCall = async () => {
     if (!incomingCall || !user) return;
+    stopIncomingCallSound();
     await supabase.from('call_signals').insert([{ 
       caller_id: user.id, 
       receiver_id: incomingCall.userId, 
