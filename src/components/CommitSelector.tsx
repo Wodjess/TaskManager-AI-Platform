@@ -68,7 +68,7 @@ const CommitSelector = ({
 
   // Load branches when repo changes
   useEffect(() => {
-    if (repo && branches.length === 0) {
+    if (repo) {
       fetchBranches();
     }
   }, [repo]);
