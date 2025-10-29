@@ -20,7 +20,7 @@ interface Message {
 }
 
 const Chat = () => {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -30,6 +30,7 @@ const Chat = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) {
       navigate('/auth');
       return;
@@ -37,8 +38,9 @@ const Chat = () => {
 
     fetchMessages();
     fetchUsername();
-    subscribeToMessages();
-  }, [user, navigate]);
+    const cleanup = subscribeToMessages();
+    return () => cleanup?.();
+  }, [user, authLoading, navigate]);
 
   useEffect(() => {
     scrollToBottom();
