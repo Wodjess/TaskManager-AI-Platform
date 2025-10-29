@@ -25,6 +25,7 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
   const [isVideoEnabled, setIsVideoEnabled] = useState(false);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   
+  const localStreamRef = useRef<MediaStream | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const remoteAudioRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -99,9 +100,10 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
         }));
         setParticipants(participantsList);
 
-        // Create peer connections for existing participants (always create offer for existing)
+        // Create peer connections for existing participants (use deterministic offer rule)
         participantsList.forEach(participant => {
-          createPeerConnection(participant.userId, participant.username, true);
+          const shouldOffer = currentUserId < participant.userId;
+          createPeerConnection(participant.userId, participant.username, shouldOffer);
         });
       }
     }
@@ -210,9 +212,9 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
           try {
             switch (signal_type) {
               case 'offer':
-                if (pc.signalingState === 'stable' || pc.signalingState === 'have-local-offer') {
-                  // Ignore offer if we already have a connection or sent an offer
-                  console.log('Ignoring offer, connection already established');
+                // Handle glare: if we already created a local offer, ignore this offer
+                if (pc.signalingState === 'have-local-offer') {
+                  console.log('Glare detected: ignoring remote offer while having local offer');
                   break;
                 }
                 await pc.setRemoteDescription(new RTCSessionDescription(signal_data));
@@ -230,6 +232,8 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
               case 'answer':
                 if (pc.signalingState === 'have-local-offer') {
                   await pc.setRemoteDescription(new RTCSessionDescription(signal_data));
+                } else {
+                  console.log('Ignoring answer in state:', pc.signalingState);
                 }
                 break;
 
@@ -278,10 +282,16 @@ const GroupCall = ({ callId, currentUserId, currentUsername, onCallEnd }: GroupC
       if (!audioEl) {
         audioEl = document.createElement('audio');
         audioEl.autoplay = true;
+        audioEl.muted = false;
+        audioEl.volume = 1;
         document.body.appendChild(audioEl);
         remoteAudioRef.current.set(userId, audioEl);
       }
       audioEl.srcObject = remoteStream;
+      const playPromise = audioEl.play?.();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.catch((err: any) => console.warn('Autoplay prevented:', err));
+      }
       
       // Trigger re-render
       setParticipants(prev => [...prev]);
