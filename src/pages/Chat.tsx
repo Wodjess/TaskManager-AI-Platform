@@ -372,7 +372,7 @@ const Chat = () => {
 
   return (
     <UserLayout username={username}>
-      <div className="flex h-[calc(100vh-80px)] gap-0">
+      <div className="flex h-[calc(100vh-180px)] gap-0">
         {/* User List Sidebar */}
         <div
           className={cn(
@@ -386,7 +386,7 @@ const Chat = () => {
               Исполнители
             </h2>
           </div>
-          <ScrollArea className="h-[calc(100vh-200px)]">
+          <ScrollArea className="h-[calc(100vh-320px)]">
             {/* General Chat Option */}
             <button
               onClick={() => {
