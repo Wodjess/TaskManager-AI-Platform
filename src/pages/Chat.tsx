@@ -10,7 +10,7 @@ import { Send, Users, ChevronLeft, Bell, BellOff, Phone } from 'lucide-react';
 import UserLayout from '@/components/UserLayout';
 import { cn } from '@/lib/utils';
 import { requestNotificationPermission, showNotification, getNotificationPermission } from '@/utils/notifications';
-import { playMessageSentSound, playMessageReceivedSound } from '@/utils/sounds';
+import { playMessageSentSound, playMessageReceivedSound, playIncomingCallSound, stopIncomingCallSound } from '@/utils/sounds';
 import VoiceCall from '@/components/VoiceCall';
 import IncomingCallDialog from '@/components/IncomingCallDialog';
 
@@ -446,6 +446,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
                 userId: payload.new.caller_id,
                 username: callerProfile.username,
               });
+              playIncomingCallSound();
             }
           }
         }
@@ -475,6 +476,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const handleAcceptCall = () => {
     if (!incomingCall) return;
     
+    stopIncomingCallSound();
     setActiveCall({
       ...incomingCall,
       isIncoming: true,
@@ -485,6 +487,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const handleRejectCall = async () => {
     if (!incomingCall) return;
 
+    stopIncomingCallSound();
     // Send call-end signal
     await supabase.from('call_signals').insert([{
       caller_id: user!.id,
