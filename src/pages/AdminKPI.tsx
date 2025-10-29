@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,9 +7,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, User, LogOut, Settings, Coins } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import AdminLayout from '@/components/AdminLayout';
 import {
   Table,
   TableBody,
@@ -68,8 +69,7 @@ interface TaskStats {
 }
 
 const AdminKPI = () => {
-  const navigate = useNavigate();
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole();
   const { toast } = useToast();
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -791,9 +791,8 @@ const AdminKPI = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <main className="container mx-auto px-4 py-8">
-        <div className="space-y-6">
+    <AdminLayout>
+      <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
               <h1 className="font-bold text-4xl text-slate-100">KPI и оценка задач</h1>
@@ -1346,7 +1345,6 @@ const AdminKPI = () => {
             </TabsContent>
           </Tabs>
         </div>
-      </main>
 
       {/* Employee Details Dialog */}
       <Dialog open={employeeDetailsOpen} onOpenChange={setEmployeeDetailsOpen}>
@@ -1574,7 +1572,7 @@ const AdminKPI = () => {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminLayout>
   );
 };
 
