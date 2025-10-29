@@ -29,8 +29,9 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
       callSignalsChannelRef.current = null;
     }
 
+    const channelName = `incoming-calls-global-${user.id}-${Date.now()}`;
     const channel = supabase
-      .channel('incoming-calls-global')
+      .channel(channelName)
       .on(
         'postgres_changes',
         {
@@ -40,6 +41,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
           filter: `receiver_id=eq.${user.id}`,
         },
         async (payload) => {
+          console.log('UserLayout: Incoming call signal:', payload);
           if (payload.new.signal_type === 'offer') {
             const { data: callerProfile } = await supabase
               .from('profiles')
@@ -57,7 +59,9 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        console.log('UserLayout: Call signals subscription status:', status);
+      });
 
     callSignalsChannelRef.current = channel;
 

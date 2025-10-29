@@ -222,9 +222,10 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       supabase.removeChannel(globalNotificationChannelRef.current);
     }
 
-    // Subscribe to all private messages where user is receiver
+    // Subscribe to all private messages where user is receiver with unique channel name
+    const channelName = `global-private-messages-${user.id}-${Date.now()}`;
     const channel = supabase
-      .channel('global-private-messages')
+      .channel(channelName)
       .on(
         'postgres_changes',
         {
@@ -234,6 +235,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           filter: `receiver_id=eq.${user.id}`,
         },
         async (payload) => {
+          console.log('Global notification for private message:', payload);
           // Don't show notification if user is already viewing this chat
           if (selectedUser?.user_id === payload.new.sender_id) {
             return;
@@ -262,7 +264,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        console.log('Global notifications subscription status:', status);
+      });
 
     globalNotificationChannelRef.current = channel;
 
@@ -276,9 +280,10 @@ const Chat = ({ noLayout = false }: ChatProps) => {
 
   const subscribeToMessages = () => {
     if (selectedUser) {
-      // Subscribe to private messages
+      // Subscribe to private messages with unique channel name
+      const channelName = `private-messages-${user!.id}-${selectedUser.user_id}-${Date.now()}`;
       const channel = supabase
-        .channel('private-messages')
+        .channel(channelName)
         .on(
           'postgres_changes',
           {
@@ -288,6 +293,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
             filter: `sender_id=eq.${selectedUser.user_id},receiver_id=eq.${user!.id}`,
           },
           async (payload) => {
+            console.log('Received private message:', payload);
             // Play sound for received message
             playMessageReceivedSound();
             
@@ -298,15 +304,18 @@ const Chat = ({ noLayout = false }: ChatProps) => {
             setMessages((prev) => [...prev, newMsg]);
           }
         )
-        .subscribe();
+        .subscribe((status) => {
+          console.log('Private messages subscription status:', status);
+        });
 
       return () => {
         supabase.removeChannel(channel);
       };
     } else {
-      // Subscribe to public chat
+      // Subscribe to public chat with unique channel name
+      const channelName = `chat-messages-${user!.id}-${Date.now()}`;
       const channel = supabase
-        .channel('chat-messages')
+        .channel(channelName)
         .on(
           'postgres_changes',
           {
@@ -315,6 +324,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
             table: 'chat_messages',
           },
           async (payload) => {
+            console.log('Received public message:', payload);
             // Play sound only if message is from another user
             if (payload.new.user_id !== user!.id) {
               playMessageReceivedSound();
@@ -334,7 +344,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
             setMessages((prev) => [...prev, newMsg]);
           }
         )
-        .subscribe();
+        .subscribe((status) => {
+          console.log('Public messages subscription status:', status);
+        });
 
       return () => {
         supabase.removeChannel(channel);
@@ -429,8 +441,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
       supabase.removeChannel(callSignalsChannelRef.current);
     }
 
+    const channelName = `incoming-calls-${user.id}-${Date.now()}`;
     const channel = supabase
-      .channel('incoming-calls')
+      .channel(channelName)
       .on(
         'postgres_changes',
         {
@@ -440,6 +453,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           filter: `receiver_id=eq.${user.id}`,
         },
         async (payload) => {
+          console.log('Incoming call signal:', payload);
           if (payload.new.signal_type === 'offer') {
             // Fetch caller info
             const { data: callerProfile } = await supabase
@@ -458,7 +472,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           }
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        console.log('Call signals subscription status:', status);
+      });
 
     callSignalsChannelRef.current = channel;
 
@@ -554,8 +570,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
   const subscribeToGroupCalls = () => {
     if (!user) return;
 
+    const channelName = `group-calls-global-${user.id}-${Date.now()}`;
     const channel = supabase
-      .channel('group-calls-global')
+      .channel(channelName)
       .on(
         'postgres_changes',
         {
@@ -564,6 +581,7 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           table: 'group_calls',
         },
         (payload) => {
+          console.log('Group call started:', payload);
           toast({
             title: 'Групповой звонок начался',
             description: 'В общем чате начался групповой звонок',
@@ -578,7 +596,9 @@ const Chat = ({ noLayout = false }: ChatProps) => {
           });
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        console.log('Group calls subscription status:', status);
+      });
 
     return () => {
       supabase.removeChannel(channel);
