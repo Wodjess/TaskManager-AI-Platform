@@ -12,7 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { username, repo, branch } = await req.json();
+    const { username, repo, branch, timezoneOffsetMinutes } = await req.json();
     
     if (!username) {
       return new Response(
@@ -56,13 +56,18 @@ serve(async (req) => {
 
     console.log(`Analyzing commits for user: ${username} in ${repo}/${branch}`);
 
-    // Get date range with buffer to account for timezones (last 36 hours)
+    // Use client's timezone to compute start of 'today'
+    const tzOffset = typeof timezoneOffsetMinutes === 'number' ? timezoneOffsetMinutes : 0; // minutes
     const now = new Date();
+    const nowLocal = new Date(now.getTime() - tzOffset * 60_000);
+    const startLocal = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate());
+    const startOfTodayUTC = new Date(startLocal.getTime() + tzOffset * 60_000);
+
+    // Also fetch a wider window to avoid timezone edge cases
     const sinceDate = new Date(now.getTime() - 36 * 60 * 60 * 1000);
     const sinceISO = sinceDate.toISOString();
 
-    // Fetch commits from the specific repository and branch WITHOUT author filter
-    // We'll filter by GitHub username (author.login) manually after fetching
+    // Fetch commits from repo/branch without author filter (we'll filter manually)
     const commitsResponse = await fetch(
       `https://api.github.com/repos/${repo}/commits?sha=${branch}&since=${sinceISO}&per_page=100`,
       {
@@ -98,35 +103,62 @@ serve(async (req) => {
     // Log all commit authors for debugging
     console.log(`Total commits fetched: ${allCommits.length}`);
     allCommits.forEach((commit: any, idx: number) => {
-      console.log(`Commit ${idx + 1}: author.login="${commit.author?.login}", commit.author.name="${commit.commit.author.name}", date="${commit.commit.author.date}"`);
+      console.log(
+        `Commit ${idx + 1}: author.login="${commit.author?.login}", committer.login="${commit.committer?.login}", commit.author.name="${commit.commit?.author?.name}", commit.committer.name="${commit.commit?.committer?.name}", date="${commit.commit?.author?.date}"`
+      );
     });
 
-    // Filter commits by GitHub username (case-insensitive) and today's date
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayTimestamp = today.getTime();
+    // Filter by GitHub username (author or committer) and by 'today' in client's timezone
+    const target = username.toLowerCase();
+    const startTs = startOfTodayUTC.getTime();
+
+    const extractLoginFromEmail = (email?: string): string | null => {
+      if (!email) return null;
+      const m1 = email.match(/^\d+\+([\w-]+)@users\.noreply\.github\.com$/i);
+      if (m1) return m1[1].toLowerCase();
+      const m2 = email.match(/^([\w-]+)@users\.noreply\.github\.com$/i);
+      if (m2) return m2[1].toLowerCase();
+      return null;
+    };
 
     const commits = allCommits.filter((commit: any) => {
-      // Check if commit author login matches the username (case-insensitive)
       const authorLogin = commit.author?.login?.toLowerCase();
-      const targetUsername = username.toLowerCase();
-      const matchesAuthor = authorLogin === targetUsername;
-      
-      // Check if commit is from today
-      const commitDate = new Date(commit.commit.author.date);
-      const isToday = commitDate.getTime() >= todayTimestamp;
-      
-      console.log(`Checking commit: author="${commit.author?.login}", matches="${matchesAuthor}", isToday="${isToday}", date="${commit.commit.author.date}"`);
-      
-      return matchesAuthor && isToday;
+      const committerLogin = commit.committer?.login?.toLowerCase();
+      const authorName = commit.commit?.author?.name?.toLowerCase();
+      const committerName = commit.commit?.committer?.name?.toLowerCase();
+      const authorEmail = commit.commit?.author?.email;
+      const committerEmail = commit.commit?.committer?.email;
+      const authorDerived = extractLoginFromEmail(authorEmail);
+      const committerDerived = extractLoginFromEmail(committerEmail);
+
+      const matchesUser =
+        authorLogin === target ||
+        committerLogin === target ||
+        authorDerived === target ||
+        committerDerived === target ||
+        authorName === target ||
+        committerName === target;
+
+      const dateStr = commit.commit?.author?.date || commit.commit?.committer?.date;
+      const commitDate = dateStr ? new Date(dateStr) : new Date(0);
+      const isToday = commitDate.getTime() >= startTs;
+
+      console.log(
+        `Checking commit: author="${commit.author?.login}", committer="${commit.committer?.login}", authorEmail="${authorEmail}", committerEmail="${committerEmail}", derived=["${authorDerived}","${committerDerived}"], matches="${matchesUser}", isToday="${isToday}", date="${dateStr}"`
+      );
+
+      return matchesUser && isToday;
     });
 
-    console.log(`Found ${commits.length} commits for today from user ${username} (filtered from ${allCommits.length} total commits)`);
+    console.log(`Found ${commits.length} commits for today from user ${username} (filtered from ${allCommits.length} total commits) `);
 
     if (commits.length === 0) {
+      const note = allCommits.length > 0
+        ? `В ветке есть ${allCommits.length} коммит(ов) за последние 36 часов, но не от пользователя ${username} (по данным автора/коммиттера и с учётом часового пояса клиента).`
+        : `За последние 36 часов коммитов не обнаружено.`;
       return new Response(
         JSON.stringify({ 
-          analysis: `У пользователя ${username} не было коммитов за сегодня в репозитории ${repo} (ветка ${branch}). Проверено ${allCommits.length} коммитов за последние 36 часов.`
+          analysis: `Коммиты пользователя ${username} за сегодня не найдены в репозитории ${repo} (ветка ${branch}). ${note}`
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );

@@ -165,6 +165,7 @@ export const UserCommitsAnalysis = () => {
           username: user.username,
           repo: selectedRepo,
           branch: selectedBranch,
+          timezoneOffsetMinutes: new Date().getTimezoneOffset(),
         },
       });
 
