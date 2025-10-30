@@ -21,6 +21,7 @@ import TaskCanvas from './TaskCanvas';
 import { VerificationReview } from './VerificationReview';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import Chat from '@/pages/Chat';
+import { UserCommitsAnalysis } from './UserCommitsAnalysis';
 
 interface User {
   id: string;
@@ -1466,58 +1467,7 @@ const AdminPanel = () => {
         </TabsContent>
 
         <TabsContent value="whatdone" className="mt-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Выполненные задачи</CardTitle>
-              <CardDescription>
-                Список всех завершенных задач
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Название</TableHead>
-                    <TableHead>Исполнитель</TableHead>
-                    <TableHead>Приоритет</TableHead>
-                    <TableHead>Завершено</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {getCompletedTasks().length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={4} className="text-center text-muted-foreground">
-                        Нет выполненных задач
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    getCompletedTasks().map((task) => (
-                      <TableRow key={task.id}>
-                        <TableCell className="font-medium">{task.title}</TableCell>
-                        <TableCell>
-                          {task.profiles?.username || 'Не назначено'}
-                        </TableCell>
-                        <TableCell>
-                          <Badge 
-                            variant={
-                              task.priority >= 8 ? 'destructive' : 
-                              task.priority >= 6 ? 'default' : 
-                              'secondary'
-                            }
-                          >
-                            {task.priority}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          {task.completed_at ? format(new Date(task.completed_at), 'dd.MM.yyyy HH:mm') : '-'}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <UserCommitsAnalysis />
         </TabsContent>
 
         <TabsContent value="chat" className="mt-6">
