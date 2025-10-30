@@ -38,6 +38,7 @@ interface Task {
   priority: number;
   deadline?: string;
   created_at: string;
+  completed_at?: string;
   assigned_to?: string;
   canvas_nodes?: any[];
   canvas_edges?: any[];
@@ -312,6 +313,7 @@ const AdminPanel = () => {
           priority,
           deadline,
           created_at,
+          completed_at,
           assigned_to,
           canvas_nodes,
           canvas_edges
@@ -638,11 +640,12 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex items-center justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-5 max-w-5xl">
+          <TabsList className="grid grid-cols-6 max-w-6xl">
             <TabsTrigger value="management">Управление задачами</TabsTrigger>
             <TabsTrigger value="users">Управление пользователями</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
             <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
+            <TabsTrigger value="whatdone">Что сделали?</TabsTrigger>
             <TabsTrigger value="chat">Чат</TabsTrigger>
           </TabsList>
 
@@ -1460,6 +1463,61 @@ const AdminPanel = () => {
               title="KPI Dashboard"
             />
           )}
+        </TabsContent>
+
+        <TabsContent value="whatdone" className="mt-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Выполненные задачи</CardTitle>
+              <CardDescription>
+                Список всех завершенных задач
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Название</TableHead>
+                    <TableHead>Исполнитель</TableHead>
+                    <TableHead>Приоритет</TableHead>
+                    <TableHead>Завершено</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {getCompletedTasks().length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center text-muted-foreground">
+                        Нет выполненных задач
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    getCompletedTasks().map((task) => (
+                      <TableRow key={task.id}>
+                        <TableCell className="font-medium">{task.title}</TableCell>
+                        <TableCell>
+                          {task.profiles?.username || 'Не назначено'}
+                        </TableCell>
+                        <TableCell>
+                          <Badge 
+                            variant={
+                              task.priority >= 8 ? 'destructive' : 
+                              task.priority >= 6 ? 'default' : 
+                              'secondary'
+                            }
+                          >
+                            {task.priority}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {task.completed_at ? format(new Date(task.completed_at), 'dd.MM.yyyy HH:mm') : '-'}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         <TabsContent value="chat" className="mt-6">
