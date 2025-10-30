@@ -12,14 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { username, repo, branch, timezoneOffsetMinutes } = await req.json();
-    
-    if (!username) {
-      return new Response(
-        JSON.stringify({ error: 'Username is required' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
+    const { repo, branch, timezoneOffsetMinutes } = await req.json();
 
     if (!repo) {
       return new Response(
@@ -54,7 +47,7 @@ serve(async (req) => {
       );
     }
 
-    console.log(`Analyzing commits for user: ${username} in ${repo}/${branch}`);
+    console.log(`Analyzing all commits in ${repo}/${branch}`);
 
     // Use client's timezone to compute start of 'today'
     const tzOffset = typeof timezoneOffsetMinutes === 'number' ? timezoneOffsetMinutes : 0; // minutes
@@ -100,65 +93,28 @@ serve(async (req) => {
 
     const allCommits = await commitsResponse.json();
 
-    // Log all commit authors for debugging
     console.log(`Total commits fetched: ${allCommits.length}`);
-    allCommits.forEach((commit: any, idx: number) => {
-      console.log(
-        `Commit ${idx + 1}: author.login="${commit.author?.login}", committer.login="${commit.committer?.login}", commit.author.name="${commit.commit?.author?.name}", commit.committer.name="${commit.commit?.committer?.name}", date="${commit.commit?.author?.date}"`
-      );
-    });
 
-    // Filter by GitHub username (author or committer) and by 'today' in client's timezone
-    const target = username.toLowerCase();
+    // Filter by 'today' in client's timezone
     const startTs = startOfTodayUTC.getTime();
 
-    const extractLoginFromEmail = (email?: string): string | null => {
-      if (!email) return null;
-      const m1 = email.match(/^\d+\+([\w-]+)@users\.noreply\.github\.com$/i);
-      if (m1) return m1[1].toLowerCase();
-      const m2 = email.match(/^([\w-]+)@users\.noreply\.github\.com$/i);
-      if (m2) return m2[1].toLowerCase();
-      return null;
-    };
-
     const commits = allCommits.filter((commit: any) => {
-      const authorLogin = commit.author?.login?.toLowerCase();
-      const committerLogin = commit.committer?.login?.toLowerCase();
-      const authorName = commit.commit?.author?.name?.toLowerCase();
-      const committerName = commit.commit?.committer?.name?.toLowerCase();
-      const authorEmail = commit.commit?.author?.email;
-      const committerEmail = commit.commit?.committer?.email;
-      const authorDerived = extractLoginFromEmail(authorEmail);
-      const committerDerived = extractLoginFromEmail(committerEmail);
-
-      const matchesUser =
-        authorLogin === target ||
-        committerLogin === target ||
-        authorDerived === target ||
-        committerDerived === target ||
-        authorName === target ||
-        committerName === target;
-
       const dateStr = commit.commit?.author?.date || commit.commit?.committer?.date;
       const commitDate = dateStr ? new Date(dateStr) : new Date(0);
       const isToday = commitDate.getTime() >= startTs;
 
-      console.log(
-        `Checking commit: author="${commit.author?.login}", committer="${commit.committer?.login}", authorEmail="${authorEmail}", committerEmail="${committerEmail}", derived=["${authorDerived}","${committerDerived}"], matches="${matchesUser}", isToday="${isToday}", date="${dateStr}"`
-      );
-
-      return matchesUser && isToday;
+      return isToday;
     });
 
-    console.log(`Found ${commits.length} commits for today from user ${username} (filtered from ${allCommits.length} total commits) `);
+    console.log(`Found ${commits.length} commits for today (filtered from ${allCommits.length} total commits)`);
 
     if (commits.length === 0) {
       const note = allCommits.length > 0
-        ? `В ветке есть ${allCommits.length} коммит(ов) за последние 36 часов, но не от пользователя ${username} (по данным автора/коммиттера и с учётом часового пояса клиента).`
+        ? `В ветке есть ${allCommits.length} коммит(ов) за последние 36 часов, но не за сегодня (с учётом часового пояса клиента).`
         : `За последние 36 часов коммитов не обнаружено.`;
       return new Response(
         JSON.stringify({ 
-          analysis: `Коммиты пользователя ${username} за сегодня не найдены в репозитории ${repo} (ветка ${branch}). ${note}`
+          analysis: `Коммиты за сегодня не найдены в репозитории ${repo} (ветка ${branch}). ${note}`
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -166,7 +122,8 @@ serve(async (req) => {
 
     // Format commits for analysis
     const commitsText = commits.map((commit: any, index: number) => {
-      return `${index + 1}. ${commit.commit.message}\n   SHA: ${commit.sha.substring(0, 7)}\n   Время: ${new Date(commit.commit.author.date).toLocaleString('ru-RU')}`;
+      const author = commit.author?.login || commit.commit?.author?.name || 'Неизвестный автор';
+      return `${index + 1}. ${commit.commit.message}\n   Автор: ${author}\n   SHA: ${commit.sha.substring(0, 7)}\n   Время: ${new Date(commit.commit.author.date).toLocaleString('ru-RU')}`;
     }).join('\n\n');
 
     // Analyze commits with GPT-5
@@ -181,11 +138,11 @@ serve(async (req) => {
         messages: [
           {
             role: 'system',
-            content: 'Ты - помощник для анализа коммитов разработчика. Твоя задача - проанализировать список коммитов за день и дать краткую сводку основных изменений. Отвечай на русском языке. Будь кратким и структурированным.'
+            content: 'Ты - помощник для анализа коммитов разработчиков. Твоя задача - проанализировать список всех коммитов за день и дать краткую сводку основных изменений по каждому автору и общую картину работы. Отвечай на русском языке. Будь кратким и структурированным.'
           },
           {
             role: 'user',
-            content: `Проанализируй коммиты пользователя ${username} за сегодня в репозитории ${repo} (ветка ${branch}) и дай краткую сводку изменений:\n\n${commitsText}`
+            content: `Проанализируй все коммиты за сегодня в репозитории ${repo} (ветка ${branch}) и дай краткую сводку изменений:\n\n${commitsText}`
           }
         ],
         max_completion_tokens: 1000,
