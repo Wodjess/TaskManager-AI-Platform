@@ -12,11 +12,25 @@ serve(async (req) => {
   }
 
   try {
-    const { username } = await req.json();
+    const { username, repo, branch } = await req.json();
     
     if (!username) {
       return new Response(
         JSON.stringify({ error: 'Username is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!repo) {
+      return new Response(
+        JSON.stringify({ error: 'Repository is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!branch) {
+      return new Response(
+        JSON.stringify({ error: 'Branch is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -40,59 +54,52 @@ serve(async (req) => {
       );
     }
 
-    console.log(`Analyzing commits for user: ${username}`);
+    console.log(`Analyzing commits for user: ${username} in ${repo}/${branch}`);
 
     // Get today's date range
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const todayISO = today.toISOString();
 
-    // Fetch user's repositories from GitHub
-    // Note: You need to specify the repo or get all repos the user has access to
-    // For this example, we'll fetch from a specific repo that should be configured
-    // You may want to make this configurable or fetch from multiple repos
-    
-    // For now, let's assume we're checking commits across all accessible repos
-    // This is a simplified version - in production you'd want to specify repos
-    const searchResponse = await fetch(
-      `https://api.github.com/search/commits?q=author:${username}+author-date:>=${todayISO}&sort=author-date&order=desc&per_page=100`,
+    // Fetch commits from the specific repository and branch
+    const commitsResponse = await fetch(
+      `https://api.github.com/repos/${repo}/commits?sha=${branch}&author=${username}&since=${todayISO}&per_page=100`,
       {
         headers: {
           'Authorization': `Bearer ${GITHUB_TOKEN}`,
-          'Accept': 'application/vnd.github.cloak-preview+json',
+          'Accept': 'application/vnd.github.v3+json',
           'User-Agent': 'Lovable-Task-Manager',
         },
       }
     );
 
-    if (!searchResponse.ok) {
-      const errorText = await searchResponse.text();
-      console.error('GitHub API error:', searchResponse.status, errorText);
+    if (!commitsResponse.ok) {
+      const errorText = await commitsResponse.text();
+      console.error('GitHub API error:', commitsResponse.status, errorText);
       
-      let errorMessage = `GitHub API error: ${searchResponse.status}`;
-      if (searchResponse.status === 404) {
-        errorMessage = `Пользователь "${username}" не найден на GitHub`;
-      } else if (searchResponse.status === 401) {
+      let errorMessage = `GitHub API error: ${commitsResponse.status}`;
+      if (commitsResponse.status === 404) {
+        errorMessage = `Репозиторий "${repo}" или ветка "${branch}" не найдены`;
+      } else if (commitsResponse.status === 401) {
         errorMessage = 'GitHub токен недействителен';
-      } else if (searchResponse.status === 403) {
+      } else if (commitsResponse.status === 403) {
         errorMessage = 'Нет прав доступа. Проверьте разрешения GitHub токена.';
       }
       
       return new Response(
         JSON.stringify({ error: errorMessage }),
-        { status: searchResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: commitsResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const searchData = await searchResponse.json();
-    const commits = searchData.items || [];
+    const commits = await commitsResponse.json();
 
     console.log(`Found ${commits.length} commits for today`);
 
     if (commits.length === 0) {
       return new Response(
         JSON.stringify({ 
-          analysis: `У пользователя ${username} не было коммитов за сегодня.`
+          analysis: `У пользователя ${username} не было коммитов за сегодня в репозитории ${repo} (ветка ${branch}).`
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
@@ -100,7 +107,7 @@ serve(async (req) => {
 
     // Format commits for analysis
     const commitsText = commits.map((commit: any, index: number) => {
-      return `${index + 1}. ${commit.commit.message}\n   Репозиторий: ${commit.repository.full_name}\n   Время: ${new Date(commit.commit.author.date).toLocaleString('ru-RU')}`;
+      return `${index + 1}. ${commit.commit.message}\n   SHA: ${commit.sha.substring(0, 7)}\n   Время: ${new Date(commit.commit.author.date).toLocaleString('ru-RU')}`;
     }).join('\n\n');
 
     // Analyze commits with GPT-5
@@ -119,7 +126,7 @@ serve(async (req) => {
           },
           {
             role: 'user',
-            content: `Проанализируй коммиты пользователя ${username} за сегодня и дай краткую сводку изменений:\n\n${commitsText}`
+            content: `Проанализируй коммиты пользователя ${username} за сегодня в репозитории ${repo} (ветка ${branch}) и дай краткую сводку изменений:\n\n${commitsText}`
           }
         ],
         max_completion_tokens: 1000,
