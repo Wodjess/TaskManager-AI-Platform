@@ -56,14 +56,15 @@ serve(async (req) => {
 
     console.log(`Analyzing commits for user: ${username} in ${repo}/${branch}`);
 
-    // Get today's date range
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const todayISO = today.toISOString();
+    // Get date range with buffer to account for timezones (last 36 hours)
+    const now = new Date();
+    const sinceDate = new Date(now.getTime() - 36 * 60 * 60 * 1000);
+    const sinceISO = sinceDate.toISOString();
 
-    // Fetch commits from the specific repository and branch
+    // Fetch commits from the specific repository and branch WITHOUT author filter
+    // We'll filter by GitHub username (author.login) manually after fetching
     const commitsResponse = await fetch(
-      `https://api.github.com/repos/${repo}/commits?sha=${branch}&author=${username}&since=${todayISO}&per_page=100`,
+      `https://api.github.com/repos/${repo}/commits?sha=${branch}&since=${sinceISO}&per_page=100`,
       {
         headers: {
           'Authorization': `Bearer ${GITHUB_TOKEN}`,
@@ -92,14 +93,30 @@ serve(async (req) => {
       );
     }
 
-    const commits = await commitsResponse.json();
+    const allCommits = await commitsResponse.json();
 
-    console.log(`Found ${commits.length} commits for today`);
+    // Filter commits by GitHub username (author.login) and today's date
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayTimestamp = today.getTime();
+
+    const commits = allCommits.filter((commit: any) => {
+      // Check if commit author login matches the username
+      const matchesAuthor = commit.author?.login === username;
+      
+      // Check if commit is from today
+      const commitDate = new Date(commit.commit.author.date);
+      const isToday = commitDate.getTime() >= todayTimestamp;
+      
+      return matchesAuthor && isToday;
+    });
+
+    console.log(`Found ${commits.length} commits for today from user ${username} (filtered from ${allCommits.length} total commits)`);
 
     if (commits.length === 0) {
       return new Response(
         JSON.stringify({ 
-          analysis: `У пользователя ${username} не было коммитов за сегодня в репозитории ${repo} (ветка ${branch}).`
+          analysis: `У пользователя ${username} не было коммитов за сегодня в репозитории ${repo} (ветка ${branch}). Проверено ${allCommits.length} коммитов за последние 36 часов.`
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
