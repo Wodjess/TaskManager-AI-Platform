@@ -95,18 +95,28 @@ serve(async (req) => {
 
     const allCommits = await commitsResponse.json();
 
-    // Filter commits by GitHub username (author.login) and today's date
+    // Log all commit authors for debugging
+    console.log(`Total commits fetched: ${allCommits.length}`);
+    allCommits.forEach((commit: any, idx: number) => {
+      console.log(`Commit ${idx + 1}: author.login="${commit.author?.login}", commit.author.name="${commit.commit.author.name}", date="${commit.commit.author.date}"`);
+    });
+
+    // Filter commits by GitHub username (case-insensitive) and today's date
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const todayTimestamp = today.getTime();
 
     const commits = allCommits.filter((commit: any) => {
-      // Check if commit author login matches the username
-      const matchesAuthor = commit.author?.login === username;
+      // Check if commit author login matches the username (case-insensitive)
+      const authorLogin = commit.author?.login?.toLowerCase();
+      const targetUsername = username.toLowerCase();
+      const matchesAuthor = authorLogin === targetUsername;
       
       // Check if commit is from today
       const commitDate = new Date(commit.commit.author.date);
       const isToday = commitDate.getTime() >= todayTimestamp;
+      
+      console.log(`Checking commit: author="${commit.author?.login}", matches="${matchesAuthor}", isToday="${isToday}", date="${commit.commit.author.date}"`);
       
       return matchesAuthor && isToday;
     });
