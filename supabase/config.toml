@@ -30,9 +30,3 @@ cpu_time = 36000
 
 [functions.increment-safety-scores]
 verify_jwt = false
-
-[functions.analyze-user-commits]
-verify_jwt = true
-
-[functions.get-org-repositories]
-verify_jwt = true
