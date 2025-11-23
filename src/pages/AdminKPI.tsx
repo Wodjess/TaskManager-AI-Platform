@@ -235,16 +235,9 @@ const AdminKPI = () => {
         const userTasks = (tasksData || []).filter(t => {
           if (t.assigned_to !== user.user_id) return false;
           
-          // Check if completed in current month
-          const completedDate = t.completed_at ? new Date(t.completed_at) : null;
-          const isCompletedThisMonth = completedDate && completedDate >= monthStart && completedDate <= monthEnd;
-          
-          // Check if estimated_hours was set/updated in current month
-          const updatedDate = new Date(t.updated_at);
-          const hasHoursSetThisMonth = t.estimated_hours && updatedDate >= monthStart && updatedDate <= monthEnd;
-          
-          // Include task if it was completed OR had hours set in current month
-          return isCompletedThisMonth || hasHoursSetThisMonth;
+          // Filter ONLY by completion date in current month
+          const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
+          return completedDate >= monthStart && completedDate <= monthEnd;
         });
 
         const completedTasksCount = userTasks.length;
@@ -317,17 +310,10 @@ const AdminKPI = () => {
 
       if (error) throw error;
 
-      // Filter by current month - include tasks completed OR with hours set this month
+      // Filter ONLY by completion date in current month
       const filteredTasks = (tasksData || []).filter(t => {
-        // Check if completed in current month
-        const completedDate = t.completed_at ? new Date(t.completed_at) : null;
-        const isCompletedThisMonth = completedDate && completedDate >= monthStart && completedDate <= monthEnd;
-        
-        // Check if estimated_hours was set/updated in current month
-        const updatedDate = new Date(t.updated_at);
-        const hasHoursSetThisMonth = t.estimated_hours && updatedDate >= monthStart && updatedDate <= monthEnd;
-        
-        return isCompletedThisMonth || hasHoursSetThisMonth;
+        const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
+        return completedDate >= monthStart && completedDate <= monthEnd;
       });
 
       setEmployeeTasks(filteredTasks as Task[]);
