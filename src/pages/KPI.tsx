@@ -130,13 +130,21 @@ const KPI = () => {
       } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at, updated_at').eq('assigned_to', user.id);
       if (error) throw error;
       
-      // Filter only completed tasks from current month
+      // Filter completed tasks that either:
+      // 1. Were completed in current month, OR
+      // 2. Have estimated_hours and were updated in current month (hours added this month)
       const completedTasksThisMonth = (data as Task[]).filter(t => {
         if (t.status !== 'completed') return false;
         
-        // Use completed_at if available, otherwise use updated_at
-        const taskDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
-        return taskDate >= monthStart && taskDate <= monthEnd;
+        // Check if completed in current month
+        const completedDate = t.completed_at ? new Date(t.completed_at) : null;
+        const isCompletedThisMonth = completedDate && completedDate >= monthStart && completedDate <= monthEnd;
+        
+        // Check if estimated_hours was set/updated in current month
+        const updatedDate = new Date(t.updated_at);
+        const hasHoursSetThisMonth = t.estimated_hours && updatedDate >= monthStart && updatedDate <= monthEnd;
+        
+        return isCompletedThisMonth || hasHoursSetThisMonth;
       });
       
       setTasks(completedTasksThisMonth);
