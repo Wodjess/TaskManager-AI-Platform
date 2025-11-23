@@ -197,6 +197,32 @@ const KPI = () => {
     }
   }, [user, isAdmin, profile, hoursMultiplier]);
 
+  // Subscribe to task updates
+  useEffect(() => {
+    if (!user || isAdmin) return;
+
+    const channel = supabase
+      .channel('kpi-task-updates')
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'tasks',
+          filter: `assigned_to=eq.${user.id}`
+        },
+        () => {
+          // Refetch stats when any task is updated
+          fetchTaskStats();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [user, isAdmin, profile, hoursMultiplier]);
+
   // Authentication redirect check
   if (!authLoading && !user) {
     return <Navigate to="/auth" replace />;
@@ -216,11 +242,16 @@ const KPI = () => {
   }
   return <UserLayout username={profile?.username}>
       <div className="space-y-6">
-        <div>
-          <h1 className="font-bold text-4xl text-slate-100">KPI</h1>
-          <p className="text-muted-foreground">
-            Ваши ключевые показатели эффективности за {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
-          </p>
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="font-bold text-4xl text-slate-100">KPI</h1>
+            <p className="text-muted-foreground">
+              Ваши ключевые показатели эффективности за {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
+            </p>
+          </div>
+          <Button onClick={fetchTaskStats} disabled={loading} variant="outline">
+            {loading ? 'Обновление...' : 'Обновить'}
+          </Button>
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
