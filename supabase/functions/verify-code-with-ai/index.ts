@@ -180,9 +180,9 @@ Respond with a JSON object in this format:
   "issues": ["list of any issues found, or empty array if none"]
 }`;
 
-    console.log('Sending verification request to OpenAI using o3 (reasoning model)...');
+    console.log('Sending verification request to OpenAI using gpt-5.1-codex via Responses API...');
 
-    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+    const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_KEY}`,
@@ -190,18 +190,19 @@ Respond with a JSON object in this format:
       },
       body: JSON.stringify({
         model: 'gpt-5.1-codex',
-        messages: [
+        input: [
           {
             role: 'system',
-            content: 'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object. Be concise in your feedback.'
+            content:
+              'You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object. Be concise in your feedback.',
           },
           {
             role: 'user',
-            content: prompt
-          }
+            content: prompt,
+          },
         ],
         response_format: { type: 'json_object' },
-        max_completion_tokens: 8000
+        max_output_tokens: 8000,
       }),
     });
 
@@ -215,35 +216,23 @@ Respond with a JSON object in this format:
     }
 
     const openaiData = await openaiResponse.json();
-    console.log('OpenAI response status:', openaiData.choices?.[0]?.finish_reason);
-    console.log('Token usage:', JSON.stringify(openaiData.usage));
-    
-    // Parse response from Chat Completions API
+    console.log('OpenAI Responses API output type:', openaiData.type || openaiData.output?.[0]?.type);
+    console.log('Token usage (if available):', JSON.stringify(openaiData.usage || openaiData.output_metadata || {}));
+
+    // Parse response from Responses API
     let aiResponse;
     try {
-      const messageContent = openaiData.choices?.[0]?.message?.content;
-      const finishReason = openaiData.choices?.[0]?.finish_reason;
-      
-      // Handle case where model ran out of tokens
-      if (finishReason === 'length' && !messageContent) {
-        console.error('Model hit token limit without producing output');
-        return new Response(
-          JSON.stringify({ 
-            error: 'AI verification timeout', 
-            details: 'The code review took too long. Try with a smaller commit or simpler changes.',
-            rawResponse: openaiData 
-          }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-      
+      const firstOutput = Array.isArray(openaiData.output) ? openaiData.output[0] : null;
+      const firstContent = firstOutput?.content?.[0];
+      const messageContent = firstContent?.text ?? firstContent?.output_text ?? null;
+
       if (!messageContent) {
-        console.error('No message content in response:', JSON.stringify(openaiData));
+        console.error('No message content in Responses API output:', JSON.stringify(openaiData));
         throw new Error('No content in OpenAI response');
       }
-      
-      aiResponse = JSON.parse(messageContent);
-      
+
+      aiResponse = typeof messageContent === 'string' ? JSON.parse(messageContent) : messageContent;
+
       // Validate required fields
       if (typeof aiResponse.passed !== 'boolean') {
         throw new Error('Missing or invalid "passed" field');
@@ -260,10 +249,10 @@ Respond with a JSON object in this format:
     } catch (parseError) {
       console.error('Error parsing OpenAI response:', parseError);
       return new Response(
-        JSON.stringify({ 
-          error: 'Failed to parse AI response', 
+        JSON.stringify({
+          error: 'Failed to parse AI response',
           details: parseError instanceof Error ? parseError.message : 'Unknown parse error',
-          rawResponse: openaiData 
+          rawResponse: openaiData,
         }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
