@@ -30,3 +30,6 @@ cpu_time = 36000
 
 [functions.increment-safety-scores]
 verify_jwt = false
+
+[functions.summarize-daily-work]
+verify_jwt = true
