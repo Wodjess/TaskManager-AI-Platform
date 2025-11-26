@@ -118,9 +118,8 @@ const Tasks = () => {
 
       if (error) throw error;
 
-      setTasks(tasks.map(task => 
-        task.id === taskId ? { ...task, status: newStatus, completed_at: updateData.completed_at } : task
-      ));
+      // Reload all tasks to get fresh verification_history and other fields
+      await fetchUserTasks();
 
       toast({
         title: "Статус обновлен",
