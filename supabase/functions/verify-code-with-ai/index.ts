@@ -201,7 +201,7 @@ Respond with a JSON object in this format:
             content: prompt,
           },
         ],
-        text: { format: 'json_object' },
+        text: { format: { type: 'json_object' } },
       }),
     });
 
