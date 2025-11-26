@@ -7,6 +7,7 @@ import TaskCanvas from './TaskCanvas';
 import { useState } from 'react';
 import CommitSelector from './CommitSelector';
 import { TaskVerificationChat } from './TaskVerificationChat';
+import { supabase } from '@/integrations/supabase/client';
 
 interface Task {
   id: string;
@@ -114,10 +115,23 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
     setCommitSelectorOpen(true);
   };
 
-  const handleCommitVerificationSuccess = () => {
-    if (onStatusChange) {
-      onStatusChange(task.id, 'completed');
+  const handleCommitVerificationSuccess = async () => {
+    // Reload task from database to get updated verification_history
+    const { data: updatedTask } = await supabase
+      .from('tasks')
+      .select('*')
+      .eq('id', task.id)
+      .single();
+
+    if (updatedTask && onStatusChange) {
+      // If verification passed, task status will be 'completed'
+      // If failed, status stays the same but verification_history is updated
+      const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+      onStatusChange(task.id, newStatus);
     }
+    
+    // Force re-render by closing and reopening if needed
+    setCommitSelectorOpen(false);
   };
 
   return (
