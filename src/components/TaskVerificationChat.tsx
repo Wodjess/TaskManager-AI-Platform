@@ -60,6 +60,12 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
           content: JSON.stringify(attempt.result),
         });
       });
+    } else if (task.ai_verification_context) {
+      // Fallback if verification_history is empty but context exists
+      initialMessages.push({
+        role: 'context',
+        content: 'История верификации загружается... Обновите страницу, если не видите последнюю попытку.',
+      });
     }
 
     setMessages(initialMessages);
@@ -117,8 +123,8 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     }
   };
 
-  // Don't show button if no verification history
-  if (!task.verification_history || task.verification_history.length === 0) {
+  // Show button if there's any verification context or history
+  if ((!task.verification_history || task.verification_history.length === 0) && !task.ai_verification_context) {
     return null;
   }
 

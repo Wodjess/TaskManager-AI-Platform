@@ -267,6 +267,9 @@ const CommitSelector = ({
           .eq('id', taskId);
 
         if (updateError) throw updateError;
+
+        // Reload task to get updated verification_history
+        onSuccess(); // This will trigger task reload in parent component
       }
     } catch (error) {
       console.error('Error verifying commit:', error);
