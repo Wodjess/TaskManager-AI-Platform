@@ -50,7 +50,9 @@ serve(async (req) => {
         model: 'gpt-5-codex',
         instructions: 'You are a helpful code reviewer assistant. Answer follow-up questions about your previous code review.',
         input: conversationMessages.map(m => `${m.role}: ${m.content}`).join('\n\n'),
-        max_output_tokens: 2000
+        text: { format: { type: 'text' } },
+        reasoning: { effort: 'low' },
+        max_output_tokens: 2000,
       }),
     });
 
