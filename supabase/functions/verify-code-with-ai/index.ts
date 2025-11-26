@@ -128,7 +128,7 @@ Respond with a JSON object in this format:
   "issues": ["list of any issues found, or empty array if none"]
 }`;
 
-    console.log('Sending verification request to OpenAI using gpt-5...');
+    console.log('Sending verification request to OpenAI using gpt-5.1-codex...');
 
     const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -137,7 +137,7 @@ Respond with a JSON object in this format:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5-2025-08-07',
+        model: 'gpt-5.1-codex',
         messages: [
           {
             role: 'system',
