@@ -189,7 +189,7 @@ Respond with a JSON object in this format:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'o3-2025-04-16',
+        model: 'gpt-5.1-codex',
         messages: [
           {
             role: 'system',
