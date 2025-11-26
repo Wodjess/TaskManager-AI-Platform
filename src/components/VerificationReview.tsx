@@ -298,7 +298,7 @@ export const VerificationReview = () => {
 
       {/* Task Selection Dialog */}
       <Dialog open={showTaskDialog} onOpenChange={setShowTaskDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="w-[80vw] max-w-none">
           <DialogHeader>
             <DialogTitle>
               Выберите задачу - {selectedUser?.full_name || selectedUser?.username}
