@@ -17,6 +17,7 @@ interface Commit {
   date: string;
   author_login?: string;
   author_name?: string;
+  diff?: string;
 }
 
 interface UserSummary {

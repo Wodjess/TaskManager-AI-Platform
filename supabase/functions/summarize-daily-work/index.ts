@@ -14,6 +14,7 @@ interface Commit {
   date: string;
   author_login: string;
   author_name: string;
+  diff?: string;
 }
 
 interface UserSummary {
@@ -153,6 +154,38 @@ serve(async (req) => {
 
     console.log(`Collected ${allCommits.length} commits for ${targetDate}`);
 
+    // Load diffs for all commits
+    console.log(`Loading diffs for ${allCommits.length} commits...`);
+    for (const commit of allCommits) {
+      try {
+        // Find the repo for this commit
+        const repo = repos.find(r => r.name === commit.repo);
+        if (!repo) continue;
+
+        const diffResponse = await fetch(
+          `https://api.github.com/repos/${repo.full_name}/commits/${commit.sha}`,
+          {
+            headers: {
+              'Authorization': `Bearer ${GITHUB_TOKEN}`,
+              'Accept': 'application/vnd.github.diff',
+              'User-Agent': 'Lovable-Task-Manager',
+            },
+          }
+        );
+
+        if (diffResponse.ok) {
+          const diffText = await diffResponse.text();
+          // Limit diff size to avoid token overflow (max 2000 chars per diff)
+          commit.diff = diffText.length > 2000 ? diffText.substring(0, 2000) + '\n... (truncated)' : diffText;
+        } else {
+          console.error(`Failed to fetch diff for commit ${commit.sha}`);
+        }
+      } catch (error) {
+        console.error(`Error loading diff for commit ${commit.sha}:`, error);
+      }
+    }
+    console.log(`Loaded diffs for commits`);
+
     // Group commits by user
     const userCommitsMap = new Map<string, Commit[]>();
     const unmatchedCommits: Commit[] = [];
@@ -208,10 +241,14 @@ serve(async (req) => {
       
       console.log(`Generating summary for ${username} (${commits.length} commits)`);
 
-      // Prepare commits text for AI
-      const commitsText = commits.map(c => 
-        `[${c.repo}/${c.branch}] ${c.message}`
-      ).join('\n');
+      // Prepare commits text for AI with diffs
+      const commitsText = commits.map(c => {
+        let text = `[${c.repo}/${c.branch}] ${c.message}`;
+        if (c.diff) {
+          text += `\n\nИзменения в коде:\n${c.diff}`;
+        }
+        return text;
+      }).join('\n\n---\n\n');
 
       // Call OpenAI for summarization
       const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -225,14 +262,14 @@ serve(async (req) => {
           messages: [
             {
               role: 'system',
-              content: 'Ты помощник менеджера проектов. Проанализируй список коммитов разработчика за день и создай краткую суммаризацию (2-3 предложения) на русском языке: что сделал разработчик, над какими функциями/задачами работал. Будь конкретным и информативным.'
+              content: 'Ты помощник менеджера проектов. Проанализируй список коммитов разработчика за день, включая изменения в коде (diff), и создай краткую суммаризацию (2-4 предложения) на русском языке: что сделал разработчик, над какими функциями/задачами работал, какие изменения внес в код. Будь конкретным и информативным, упоминай технические детали.'
             },
             {
               role: 'user',
               content: `Коммиты разработчика ${profile?.full_name || username} за ${targetDate}:\n\n${commitsText}`
             }
           ],
-          max_tokens: 300,
+          max_tokens: 500,
           temperature: 0.7,
         }),
       });
