@@ -78,11 +78,49 @@ serve(async (req) => {
 
     const commitData = await commitResponse.json();
     
-    // Extract changed files and their diffs
+    // Extract changed files and fetch their full content
     const files = commitData.files || [];
-    const changesDescription = files.map((file: any) => {
-      return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nPatch:\n${file.patch || 'No patch available'}`;
-    }).join('\n\n---\n\n');
+    
+    // Fetch full content of each changed file
+    const fileContents = await Promise.all(
+      files.map(async (file: any) => {
+        try {
+          // Skip deleted files
+          if (file.status === 'removed') {
+            return `File: ${file.filename}\nStatus: deleted\n`;
+          }
+          
+          // Fetch full file content from GitHub
+          const contentResponse = await fetch(
+            `https://api.github.com/repos/${repo}/contents/${file.filename}?ref=${commitSha}`,
+            {
+              headers: {
+                'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                'Accept': 'application/vnd.github.v3+json',
+                'User-Agent': 'Lovable-Task-Manager',
+              },
+            }
+          );
+          
+          if (!contentResponse.ok) {
+            console.error(`Failed to fetch content for ${file.filename}:`, contentResponse.status);
+            return `File: ${file.filename}\nStatus: ${file.status}\nError: Could not fetch full content\n`;
+          }
+          
+          const contentData = await contentResponse.json();
+          
+          // Decode base64 content
+          const content = atob(contentData.content);
+          
+          return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nFull file content:\n${content}`;
+        } catch (error) {
+          console.error(`Error fetching content for ${file.filename}:`, error);
+          return `File: ${file.filename}\nStatus: ${file.status}\nError: ${error instanceof Error ? error.message : 'Unknown error'}\n`;
+        }
+      })
+    );
+    
+    const changesDescription = fileContents.join('\n\n---\n\n');
 
     // Build history context
     let historyContext = '';
@@ -110,10 +148,10 @@ Current commit being verified:
 Commit Message:
 ${commitData.commit.message}
 
-Code Changes:
+Changed Files (Full Content):
 ${changesDescription}
 
-Please analyze if the code changes properly implement the task requirements. Consider:
+Please analyze if the code changes properly implement the task requirements. You have access to the complete file contents, not just the diffs. Consider:
 1. Does the code address the task requirements?
 2. Is the implementation correct and complete?
 3. Are there any obvious bugs or issues?
