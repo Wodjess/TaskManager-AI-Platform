@@ -201,8 +201,7 @@ Respond with a JSON object in this format:
             content: prompt,
           },
         ],
-        response_format: { type: 'json_object' },
-        max_output_tokens: 8000,
+        text: { format: 'json_object', max_output_tokens: 8000 },
       }),
     });
 
