@@ -109,10 +109,24 @@ serve(async (req) => {
           
           const contentData = await contentResponse.json();
           
-          // Decode base64 content
-          const content = atob(contentData.content);
+          // Decode base64 content - GitHub returns base64 encoded content
+          const base64Content = contentData.content.replace(/\n/g, '');
           
-          return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nFull file content:\n${content}`;
+          try {
+            // Use standard base64 decoding
+            const binaryString = atob(base64Content);
+            const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+              bytes[i] = binaryString.charCodeAt(i);
+            }
+            const content = new TextDecoder('utf-8').decode(bytes);
+            
+            return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nFull file content:\n${content}`;
+          } catch (decodeError) {
+            console.error(`Failed to decode ${file.filename}:`, decodeError);
+            // Fallback to showing patch if decoding fails
+            return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nPatch:\n${file.patch || 'No patch available'}`;
+          }
         } catch (error) {
           console.error(`Error fetching content for ${file.filename}:`, error);
           return `File: ${file.filename}\nStatus: ${file.status}\nError: ${error instanceof Error ? error.message : 'Unknown error'}\n`;
@@ -166,7 +180,7 @@ Respond with a JSON object in this format:
   "issues": ["list of any issues found, or empty array if none"]
 }`;
 
-    console.log('Sending verification request to OpenAI using gpt-5.1-codex...');
+    console.log('Sending verification request to OpenAI using o3 (reasoning model)...');
 
     const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -175,7 +189,7 @@ Respond with a JSON object in this format:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5.1-codex',
+        model: 'o3-2025-04-16',
         messages: [
           {
             role: 'system',
