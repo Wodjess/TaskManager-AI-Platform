@@ -221,8 +221,11 @@ Respond with a JSON object in this format:
     // Parse response from Responses API
     let aiResponse;
     try {
-      const firstOutput = Array.isArray(openaiData.output) ? openaiData.output[0] : null;
-      const firstContent = firstOutput?.content?.[0];
+      // Find the message output (not reasoning)
+      const messageOutput = Array.isArray(openaiData.output)
+        ? openaiData.output.find((item: any) => item.type === 'message')
+        : null;
+      const firstContent = messageOutput?.content?.[0];
       const messageContent = firstContent?.text ?? firstContent?.output_text ?? null;
 
       if (!messageContent) {
