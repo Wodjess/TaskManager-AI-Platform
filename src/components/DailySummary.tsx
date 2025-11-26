@@ -3,11 +3,14 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { Calendar } from './ui/calendar';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from './ui/use-toast';
-import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit } from 'lucide-react';
+import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
+import { cn } from '@/lib/utils';
 
 interface Commit {
   sha: string;
@@ -39,7 +42,7 @@ interface DailySummaryData {
 export const DailySummary = () => {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<DailySummaryData | null>(null);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
 
   const toggleUserExpanded = (username: string) => {
@@ -55,8 +58,9 @@ export const DailySummary = () => {
   const loadDailySummary = async () => {
     setLoading(true);
     try {
+      const dateStr = format(selectedDate, 'yyyy-MM-dd');
       const { data: result, error } = await supabase.functions.invoke('summarize-daily-work', {
-        body: { date: selectedDate }
+        body: { date: dateStr }
       });
 
       if (error) throw error;
@@ -81,13 +85,30 @@ export const DailySummary = () => {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <input
-          type="date"
-          value={selectedDate}
-          onChange={(e) => setSelectedDate(e.target.value)}
-          className="px-3 py-2 border rounded-md"
-          max={new Date().toISOString().split('T')[0]}
-        />
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              className={cn(
+                "w-[280px] justify-start text-left font-normal bg-background",
+                !selectedDate && "text-muted-foreground"
+              )}
+            >
+              <CalendarIcon className="mr-2 h-4 w-4" />
+              {selectedDate ? format(selectedDate, "d MMMM yyyy", { locale: ru }) : <span>Выберите дату</span>}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-auto p-0 bg-popover border-border" align="start">
+            <Calendar
+              mode="single"
+              selected={selectedDate}
+              onSelect={(date) => date && setSelectedDate(date)}
+              disabled={(date) => date > new Date()}
+              initialFocus
+              className={cn("p-3 pointer-events-auto")}
+            />
+          </PopoverContent>
+        </Popover>
         <Button onClick={loadDailySummary} disabled={loading}>
           {loading ? (
             <>
