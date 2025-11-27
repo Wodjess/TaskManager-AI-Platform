@@ -32,10 +32,10 @@ serve(async (req) => {
   }
 
   try {
-    const { date } = await req.json();
+    const { date, force = false } = await req.json();
     const targetDate = date || new Date().toISOString().split('T')[0];
     
-    console.log(`Starting daily summary for date: ${targetDate}`);
+    console.log(`Starting daily summary for date: ${targetDate}, force: ${force}`);
 
     const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
     const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
@@ -47,6 +47,29 @@ serve(async (req) => {
     }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Check if we have cached data and force is false
+    if (!force) {
+      const { data: cachedSummary, error: cacheError } = await supabase
+        .from('daily_summaries')
+        .select('*')
+        .eq('date', targetDate)
+        .single();
+
+      if (!cacheError && cachedSummary) {
+        console.log(`Returning cached data for ${targetDate}`);
+        return new Response(
+          JSON.stringify({
+            ...cachedSummary.summary_data,
+            cached: true,
+            updated_at: cachedSummary.updated_at,
+          }),
+          {
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+    }
 
     // Get all users from profiles
     const { data: profiles, error: profilesError } = await supabase
@@ -303,12 +326,39 @@ serve(async (req) => {
 
     console.log(`Generated summaries for ${userSummaries.length} users`);
 
+    // Prepare response data
+    const responseData = {
+      date: targetDate,
+      users: userSummaries,
+      users_without_commits: usersWithoutCommits,
+      unmatched_commits: unmatchedCommits,
+    };
+
+    // Save to database (upsert)
+    const { error: upsertError } = await supabase
+      .from('daily_summaries')
+      .upsert(
+        {
+          date: targetDate,
+          summary_data: responseData,
+          updated_at: new Date().toISOString(),
+        },
+        {
+          onConflict: 'date',
+        }
+      );
+
+    if (upsertError) {
+      console.error('Error saving to database:', upsertError);
+    } else {
+      console.log(`Saved summary for ${targetDate} to database`);
+    }
+
     return new Response(
       JSON.stringify({
-        date: targetDate,
-        users: userSummaries,
-        users_without_commits: usersWithoutCommits,
-        unmatched_commits: unmatchedCommits,
+        ...responseData,
+        cached: false,
+        updated_at: new Date().toISOString(),
       }),
       {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },

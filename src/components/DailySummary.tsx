@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Badge } from './ui/badge';
@@ -37,6 +37,8 @@ interface DailySummaryData {
   users: UserSummary[];
   users_without_commits: string[];
   unmatched_commits: Commit[];
+  cached?: boolean;
+  updated_at?: string;
 }
 
 export const DailySummary = () => {
@@ -55,12 +57,12 @@ export const DailySummary = () => {
     setExpandedUsers(newExpanded);
   };
 
-  const loadDailySummary = async () => {
+  const loadDailySummary = async (force: boolean = false) => {
     setLoading(true);
     try {
       const dateStr = format(selectedDate, 'yyyy-MM-dd');
       const { data: result, error } = await supabase.functions.invoke('summarize-daily-work', {
-        body: { date: dateStr }
+        body: { date: dateStr, force }
       });
 
       if (error) throw error;
@@ -81,6 +83,10 @@ export const DailySummary = () => {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    loadDailySummary(false);
+  }, [selectedDate]);
 
   return (
     <div className="space-y-6">
@@ -109,7 +115,7 @@ export const DailySummary = () => {
             />
           </PopoverContent>
         </Popover>
-        <Button onClick={loadDailySummary} disabled={loading}>
+        <Button onClick={() => loadDailySummary(true)} disabled={loading}>
           {loading ? (
             <>
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -122,6 +128,16 @@ export const DailySummary = () => {
             </>
           )}
         </Button>
+        {data?.cached !== undefined && (
+          <Badge variant={data.cached ? "secondary" : "default"}>
+            {data.cached ? '📦 Из кэша' : '✨ Свежие данные'}
+          </Badge>
+        )}
+        {data?.updated_at && (
+          <span className="text-sm text-muted-foreground">
+            Обновлено: {format(new Date(data.updated_at), "d MMM HH:mm", { locale: ru })}
+          </span>
+        )}
       </div>
 
       {data && (
