@@ -62,6 +62,30 @@ export type Database = {
         }
         Relationships: []
       }
+      daily_summaries: {
+        Row: {
+          created_at: string | null
+          date: string
+          id: string
+          summary_data: Json
+          updated_at: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          date: string
+          id?: string
+          summary_data: Json
+          updated_at?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          date?: string
+          id?: string
+          summary_data?: Json
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
       group_call_participants: {
         Row: {
           call_id: string
