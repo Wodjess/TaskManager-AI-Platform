@@ -33,3 +33,6 @@ verify_jwt = false
 
 [functions.summarize-daily-work]
 verify_jwt = true
+
+[functions.chat-about-commits]
+verify_jwt = true

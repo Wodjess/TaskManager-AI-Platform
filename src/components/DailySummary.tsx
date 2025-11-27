@@ -7,10 +7,11 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Calendar } from './ui/calendar';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from './ui/use-toast';
-import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon } from 'lucide-react';
+import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon, MessageCircle } from 'lucide-react';
 import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
+import { UserCommitsChat } from './UserCommitsChat';
 
 interface Commit {
   sha: string;
@@ -46,6 +47,7 @@ export const DailySummary = () => {
   const [data, setData] = useState<DailySummaryData | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
+  const [expandedChats, setExpandedChats] = useState<Set<string>>(new Set());
 
   const toggleUserExpanded = (username: string) => {
     const newExpanded = new Set(expandedUsers);
@@ -55,6 +57,16 @@ export const DailySummary = () => {
       newExpanded.add(username);
     }
     setExpandedUsers(newExpanded);
+  };
+
+  const toggleChatExpanded = (username: string) => {
+    const newExpanded = new Set(expandedChats);
+    if (newExpanded.has(username)) {
+      newExpanded.delete(username);
+    } else {
+      newExpanded.add(username);
+    }
+    setExpandedChats(newExpanded);
   };
 
   const loadDailySummary = async (force: boolean = false) => {
@@ -213,6 +225,34 @@ export const DailySummary = () => {
                       <p className="mt-1">{commit.message.split('\n')[0]}</p>
                     </div>
                   ))}
+                </CollapsibleContent>
+              </Collapsible>
+
+              <Collapsible
+                open={expandedChats.has(user.username)}
+                onOpenChange={() => toggleChatExpanded(user.username)}
+              >
+                <CollapsibleTrigger asChild>
+                  <Button variant="outline" size="sm" className="mt-2 w-full">
+                    <MessageCircle className="h-4 w-4 mr-2" />
+                    Задать вопрос о коммитах
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <UserCommitsChat
+                    username={user.username}
+                    fullName={user.full_name}
+                    date={data.date}
+                    commits={user.commits.map(c => ({
+                      sha: c.sha,
+                      message: c.message,
+                      date: c.date,
+                      author: c.author_name || c.author_login || '',
+                      repository: c.repo,
+                      branch: c.branch,
+                      diff: c.diff
+                    }))}
+                  />
                 </CollapsibleContent>
               </Collapsible>
             </Card>
