@@ -1,10 +1,10 @@
 project_id = "jlqkeaggabfuqzskadto"
 
 [functions.delete-user]
-verify_jwt = false
+verify_jwt = true
 
 [functions.change-user-password]
-verify_jwt = false
+verify_jwt = true
 
 [functions.estimate-task-hours]
 verify_jwt = true
