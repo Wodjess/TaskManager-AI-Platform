@@ -137,7 +137,7 @@ serve(async (req) => {
 
           if (taskData && taskData.verification_history) {
             verificationHistory = Array.isArray(taskData.verification_history) 
-              ? taskData.verification_history 
+              ? taskData.verification_history.slice(-2) // Keep only last 2 verifications
               : [];
           }
         }
@@ -212,7 +212,7 @@ Be thorough but fair. Consider:
           },
           body: JSON.stringify({
             model: 'gpt-5.1-codex',
-            max_output_tokens: 6000,
+            max_output_tokens: 16000,
             reasoning: { effort: 'high' },
             input: prompt,
             text: {
@@ -231,6 +231,26 @@ Be thorough but fair. Consider:
 
         const aiData = await aiResponse.json();
         console.log('[background] AI response received');
+
+        // Log token usage
+        if (aiData.usage) {
+          console.log('[background] Token usage:', {
+            input: aiData.usage.input_tokens,
+            output: aiData.usage.output_tokens,
+            reasoning: aiData.usage.output_tokens_details?.reasoning_tokens,
+            total: aiData.usage.total_tokens,
+            status: aiData.status
+          });
+        }
+
+        // Check for incomplete response
+        if (aiData.status === 'incomplete') {
+          console.error('[background] Response incomplete:', {
+            reason: aiData.incomplete_details?.reason,
+            usage: aiData.usage
+          });
+          throw new Error(`AI response incomplete: ${aiData.incomplete_details?.reason || 'unknown reason'}`);
+        }
 
         // Extract text from Responses API format
         let aiMessage = '';
