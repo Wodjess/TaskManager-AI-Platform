@@ -10,7 +10,10 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import TaskCard from '@/components/TaskCard';
-import { CheckCircle2, ChevronDown } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Eye } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import TaskDescription from '@/components/TaskDescription';
 
 interface Task {
   id: string;
@@ -203,13 +206,14 @@ const Tasks = () => {
             </CollapsibleTrigger>
             <CollapsibleContent>
               <CardContent>
-                <Table>
+                  <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>Задача</TableHead>
                       <TableHead>Приоритет</TableHead>
                       <TableHead>Дата создания</TableHead>
                       <TableHead>Дедлайн</TableHead>
+                      <TableHead>Действия</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -255,6 +259,26 @@ const Tasks = () => {
                           ) : (
                             <span className="text-muted-foreground">Не установлен</span>
                           )}
+                        </TableCell>
+                        <TableCell>
+                          <Dialog>
+                            <DialogTrigger asChild>
+                              <Button variant="ghost" size="sm">
+                                <Eye className="h-4 w-4 mr-2" />
+                                Описание
+                              </Button>
+                            </DialogTrigger>
+                            <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+                              <DialogHeader>
+                                <DialogTitle>{task.title}</DialogTitle>
+                              </DialogHeader>
+                              {task.description ? (
+                                <TaskDescription description={task.description} />
+                              ) : (
+                                <p className="text-muted-foreground text-sm">Описание отсутствует</p>
+                              )}
+                            </DialogContent>
+                          </Dialog>
                         </TableCell>
                       </TableRow>
                     ))}
