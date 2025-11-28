@@ -10,7 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { BookOpen, Send, Loader2, Trash2, CalendarIcon } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { format, startOfMonth, endOfMonth } from 'date-fns';
+import { format, startOfMonth, endOfMonth, addDays, differenceInDays } from 'date-fns';
 import { ru } from 'date-fns/locale';
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -28,7 +28,32 @@ const TasksKnowledge = () => {
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [startDate, setStartDate] = useState<Date>(startOfMonth(new Date()));
-  const [endDate, setEndDate] = useState<Date>(endOfMonth(new Date()));
+  const [endDate, setEndDate] = useState<Date>(addDays(startOfMonth(new Date()), 14));
+
+  const handleStartDateChange = (date: Date | undefined) => {
+    if (!date) return;
+    setStartDate(date);
+    
+    // Если разница с endDate больше 15 дней, корректируем endDate
+    if (differenceInDays(endDate, date) > 15) {
+      setEndDate(addDays(date, 15));
+    }
+  };
+
+  const handleEndDateChange = (date: Date | undefined) => {
+    if (!date) return;
+    
+    // Проверяем, что разница не больше 15 дней
+    if (differenceInDays(date, startDate) <= 15) {
+      setEndDate(date);
+    } else {
+      toast({
+        variant: "destructive",
+        title: "Недопустимый период",
+        description: "Разница между датами не должна превышать 15 дней"
+      });
+    }
+  };
   const chatEndRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({
@@ -122,7 +147,7 @@ const TasksKnowledge = () => {
                   <Calendar
                     mode="single"
                     selected={startDate}
-                    onSelect={(date) => date && setStartDate(date)}
+                    onSelect={handleStartDateChange}
                     initialFocus
                     className="pointer-events-auto"
                   />
@@ -142,7 +167,10 @@ const TasksKnowledge = () => {
                   <Calendar
                     mode="single"
                     selected={endDate}
-                    onSelect={(date) => date && setEndDate(date)}
+                    onSelect={handleEndDateChange}
+                    disabled={(date) => {
+                      return differenceInDays(date, startDate) > 15 || date < startDate;
+                    }}
                     initialFocus
                     className="pointer-events-auto"
                   />
