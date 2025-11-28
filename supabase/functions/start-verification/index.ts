@@ -274,11 +274,17 @@ Be thorough but fair. Consider:
         if (taskId) {
           const newVerificationEntry = {
             timestamp: new Date().toISOString(),
-            commitSha,
-            passed: verificationResult.passed,
-            confidence: verificationResult.confidence,
-            feedback: verificationResult.feedback,
-            issues: verificationResult.issues || []
+            commit_sha: commitSha,
+            commit_message: commitData.commit.message,
+            commit_author: commitData.commit.author.name,
+            files_changed: files.length,
+            changes_diff: filesContext,
+            result: {
+              passed: verificationResult.passed,
+              confidence: verificationResult.confidence,
+              feedback: verificationResult.feedback,
+              issues: verificationResult.issues || []
+            }
           };
 
           const updatedHistory = [...verificationHistory, newVerificationEntry];
@@ -289,7 +295,7 @@ Be thorough but fair. Consider:
               code_review_passed: verificationResult.passed,
               commit_sha: commitSha,
               verification_history: updatedHistory,
-              ai_verification_context: aiMessage,
+              ai_verification_context: prompt,
               ai_full_response: aiData,
               ai_reasoning_summary: verificationResult,
               last_ai_verification_at: new Date().toISOString(),
