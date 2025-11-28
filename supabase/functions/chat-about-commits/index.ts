@@ -95,11 +95,11 @@ ${commitsContext}`;
     const data = await response.json();
     console.log('OpenAI response data:', JSON.stringify(data, null, 2));
     
-    const answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text;
+    let answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || '';
 
-    if (!answer) {
-      console.error('No answer found in response. Full data:', data);
-      throw new Error('No answer from OpenAI');
+    if (!answer || answer.trim() === '') {
+      console.warn('OpenAI returned empty content, using fallback message');
+      answer = 'Извини, я не смог сформировать содержательный ответ по этим коммитам. Попробуй переформулировать вопрос или уточнить, что именно нужно проанализировать.';
     }
 
     return new Response(
