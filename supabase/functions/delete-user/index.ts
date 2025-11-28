@@ -25,17 +25,17 @@ Deno.serve(async (req) => {
   try {
     console.log('Processing DELETE request...')
     
-    // Get request body
-    const body = await req.json()
-    console.log('Request body:', body)
-    
-    if (!body.userId) {
+    // Verify JWT and check admin role
+    const authHeader = req.headers.get('Authorization')
+    if (!authHeader) {
       return new Response(
-        JSON.stringify({ error: 'ID пользователя обязателен' }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
+    const token = authHeader.replace('Bearer ', '')
+    
     // Get environment variables
     const supabaseUrl = Deno.env.get('SUPABASE_URL')
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
@@ -60,6 +60,43 @@ Deno.serve(async (req) => {
         persistSession: false
       }
     })
+
+    // Verify the user making the request
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token)
+    
+    if (authError || !user) {
+      console.error('Auth error:', authError)
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // Check if user has admin role
+    const { data: roleData, error: roleError } = await supabase
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', user.id)
+      .single()
+
+    if (roleError || roleData?.role !== 'admin') {
+      console.error('Role check failed:', roleError)
+      return new Response(
+        JSON.stringify({ error: 'Forbidden: Admin access required' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // Get request body
+    const body = await req.json()
+    console.log('Request body:', body)
+    
+    if (!body.userId) {
+      return new Response(
+        JSON.stringify({ error: 'ID пользователя обязателен' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
 
     console.log('Attempting to delete user:', body.userId)
 
