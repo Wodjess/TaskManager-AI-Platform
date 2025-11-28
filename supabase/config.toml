@@ -42,3 +42,6 @@ verify_jwt = true
 
 [functions.check-verification]
 verify_jwt = true
+
+[functions.tasks-knowledge-chat]
+verify_jwt = true
