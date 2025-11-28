@@ -10,7 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { BookOpen, Send, Loader2, Trash2, CalendarIcon } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { format, startOfMonth, endOfMonth, addDays, differenceInDays } from 'date-fns';
+import { format, startOfMonth, endOfMonth, addDays, subDays, differenceInDays } from 'date-fns';
 import { ru } from 'date-fns/locale';
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -27,8 +27,8 @@ const TasksKnowledge = () => {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
-  const [startDate, setStartDate] = useState<Date>(startOfMonth(new Date()));
-  const [endDate, setEndDate] = useState<Date>(addDays(startOfMonth(new Date()), 14));
+  const [startDate, setStartDate] = useState<Date>(subDays(new Date(), 15));
+  const [endDate, setEndDate] = useState<Date>(new Date());
 
   const handleStartDateChange = (date: Date | undefined) => {
     if (!date) return;
