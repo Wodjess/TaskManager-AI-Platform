@@ -7,7 +7,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { BookOpen, Send, Loader2, Trash2 } from 'lucide-react';
+import { BookOpen, Send, Loader2, Trash2, CalendarIcon } from 'lucide-react';
+import { Calendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { format, startOfMonth, endOfMonth } from 'date-fns';
+import { ru } from 'date-fns/locale';
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -23,6 +27,8 @@ const TasksKnowledge = () => {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [startDate, setStartDate] = useState<Date>(startOfMonth(new Date()));
+  const [endDate, setEndDate] = useState<Date>(endOfMonth(new Date()));
   const chatEndRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({
@@ -45,7 +51,9 @@ const TasksKnowledge = () => {
       } = await supabase.functions.invoke('tasks-knowledge-chat', {
         body: {
           question: chatInput,
-          chatHistory: chatMessages
+          chatHistory: chatMessages,
+          startDate: format(startDate, 'yyyy-MM-dd'),
+          endDate: format(endDate, 'yyyy-MM-dd')
         }
       });
       if (error) throw error;
@@ -86,7 +94,7 @@ const TasksKnowledge = () => {
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
-              <div>
+              <div className="flex-1">
                 <CardTitle className="flex items-center gap-2">
                   <BookOpen className="w-5 h-5" />
                   Методичка - База знаний задач
@@ -99,6 +107,47 @@ const TasksKnowledge = () => {
                   <Trash2 className="h-4 w-4 mr-2" />
                   Очистить
                 </Button>}
+            </div>
+            
+            <div className="flex items-center gap-2 pt-4 flex-wrap">
+              <span className="text-sm text-muted-foreground">Период:</span>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-2">
+                    <CalendarIcon className="h-4 w-4" />
+                    {format(startDate, 'dd.MM.yyyy', { locale: ru })}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={startDate}
+                    onSelect={(date) => date && setStartDate(date)}
+                    initialFocus
+                    className="pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
+              
+              <span className="text-sm text-muted-foreground">—</span>
+              
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="outline" size="sm" className="gap-2">
+                    <CalendarIcon className="h-4 w-4" />
+                    {format(endDate, 'dd.MM.yyyy', { locale: ru })}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={endDate}
+                    onSelect={(date) => date && setEndDate(date)}
+                    initialFocus
+                    className="pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
             </div>
           </CardHeader>
           <CardContent>
