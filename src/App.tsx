@@ -8,7 +8,7 @@ import KPI from "./pages/KPI";
 import AdminKPI from "./pages/AdminKPI";
 import Auth from "./pages/Auth";
 import Tests from "./pages/Tests";
-import Chat from "./pages/Chat";
+import TasksKnowledge from "./pages/TasksKnowledge";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -41,7 +41,7 @@ const App = () => (
           <Routes>
             <Route path="/" element={<Index />} />
             <Route path="/kpi" element={<KPI />} />
-            <Route path="/chat" element={<Chat />} />
+            <Route path="/knowledge" element={<TasksKnowledge />} />
             <Route path="/tests" element={<Tests />} />
             <Route path="/admin/kpi" element={<AdminKPI />} />
             <Route path="/auth" element={<Auth />} />
