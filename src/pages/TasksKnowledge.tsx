@@ -29,20 +29,18 @@ const TasksKnowledge = () => {
   const [chatLoading, setChatLoading] = useState(false);
   const [startDate, setStartDate] = useState<Date>(subDays(new Date(), 15));
   const [endDate, setEndDate] = useState<Date>(new Date());
-
   const handleStartDateChange = (date: Date | undefined) => {
     if (!date) return;
     setStartDate(date);
-    
+
     // Если разница с endDate больше 15 дней, корректируем endDate
     if (differenceInDays(endDate, date) > 15) {
       setEndDate(addDays(date, 15));
     }
   };
-
   const handleEndDateChange = (date: Date | undefined) => {
     if (!date) return;
-    
+
     // Проверяем, что разница не больше 15 дней
     if (differenceInDays(date, startDate) <= 15) {
       setEndDate(date);
@@ -140,17 +138,13 @@ const TasksKnowledge = () => {
                 <PopoverTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-2">
                     <CalendarIcon className="h-4 w-4" />
-                    {format(startDate, 'dd.MM.yyyy', { locale: ru })}
+                    {format(startDate, 'dd.MM.yyyy', {
+                    locale: ru
+                  })}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={startDate}
-                    onSelect={handleStartDateChange}
-                    initialFocus
-                    className="pointer-events-auto"
-                  />
+                  <Calendar mode="single" selected={startDate} onSelect={handleStartDateChange} initialFocus className="pointer-events-auto" />
                 </PopoverContent>
               </Popover>
               
@@ -160,20 +154,15 @@ const TasksKnowledge = () => {
                 <PopoverTrigger asChild>
                   <Button variant="outline" size="sm" className="gap-2">
                     <CalendarIcon className="h-4 w-4" />
-                    {format(endDate, 'dd.MM.yyyy', { locale: ru })}
+                    {format(endDate, 'dd.MM.yyyy', {
+                    locale: ru
+                  })}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
-                    mode="single"
-                    selected={endDate}
-                    onSelect={handleEndDateChange}
-                    disabled={(date) => {
-                      return differenceInDays(date, startDate) > 15 || date < startDate;
-                    }}
-                    initialFocus
-                    className="pointer-events-auto"
-                  />
+                  <Calendar mode="single" selected={endDate} onSelect={handleEndDateChange} disabled={date => {
+                  return differenceInDays(date, startDate) > 15 || date < startDate;
+                }} initialFocus className="pointer-events-auto" />
                 </PopoverContent>
               </Popover>
             </div>
@@ -211,15 +200,7 @@ const TasksKnowledge = () => {
                 </Button>
               </div>
 
-              <div className="bg-muted/50 rounded-lg p-4 space-y-2">
-                <p className="text-sm font-medium">Что умеет методичка:</p>
-                <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-                  <li>Находит задачи по описанию или теме</li>
-                  <li>Показывает историю работы каждого сотрудника</li>
-                  <li>Помогает вспомнить детали прошлых решений</li>
-                  <li>Отвечает на вопросы о статусе и прогрессе задач</li>
-                </ul>
-              </div>
+              
             </div>
           </CardContent>
         </Card>
