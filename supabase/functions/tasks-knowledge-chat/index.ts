@@ -121,20 +121,8 @@ serve(async (req) => {
       
       return `
 Задача ${idx + 1}:
-- ID: ${task.id}
 - Название: ${task.title}
 - Описание: ${task.description || 'Нет описания'}
-- Статус: ${task.status}
-- Оценка времени: ${task.estimated_hours ? `${task.estimated_hours} часов` : 'Не оценено'}
-- Назначена на: ${assignedToUser ? `${assignedToUser.username} (${assignedToUser.full_name || 'без ФИО'})` : 'Не назначена'}
-- Создал: ${assignedByUser ? `${assignedByUser.username} (${assignedByUser.full_name || 'без ФИО'})` : 'Неизвестно'}
-- Дата создания: ${task.created_at}
-- Дата завершения: ${task.completed_at || 'Не завершена'}
-- Дедлайн: ${task.deadline || 'Не установлен'}
-- GitHub репозиторий: ${task.github_repo || 'Не указан'}
-- Коммит: ${task.commit_sha || 'Не указан'}
-- Ветка: ${task.branch || 'Не указана'}
-- Code review: ${task.code_review_passed ? 'Пройден' : 'Не пройден'}
 ${task.ai_verification_context ? `- Контекст верификации AI:\n${task.ai_verification_context}` : ''}
 `;
     }).join('\n---\n');
@@ -172,8 +160,8 @@ ${tasksContext}
       },
       body: JSON.stringify({
         model: 'gpt-5.1-codex',
-        max_output_tokens: 16000,
-        reasoning: { effort: 'high' },
+        max_output_tokens: 3000,
+        reasoning: { effort: 'low' },
         input: messages
       }),
     });
