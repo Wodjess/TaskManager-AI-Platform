@@ -18,7 +18,7 @@ serve(async (req) => {
   }
 
   try {
-    const { question, chatHistory } = await req.json();
+    const { question, chatHistory, startDate, endDate } = await req.json();
     
     if (!question || typeof question !== 'string') {
       return new Response(
@@ -47,13 +47,15 @@ serve(async (req) => {
       );
     }
 
-    console.log('Fetching all tasks for knowledge base...');
+    console.log('Fetching tasks for knowledge base...');
+    if (startDate) console.log('Start date:', startDate);
+    if (endDate) console.log('End date:', endDate);
 
     // Create Supabase client
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    // Fetch all tasks with user profiles
-    const { data: tasks, error: tasksError } = await supabase
+    // Fetch tasks with optional date filtering
+    let query = supabase
       .from('tasks')
       .select(`
         id,
@@ -71,8 +73,19 @@ serve(async (req) => {
         branch,
         code_review_passed,
         ai_verification_context
-      `)
-      .order('created_at', { ascending: false });
+      `);
+
+    // Apply date filters if provided
+    if (startDate) {
+      query = query.gte('created_at', startDate);
+    }
+    if (endDate) {
+      query = query.lte('created_at', `${endDate}T23:59:59`);
+    }
+
+    query = query.order('created_at', { ascending: false });
+
+    const { data: tasks, error: tasksError } = await query;
 
     if (tasksError) {
       console.error('Error fetching tasks:', tasksError);
@@ -149,18 +162,19 @@ ${tasksContext}
       { role: 'user', content: question }
     ];
 
-    console.log('Calling OpenAI GPT-5 mini...');
+    console.log('Calling OpenAI gpt-5.1-codex...');
 
-    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+    const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5-mini-2025-08-07',
-        messages,
-        max_completion_tokens: 2000,
+        model: 'gpt-5.1-codex',
+        max_output_tokens: 16000,
+        reasoning: { effort: 'high' },
+        input: messages
       }),
     });
 
@@ -176,15 +190,34 @@ ${tasksContext}
     const openaiData = await openaiResponse.json();
     console.log('OpenAI response received');
     
+    // Check for incomplete response
+    if (openaiData.status === 'incomplete') {
+      console.warn('Response incomplete:', openaiData.incomplete_reason);
+    }
+
+    // Log token usage
     if (openaiData.usage) {
       console.log('Token usage:', {
-        input: openaiData.usage.prompt_tokens,
-        output: openaiData.usage.completion_tokens,
+        input: openaiData.usage.input_tokens,
+        output: openaiData.usage.output_tokens,
         total: openaiData.usage.total_tokens
       });
     }
 
-    const answer = openaiData.choices[0]?.message?.content || 'Не удалось получить ответ';
+    // Extract answer from Responses API format
+    let answer = '';
+    if (openaiData.output && Array.isArray(openaiData.output)) {
+      const messageOutput = openaiData.output.find((item: any) => item.type === 'message');
+      if (messageOutput && messageOutput.content) {
+        const firstContent = messageOutput.content[0];
+        answer = firstContent?.text || firstContent?.output_text || '';
+      }
+    }
+
+    if (!answer) {
+      console.error('Failed to extract answer from response:', JSON.stringify(openaiData));
+      answer = 'Не удалось получить ответ';
+    }
 
     return new Response(
       JSON.stringify({ answer }),
