@@ -268,7 +268,7 @@ const Tasks = () => {
                                 Описание
                               </Button>
                             </DialogTrigger>
-                            <DialogContent className="w-[80vw] h-[80vh] max-w-[80vw] max-h-[80vh] overflow-y-auto">
+                            <DialogContent className="w-[90vw] h-[90vh] max-w-[90vw] max-h-[90vh] overflow-y-auto">
                               <DialogHeader>
                                 <DialogTitle>{task.title}</DialogTitle>
                               </DialogHeader>
