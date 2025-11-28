@@ -204,7 +204,7 @@ Be thorough but fair. Consider:
           throw new Error('OPENAI_KEY is not configured');
         }
 
-        const aiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+        const aiResponse = await fetch('https://api.openai.com/v1/responses', {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${openaiKey}`,
@@ -214,14 +214,12 @@ Be thorough but fair. Consider:
             model: 'gpt-5.1-codex',
             max_output_tokens: 6000,
             reasoning: { effort: 'high' },
-            messages: [
-              {
-                role: 'user',
-                content: prompt
+            input: prompt,
+            text: {
+              format: {
+                type: 'json_object'
               }
-            ],
-            temperature: 0.3,
-            response_format: { type: 'json_object' }
+            }
           }),
         });
 
@@ -234,9 +232,22 @@ Be thorough but fair. Consider:
         const aiData = await aiResponse.json();
         console.log('[background] AI response received');
 
-        const aiMessage = aiData.choices[0].message.content;
-        let verificationResult;
+        // Extract text from Responses API format
+        let aiMessage = '';
+        if (aiData.output && Array.isArray(aiData.output)) {
+          const messageOutput = aiData.output.find((item: any) => item.type === 'message');
+          if (messageOutput && messageOutput.content) {
+            const firstContent = messageOutput.content[0];
+            aiMessage = firstContent?.text || firstContent?.output_text || '';
+          }
+        }
 
+        if (!aiMessage) {
+          console.error('[background] No content in OpenAI response:', JSON.stringify(aiData));
+          throw new Error('No content in OpenAI response');
+        }
+
+        let verificationResult;
         try {
           verificationResult = JSON.parse(aiMessage);
         } catch (parseError) {
