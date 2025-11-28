@@ -80,9 +80,9 @@ ${commitsContext}`;
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5-mini-2025-08-07',
+        model: 'gpt-5-mini',
         messages,
-        max_completion_tokens: 1000,
+        max_completion_tokens: 6000,
       }),
     });
 
@@ -95,9 +95,22 @@ ${commitsContext}`;
     const data = await response.json();
     console.log('OpenAI response data:', JSON.stringify(data, null, 2));
     
+    // Логируем usage для мониторинга
+    console.log('Token usage:', {
+      prompt: data.usage?.prompt_tokens,
+      completion: data.usage?.completion_tokens,
+      reasoning: data.usage?.completion_tokens_details?.reasoning_tokens,
+      finishReason: data.choices?.[0]?.finish_reason
+    });
+    
     let answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || '';
+    const finishReason = data.choices?.[0]?.finish_reason;
 
-    if (!answer || answer.trim() === '') {
+    // Обработка finish_reason: "length"
+    if (finishReason === 'length' && (!answer || answer.trim() === '')) {
+      console.warn('Response truncated due to token limit, reasoning exhausted all tokens');
+      answer = 'Вопрос слишком сложный для текущего лимита. Попробуй разбить его на несколько более простых вопросов.';
+    } else if (!answer || answer.trim() === '') {
       console.warn('OpenAI returned empty content, using fallback message');
       answer = 'Извини, я не смог сформировать содержательный ответ по этим коммитам. Попробуй переформулировать вопрос или уточнить, что именно нужно проанализировать.';
     }
