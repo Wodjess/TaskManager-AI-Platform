@@ -93,9 +93,12 @@ ${commitsContext}`;
     }
 
     const data = await response.json();
-    const answer = data.choices[0]?.message?.content;
+    console.log('OpenAI response data:', JSON.stringify(data, null, 2));
+    
+    const answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text;
 
     if (!answer) {
+      console.error('No answer found in response. Full data:', data);
       throw new Error('No answer from OpenAI');
     }
 
