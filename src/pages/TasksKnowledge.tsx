@@ -175,7 +175,7 @@ const TasksKnowledge = () => {
                     <p className="text-muted-foreground mb-2">
                       Задайте вопрос о задачах или работе сотрудников
                     </p>
-                    <p className="text-sm text-muted-foreground">Примеры: "Кто работал над авторизацией?", "Какие задачи делал Дима в прошлом месяце?"</p>
+                    <p className="text-sm text-muted-foreground">Примеры: "Расскажи про прекрасную базу Димы"</p>
                   </div> : <div className="space-y-4">
                     {chatMessages.map((msg, idx) => <div key={idx} className={`p-4 rounded-lg ${msg.role === 'user' ? 'bg-primary text-primary-foreground ml-12' : 'bg-card border mr-12'}`}>
                         <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
