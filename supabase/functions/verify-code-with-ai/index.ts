@@ -191,7 +191,7 @@ Respond with a JSON object in this format:
       body: JSON.stringify({
         model: 'gpt-5.1-codex',
         max_output_tokens: 6000,
-        reasoning_effort: 'high',
+        reasoning: { effort: 'high' },
         input: [
           {
             role: 'system',
