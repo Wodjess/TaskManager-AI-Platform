@@ -499,6 +499,56 @@ export type Database = {
         }
         Relationships: []
       }
+      verification_jobs: {
+        Row: {
+          commit_sha: string
+          completed_at: string | null
+          created_at: string
+          error_message: string | null
+          id: string
+          repo: string
+          result: Json | null
+          status: string
+          task_description: string
+          task_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          commit_sha: string
+          completed_at?: string | null
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          repo: string
+          result?: Json | null
+          status?: string
+          task_description: string
+          task_id?: string | null
+          updated_at?: string
+        }
+        Update: {
+          commit_sha?: string
+          completed_at?: string | null
+          created_at?: string
+          error_message?: string | null
+          id?: string
+          repo?: string
+          result?: Json | null
+          status?: string
+          task_description?: string
+          task_id?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "verification_jobs_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never

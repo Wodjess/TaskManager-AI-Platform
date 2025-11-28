@@ -177,6 +177,101 @@ const CommitSelector = ({
     }
   };
 
+  const pollVerificationStatus = async (jobId: string) => {
+    const maxAttempts = 180; // 3 minutes max (180 * 1 second)
+    let attempts = 0;
+
+    const poll = async (): Promise<void> => {
+      try {
+        const { data, error } = await supabase.functions.invoke('check-verification', {
+          body: { jobId }
+        });
+
+        if (error) throw error;
+
+        console.log('Polling status:', data.status);
+
+        if (data.status === 'completed') {
+          // Verification completed successfully
+          setVerificationResult(data.result);
+          setIsVerifying(false);
+
+          if (data.result.passed) {
+            // Update task with commit info and mark as code review passed
+            const { error: updateError } = await supabase
+              .from('tasks')
+              .update({
+                github_repo: repo,
+                commit_sha: selectedCommit,
+                branch: branch,
+                code_review_passed: true,
+                status: 'completed',
+                completed_at: new Date().toISOString(),
+                last_ai_verification_at: new Date().toISOString(),
+                last_ai_verification_by: currentUserId
+              })
+              .eq('id', taskId);
+
+            if (updateError) throw updateError;
+
+            toast({
+              title: "✅ Проверка пройдена!",
+              description: "Код соответствует требованиям задачи. Задача завершена."
+            });
+
+            setTimeout(() => {
+              onSuccess();
+              onOpenChange(false);
+              setShowVerificationDialog(false);
+            }, 2000);
+          } else {
+            // Update last verification time even if check failed
+            const { error: updateError } = await supabase
+              .from('tasks')
+              .update({
+                last_ai_verification_at: new Date().toISOString(),
+                last_ai_verification_by: currentUserId
+              })
+              .eq('id', taskId);
+
+            if (updateError) throw updateError;
+
+            // Reload task to get updated verification_history
+            onSuccess(); // This will trigger task reload in parent component
+          }
+          return;
+        }
+
+        if (data.status === 'failed') {
+          // Verification failed
+          setIsVerifying(false);
+          throw new Error(data.errorMessage || 'Verification failed');
+        }
+
+        // Status is 'pending' or 'processing', continue polling
+        attempts++;
+        if (attempts >= maxAttempts) {
+          setIsVerifying(false);
+          throw new Error('Verification timeout - процесс занял слишком много времени');
+        }
+
+        // Poll again after 1 second
+        setTimeout(poll, 1000);
+      } catch (error) {
+        console.error('Polling error:', error);
+        setIsVerifying(false);
+        toast({
+          variant: "destructive",
+          title: "Ошибка проверки",
+          description: error instanceof Error ? error.message : "Не удалось получить результат проверки"
+        });
+      }
+    };
+
+    // Start polling
+    poll();
+  };
+
   const verifyCommit = async () => {
     if (!selectedCommit) return;
 
@@ -211,7 +306,8 @@ const CommitSelector = ({
     setVerificationResult(null);
 
     try {
-      const { data, error } = await supabase.functions.invoke('verify-code-with-ai', {
+      console.log('Starting verification job...');
+      const { data, error } = await supabase.functions.invoke('start-verification', {
         body: {
           repo: repo,
           commitSha: selectedCommit,
@@ -226,60 +322,23 @@ const CommitSelector = ({
         throw new Error(data.error);
       }
 
-      setVerificationResult(data);
+      console.log('Verification job started:', data.jobId);
+      toast({
+        title: "Проверка запущена",
+        description: "Ожидайте результатов анализа кода..."
+      });
 
-      if (data.passed) {
-        // Update task with commit info and mark as code review passed
-        const { error: updateError } = await supabase
-          .from('tasks')
-          .update({
-            github_repo: repo,
-            commit_sha: selectedCommit,
-            branch: branch,
-            code_review_passed: true,
-            status: 'completed',
-            completed_at: new Date().toISOString(),
-            last_ai_verification_at: new Date().toISOString(),
-            last_ai_verification_by: currentUserId
-          })
-          .eq('id', taskId);
+      // Start polling for results
+      pollVerificationStatus(data.jobId);
 
-        if (updateError) throw updateError;
-
-        toast({
-          title: "✅ Проверка пройдена!",
-          description: "Код соответствует требованиям задачи. Задача завершена."
-        });
-
-        setTimeout(() => {
-          onSuccess();
-          onOpenChange(false);
-          setShowVerificationDialog(false);
-        }, 2000);
-      } else {
-        // Update last verification time even if check failed
-        const { error: updateError } = await supabase
-          .from('tasks')
-          .update({
-            last_ai_verification_at: new Date().toISOString(),
-            last_ai_verification_by: currentUserId
-          })
-          .eq('id', taskId);
-
-        if (updateError) throw updateError;
-
-        // Reload task to get updated verification_history
-        onSuccess(); // This will trigger task reload in parent component
-      }
     } catch (error) {
-      console.error('Error verifying commit:', error);
+      console.error('Error starting verification:', error);
+      setIsVerifying(false);
       toast({
         variant: "destructive",
-        title: "Ошибка проверки",
-        description: error instanceof Error ? error.message : "Не удалось проверить код"
+        title: "Ошибка запуска проверки",
+        description: error instanceof Error ? error.message : "Не удалось запустить проверку кода"
       });
-    } finally {
-      setIsVerifying(false);
     }
   };
 
