@@ -497,7 +497,20 @@ const AdminKPI = () => {
   };
 
   const estimateAllTasks = async () => {
-    const tasksToEstimate = tasks.filter(t => !t.estimated_hours);
+    // Get current month start and end dates
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+    
+    // Filter tasks: no estimated hours AND completed in current month
+    const tasksToEstimate = tasks.filter(t => {
+      if (t.estimated_hours) return false; // Skip tasks that already have hours
+      if (t.status !== 'completed') return false; // Only completed tasks
+      
+      // Check if completed in current month
+      const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at || '');
+      return completedDate >= monthStart && completedDate <= monthEnd;
+    });
     
     if (tasksToEstimate.length === 0) {
       toast({
