@@ -145,7 +145,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                   KPI
                 </NavLink>
                 <NavLink
-                  to="/chat"
+                  to="/knowledge"
                   className={({ isActive }) =>
                     cn(
                       "flex items-center gap-2 px-4 py-2 rounded-md transition-all border-2",
@@ -156,7 +156,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                   }
                 >
                   <MessageSquare className="w-4 h-4" />
-                  Макс
+                  Методичка
                 </NavLink>
               </nav>
             </div>
