@@ -91,18 +91,21 @@ serve(async (req) => {
         batch.map(async (file) => {
           try {
             const existingSha = existingMap.get(file.path);
-            
-            if (existingSha === file.sha) {
-              console.log(`Skipping unchanged file: ${file.path}`);
-              skipped++;
-              return;
-            }
+
+            // ALWAYS reindex: model or embedding settings may change even if SHA не меняется
+            // Используем existingSha только для статистики (indexed vs updated)
 
             // Fetch file content
             console.log(`Fetching content for: ${file.path}`);
             const contentResponse = await fetch(
               `https://api.github.com/repos/The-BM-AI/Documentation/contents/${file.path}`,
               {
+                headers: {
+                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
+                  'Accept': 'application/vnd.github.v3.raw',
+                },
+              }
+            );
                 headers: {
                   'Authorization': `Bearer ${GITHUB_TOKEN}`,
                   'Accept': 'application/vnd.github.v3.raw',
