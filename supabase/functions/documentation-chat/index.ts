@@ -1,0 +1,193 @@
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import "https://deno.land/x/xhr@0.1.0/mod.ts";
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.56.0';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    const { question, chatHistory } = await req.json();
+    
+    if (!question || typeof question !== 'string') {
+      return new Response(
+        JSON.stringify({ error: 'Question is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+
+    if (!OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      console.error('Missing required environment variables');
+      return new Response(
+        JSON.stringify({ error: 'Server configuration error' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log('Processing question:', question);
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Create embedding for the question
+    console.log('Creating embedding for question...');
+    const embeddingResponse = await fetch('https://api.openai.com/v1/embeddings', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${OPENAI_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'text-embedding-3-small',
+        input: question,
+      }),
+    });
+
+    if (!embeddingResponse.ok) {
+      const errorText = await embeddingResponse.text();
+      console.error('OpenAI embeddings API error:', errorText);
+      return new Response(
+        JSON.stringify({ error: 'Failed to create question embedding' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const embeddingData = await embeddingResponse.json();
+    const questionEmbedding = embeddingData.data[0].embedding;
+
+    // Perform vector similarity search
+    console.log('Searching for relevant documents...');
+    const { data: matches, error: searchError } = await supabase.rpc('match_documents', {
+      query_embedding: questionEmbedding,
+      match_threshold: 0.5,
+      match_count: 15
+    });
+
+    // Fallback if RPC function doesn't exist - use manual query
+    let relevantDocs = matches;
+    
+    if (searchError || !matches) {
+      console.log('Using fallback search method');
+      const { data: allDocs, error: fetchError } = await supabase
+        .from('documentation_embeddings')
+        .select('file_path, content, embedding');
+
+      if (fetchError) {
+        console.error('Error fetching documents:', fetchError);
+        return new Response(
+          JSON.stringify({ error: 'Failed to fetch documentation' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Calculate cosine similarity manually
+      const docsWithSimilarity = (allDocs || []).map(doc => {
+        const similarity = cosineSimilarity(questionEmbedding, doc.embedding);
+        return { ...doc, similarity };
+      });
+
+      relevantDocs = docsWithSimilarity
+        .sort((a, b) => b.similarity - a.similarity)
+        .slice(0, 15);
+    }
+
+    console.log(`Found ${relevantDocs?.length || 0} relevant documents`);
+
+    // Build context from relevant documents
+    const docsContext = (relevantDocs || [])
+      .map((doc, idx) => `
+Документ ${idx + 1} (${doc.file_path}):
+${doc.content}
+`)
+      .join('\n---\n');
+
+    const systemPrompt = `Ты - ассистент для поиска информации в документации проектов. Твоя задача - отвечать на вопросы пользователей, используя только информацию из предоставленной документации.
+
+КОНТЕКСТ ДОКУМЕНТАЦИИ:
+${docsContext}
+
+ИНСТРУКЦИИ:
+- Отвечай на русском языке
+- Используй ТОЛЬКО информацию из предоставленных документов
+- Если информации недостаточно для ответа, честно об этом скажи
+- Указывай источник информации (название файла документации)
+- Будь конкретным и точным
+- Если в документации есть примеры кода или конфигураций, приводи их в ответе`;
+
+    // Build conversation messages
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...(chatHistory || []),
+      { role: 'user', content: question }
+    ];
+
+    console.log('Calling OpenAI API...');
+
+    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${OPENAI_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-5-mini-2025-08-07',
+        messages: messages,
+        max_completion_tokens: 2000,
+      }),
+    });
+
+    if (!openaiResponse.ok) {
+      const errorText = await openaiResponse.text();
+      console.error('OpenAI API error:', openaiResponse.status, errorText);
+      return new Response(
+        JSON.stringify({ error: 'AI chat failed' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const openaiData = await openaiResponse.json();
+    console.log('OpenAI response received');
+
+    const answer = openaiData.choices[0].message.content;
+
+    return new Response(
+      JSON.stringify({ answer }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Error in documentation-chat:', error);
+    return new Response(
+      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+});
+
+// Helper function to calculate cosine similarity
+function cosineSimilarity(a: number[], b: number[]): number {
+  let dotProduct = 0;
+  let normA = 0;
+  let normB = 0;
+  
+  for (let i = 0; i < a.length; i++) {
+    dotProduct += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  
+  return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+}
