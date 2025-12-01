@@ -17,7 +17,11 @@ interface FolderStructure {
   };
 }
 
-export function DocumentationList() {
+interface DocumentationListProps {
+  onFileSelect?: (file: DocumentFile) => void;
+}
+
+export function DocumentationList({ onFileSelect }: DocumentationListProps) {
   const [documents, setDocuments] = useState<DocumentFile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -131,10 +135,7 @@ export function DocumentationList() {
               <button
                 key={file.file_path}
                 className="w-full text-left px-2 py-1.5 rounded-md hover:bg-muted/50 transition-colors flex items-center gap-2 text-sm group"
-                onClick={() => {
-                  // TODO: Handle file click to show preview or copy path
-                  navigator.clipboard.writeText(file.file_path);
-                }}
+                onClick={() => onFileSelect?.(file)}
                 title={file.file_path}
               >
                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
