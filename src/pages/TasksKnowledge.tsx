@@ -184,7 +184,7 @@ const TasksKnowledge = () => {
                 </span>
               </div>}
           </CardHeader>
-          <CardContent className="flex-1 flex flex-col overflow-hidden">
+          <CardContent className="flex-1 flex flex-col min-h-0">
             {selectedFile ? (
               <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20">
                 <pre className="text-sm whitespace-pre-wrap font-mono leading-relaxed">
@@ -192,7 +192,7 @@ const TasksKnowledge = () => {
                 </pre>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col">
+              <div className="flex-1 flex flex-col min-h-0">
                 <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
                   {chatMessages.length === 0 ? <div className="flex flex-col items-center justify-center h-full text-center py-12">
                       <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
