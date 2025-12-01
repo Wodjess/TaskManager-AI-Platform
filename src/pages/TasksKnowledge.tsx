@@ -132,7 +132,7 @@ const TasksKnowledge = () => {
   return <UserLayout>
       <div className="flex gap-4 h-[calc(100vh-8rem)] max-w-7xl mx-auto">
         {/* Documentation List Sidebar */}
-        <div className="w-80 shrink-0 border rounded-lg overflow-hidden bg-card">
+        <div className="w-[480px] shrink-0 border rounded-lg overflow-hidden bg-card">
           <DocumentationList />
         </div>
 
