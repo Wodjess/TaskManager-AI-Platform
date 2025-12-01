@@ -126,10 +126,11 @@ serve(async (req) => {
                 'Authorization': `Bearer ${OPENAI_KEY}`,
                 'Content-Type': 'application/json',
               },
-              body: JSON.stringify({
-                model: 'text-embedding-3-large',
-                input: content,
-              }),
+            body: JSON.stringify({
+              model: 'text-embedding-3-large',
+              dimensions: 1536,
+              input: content,
+            }),
             });
 
             if (!embeddingResponse.ok) {
