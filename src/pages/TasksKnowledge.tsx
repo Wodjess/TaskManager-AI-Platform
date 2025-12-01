@@ -131,10 +131,10 @@ const TasksKnowledge = () => {
     return <Navigate to="/auth" replace />;
   }
   return <UserLayout>
-      <ResizablePanelGroup direction="horizontal" className="h-[80vh] max-w-7xl mx-auto">
+      <ResizablePanelGroup direction="horizontal" className="max-w-7xl mx-auto gap-4">
         {/* Documentation List Sidebar */}
         <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
-          <div className="h-full border rounded-lg overflow-hidden bg-card mr-2">
+          <div className="h-[80vh] border rounded-lg overflow-hidden bg-card">
             <DocumentationList />
           </div>
         </ResizablePanel>
@@ -143,7 +143,7 @@ const TasksKnowledge = () => {
 
         {/* Chat Section */}
         <ResizablePanel defaultSize={75}>
-          <Card className="h-full flex flex-col ml-2">
+          <Card className="h-[80vh] flex flex-col">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div className="flex-1">
