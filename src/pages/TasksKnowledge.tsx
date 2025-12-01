@@ -15,6 +15,12 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
+
+interface SelectedFile {
+  file_path: string;
+  content: string;
+}
+
 const TasksKnowledge = () => {
   const {
     user,
@@ -29,6 +35,7 @@ const TasksKnowledge = () => {
   const [chatLoading, setChatLoading] = useState(false);
   const [indexingLoading, setIndexingLoading] = useState(false);
   const [docsCount, setDocsCount] = useState<number | null>(null);
+  const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -135,7 +142,7 @@ const TasksKnowledge = () => {
         {/* Documentation List Sidebar */}
         <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
           <div className="h-[80vh] border rounded-lg overflow-hidden bg-card">
-            <DocumentationList />
+            <DocumentationList onFileSelect={setSelectedFile} />
           </div>
         </ResizablePanel>
 
@@ -149,18 +156,21 @@ const TasksKnowledge = () => {
               <div className="flex-1">
                 <CardTitle className="flex items-center gap-2">
                   <BookOpen className="w-5 h-5" />
-                  Методичка - База знаний документации
+                  {selectedFile ? selectedFile.file_path : 'Методичка - База знаний документации'}
                 </CardTitle>
                 <CardDescription>
-                  Задавайте вопросы о проектах и технической документации
+                  {selectedFile ? 'Просмотр содержимого документа' : 'Задавайте вопросы о проектах и технической документации'}
                 </CardDescription>
               </div>
               <div className="flex items-center gap-2">
-                {chatMessages.length > 0 && <Button variant="ghost" size="sm" onClick={handleClearChat} disabled={chatLoading}>
+                {selectedFile && <Button variant="ghost" size="sm" onClick={() => setSelectedFile(null)}>
+                    Вернуться к чату
+                  </Button>}
+                {!selectedFile && chatMessages.length > 0 && <Button variant="ghost" size="sm" onClick={handleClearChat} disabled={chatLoading}>
                     <Trash2 className="h-4 w-4 mr-2" />
                     Очистить
                   </Button>}
-                {isAdmin && <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
+                {!selectedFile && isAdmin && <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
                     {indexingLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
                     Обновить индекс
                   </Button>}
@@ -175,40 +185,46 @@ const TasksKnowledge = () => {
               </div>}
           </CardHeader>
           <CardContent className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 flex flex-col">
-              <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
-                {chatMessages.length === 0 ? <div className="flex flex-col items-center justify-center h-full text-center py-12">
-                    <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
-                    <p className="text-muted-foreground mb-2">
-                      Задайте вопрос о проектах и документации
-                    </p>
-                    <p className="text-sm text-muted-foreground">Примеры: "Как настроить аутентификацию?", "Расскажи про архитектуру системы"</p>
-                  </div> : <div className="space-y-4">
-                    {chatMessages.map((msg, idx) => <div key={idx} className={`p-4 rounded-lg ${msg.role === 'user' ? 'bg-primary text-primary-foreground ml-12' : 'bg-card border mr-12'}`}>
-                        <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                      </div>)}
-                    {chatLoading && <div className="flex items-center gap-2 text-muted-foreground p-4">
-                        <Loader2 className="h-5 w-5 animate-spin" />
-                        <span className="text-sm">Ищу ответ в документации...</span>
-                      </div>}
-                    <div ref={chatEndRef} />
-                  </div>}
+            {selectedFile ? (
+              <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20">
+                <pre className="text-sm whitespace-pre-wrap font-mono leading-relaxed">
+                  {selectedFile.content}
+                </pre>
               </div>
+            ) : (
+              <div className="flex-1 flex flex-col">
+                <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
+                  {chatMessages.length === 0 ? <div className="flex flex-col items-center justify-center h-full text-center py-12">
+                      <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
+                      <p className="text-muted-foreground mb-2">
+                        Задайте вопрос о проектах и документации
+                      </p>
+                      <p className="text-sm text-muted-foreground">Примеры: "Как настроить аутентификацию?", "Расскажи про архитектуру системы"</p>
+                    </div> : <div className="space-y-4">
+                      {chatMessages.map((msg, idx) => <div key={idx} className={`p-4 rounded-lg ${msg.role === 'user' ? 'bg-primary text-primary-foreground ml-12' : 'bg-card border mr-12'}`}>
+                          <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                        </div>)}
+                      {chatLoading && <div className="flex items-center gap-2 text-muted-foreground p-4">
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                          <span className="text-sm">Ищу ответ в документации...</span>
+                        </div>}
+                      <div ref={chatEndRef} />
+                    </div>}
+                </div>
 
-              <div className="flex gap-2">
-                <Input value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleChatSend();
-                }
-              }} placeholder="Например: Как работает система мониторинга?" disabled={chatLoading} className="flex-1" />
-                <Button onClick={handleChatSend} disabled={!chatInput.trim() || chatLoading} size="icon">
-                  {chatLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                </Button>
+                <div className="flex gap-2">
+                  <Input value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleChatSend();
+                  }
+                }} placeholder="Например: Как работает система мониторинга?" disabled={chatLoading} className="flex-1" />
+                  <Button onClick={handleChatSend} disabled={!chatInput.trim() || chatLoading} size="icon">
+                    {chatLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  </Button>
+                </div>
               </div>
-
-              
-            </div>
+            )}
           </CardContent>
         </Card>
         </ResizablePanel>
