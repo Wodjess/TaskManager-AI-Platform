@@ -10,6 +10,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { DocumentationList } from '@/components/DocumentationList';
+import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -130,14 +131,19 @@ const TasksKnowledge = () => {
     return <Navigate to="/auth" replace />;
   }
   return <UserLayout>
-      <div className="flex gap-4 h-[calc(100vh-8rem)] max-w-7xl mx-auto">
+      <ResizablePanelGroup direction="horizontal" className="h-[calc(100vh-8rem)] max-w-7xl mx-auto">
         {/* Documentation List Sidebar */}
-        <div className="w-80 shrink-0 border rounded-lg overflow-hidden bg-card">
-          <DocumentationList />
-        </div>
+        <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
+          <div className="h-full border rounded-lg overflow-hidden bg-card mr-2">
+            <DocumentationList />
+          </div>
+        </ResizablePanel>
+
+        <ResizableHandle withHandle />
 
         {/* Chat Section */}
-        <Card className="flex-1 flex flex-col">
+        <ResizablePanel defaultSize={75}>
+          <Card className="h-full flex flex-col ml-2">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div className="flex-1">
@@ -205,7 +211,8 @@ const TasksKnowledge = () => {
             </div>
           </CardContent>
         </Card>
-      </div>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </UserLayout>;
 };
 export default TasksKnowledge;
