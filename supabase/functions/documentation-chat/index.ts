@@ -69,43 +69,77 @@ serve(async (req) => {
     const embeddingData = await embeddingResponse.json();
     const questionEmbedding = embeddingData.data[0].embedding;
 
-    // Perform vector similarity search
-    console.log('Searching for relevant documents...');
-    const { data: matches, error: searchError } = await supabase.rpc('match_documents', {
+    // Perform vector similarity search (semantic)
+    console.log('Performing semantic search...');
+    const { data: semanticMatches, error: searchError } = await supabase.rpc('match_documents', {
       query_embedding: questionEmbedding,
-      match_threshold: 0.5,
-      match_count: 15
+      match_threshold: 0, // No threshold - always return top results
+      match_count: 10
     });
 
-    // Fallback if RPC function doesn't exist - use manual query
-    let relevantDocs = matches;
-    
-    if (searchError || !matches) {
-      console.log('Using fallback search method');
-      const { data: allDocs, error: fetchError } = await supabase
-        .from('documentation_embeddings')
-        .select('file_path, content, embedding');
-
-      if (fetchError) {
-        console.error('Error fetching documents:', fetchError);
-        return new Response(
-          JSON.stringify({ error: 'Failed to fetch documentation' }),
-          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-
-      // Calculate cosine similarity manually
-      const docsWithSimilarity = (allDocs || []).map(doc => {
-        const similarity = cosineSimilarity(questionEmbedding, doc.embedding);
-        return { ...doc, similarity };
-      });
-
-      relevantDocs = docsWithSimilarity
-        .sort((a, b) => b.similarity - a.similarity)
-        .slice(0, 15);
+    if (searchError) {
+      console.error('Semantic search error:', searchError);
     }
 
-    console.log(`Found ${relevantDocs?.length || 0} relevant documents`);
+    console.log(`Semantic search found ${semanticMatches?.length || 0} documents`);
+    if (semanticMatches && semanticMatches.length > 0) {
+      console.log('Top semantic matches:', semanticMatches.slice(0, 3).map(d => ({ 
+        file: d.file_path, 
+        similarity: d.similarity 
+      })));
+    }
+
+    // Extract keywords from question for hybrid search
+    const keywords = question
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(word => word.length > 3) // Filter out short words
+      .filter(word => !['как', 'что', 'где', 'когда', 'почему', 'зачем', 'какой', 'какая', 'какие'].includes(word));
+
+    console.log('Extracted keywords for search:', keywords);
+
+    // Perform keyword search
+    let keywordMatches: any[] = [];
+    if (keywords.length > 0) {
+      console.log('Performing keyword search...');
+      
+      // Build OR query for keywords
+      const keywordQuery = keywords.map(kw => `content.ilike.%${kw}%`).join(',');
+      
+      const { data: kwDocs, error: kwError } = await supabase
+        .from('documentation_embeddings')
+        .select('file_path, content')
+        .or(keywordQuery)
+        .limit(10);
+
+      if (kwError) {
+        console.error('Keyword search error:', kwError);
+      } else if (kwDocs) {
+        keywordMatches = kwDocs.map(doc => ({
+          ...doc,
+          similarity: 0.3, // Base score for keyword matches
+          match_type: 'keyword'
+        }));
+        console.log(`Keyword search found ${keywordMatches.length} documents`);
+      }
+    }
+
+    // Combine semantic and keyword results, remove duplicates
+    const allMatches = [...(semanticMatches || []), ...keywordMatches];
+    const uniqueDocs = new Map();
+    
+    for (const doc of allMatches) {
+      const existing = uniqueDocs.get(doc.file_path);
+      if (!existing || (doc.similarity > existing.similarity)) {
+        uniqueDocs.set(doc.file_path, doc);
+      }
+    }
+
+    const relevantDocs = Array.from(uniqueDocs.values())
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, 20); // Increase context to 20 documents
+
+    console.log(`Final result: ${relevantDocs.length} unique documents (semantic + keyword combined)`);
 
     // Build context from relevant documents
     const docsContext = (relevantDocs || [])
