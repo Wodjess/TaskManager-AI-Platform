@@ -7,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { useUserRole } from '@/hooks/useUserRole';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -21,7 +20,6 @@ const TasksKnowledge = () => {
   const {
     toast
   } = useToast();
-  const { isAdmin } = useUserRole();
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
@@ -147,10 +145,10 @@ const TasksKnowledge = () => {
                     <Trash2 className="h-4 w-4 mr-2" />
                     Очистить
                   </Button>}
-                {isAdmin && <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
-                    {indexingLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-                    Обновить индекс
-                  </Button>}
+                <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
+                  {indexingLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+                  Обновить индекс
+                </Button>
               </div>
             </div>
             
