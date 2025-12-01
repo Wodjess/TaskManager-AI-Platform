@@ -602,6 +602,18 @@ export type Database = {
           }
       increment_monthly_safety_scores: { Args: never; Returns: undefined }
       is_admin: { Args: { _user_id?: string }; Returns: boolean }
+      match_documents: {
+        Args: {
+          match_count?: number
+          match_threshold?: number
+          query_embedding: string
+        }
+        Returns: {
+          content: string
+          file_path: string
+          similarity: number
+        }[]
+      }
     }
     Enums: {
       app_role: "admin" | "user"
