@@ -43,7 +43,38 @@ serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    // Create embedding for the question
+    // Expand query with synonyms using gpt-5-mini
+    console.log('Expanding query with synonyms...');
+    const expansionResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${OPENAI_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-5-mini-2025-08-07',
+        messages: [
+          { 
+            role: 'system', 
+            content: 'Ты помогаешь улучшить поиск по документации. Перефразируй запрос пользователя 3-5 разными способами, используя синонимы и альтернативные формулировки. Верни только переформулировки, каждую с новой строки, без нумерации и дополнительных комментариев.' 
+          },
+          { role: 'user', content: question }
+        ],
+        max_completion_tokens: 300,
+      }),
+    });
+
+    let expandedQuery = question;
+    if (expansionResponse.ok) {
+      const expansionData = await expansionResponse.json();
+      const synonyms = expansionData?.choices?.[0]?.message?.content || '';
+      expandedQuery = `${question}\n${synonyms}`;
+      console.log('Query expanded with synonyms');
+    } else {
+      console.warn('Failed to expand query, using original');
+    }
+
+    // Create embedding for the expanded question
     console.log('Creating embedding for question...');
     const embeddingResponse = await fetch('https://api.openai.com/v1/embeddings', {
       method: 'POST',
@@ -53,7 +84,7 @@ serve(async (req) => {
       },
       body: JSON.stringify({
         model: 'text-embedding-3-large',
-        input: question,
+        input: expandedQuery,
       }),
     });
 
