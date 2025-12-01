@@ -9,6 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
+import { DocumentationList } from '@/components/DocumentationList';
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -129,8 +130,14 @@ const TasksKnowledge = () => {
     return <Navigate to="/auth" replace />;
   }
   return <UserLayout>
-      <div className="max-w-5xl mx-auto">
-        <Card>
+      <div className="flex gap-4 h-[calc(100vh-8rem)] max-w-7xl mx-auto">
+        {/* Documentation List Sidebar */}
+        <div className="w-80 shrink-0 border rounded-lg overflow-hidden bg-card">
+          <DocumentationList />
+        </div>
+
+        {/* Chat Section */}
+        <Card className="flex-1 flex flex-col">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div className="flex-1">
@@ -161,9 +168,9 @@ const TasksKnowledge = () => {
                 </span>
               </div>}
           </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              <div className="border rounded-lg p-4 min-h-[500px] max-h-[600px] overflow-y-auto bg-muted/20">
+          <CardContent className="flex-1 flex flex-col overflow-hidden">
+            <div className="flex-1 flex flex-col">
+              <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
                 {chatMessages.length === 0 ? <div className="flex flex-col items-center justify-center h-full text-center py-12">
                     <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
                     <p className="text-muted-foreground mb-2">
