@@ -131,7 +131,7 @@ const TasksKnowledge = () => {
     return <Navigate to="/auth" replace />;
   }
   return <UserLayout>
-      <ResizablePanelGroup direction="horizontal" className="h-[calc(100vh-8rem)] max-w-7xl mx-auto">
+      <ResizablePanelGroup direction="horizontal" className="h-[80vh] max-w-7xl mx-auto">
         {/* Documentation List Sidebar */}
         <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
           <div className="h-full border rounded-lg overflow-hidden bg-card mr-2">
