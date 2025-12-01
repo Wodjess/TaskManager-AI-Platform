@@ -199,7 +199,7 @@ serve(async (req) => {
         if (diffResponse.ok) {
           const diffText = await diffResponse.text();
           // Limit diff size to avoid token overflow (max 15000 chars per diff)
-          commit.diff = diffText.length > 15000 ? diffText.substring(0, 15000) + '\n... (truncated)' : diffText;
+          commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
         } else {
           console.error(`Failed to fetch diff for commit ${commit.sha}`);
         }
