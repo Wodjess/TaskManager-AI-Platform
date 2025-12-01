@@ -45,3 +45,9 @@ verify_jwt = true
 
 [functions.tasks-knowledge-chat]
 verify_jwt = true
+
+[functions.index-documentation]
+verify_jwt = true
+
+[functions.documentation-chat]
+verify_jwt = true
