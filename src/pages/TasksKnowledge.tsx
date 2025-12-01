@@ -212,7 +212,7 @@ const TasksKnowledge = () => {
                     </div>}
                 </div>
 
-                <div className="flex gap-2">
+                <div className="flex gap-2 pt-2">
                   <Input value={chatInput} onChange={e => setChatInput(e.target.value)} onKeyDown={e => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
