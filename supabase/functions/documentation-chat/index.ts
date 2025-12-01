@@ -201,18 +201,19 @@ ${docsContext}
       { role: 'user', content: question }
     ];
 
-    console.log('Calling OpenAI API...');
+    console.log('Calling OpenAI gpt-5.1-codex via Responses API...');
 
-    const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+    const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${OPENAI_KEY}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'gpt-5-mini-2025-08-07',
-        messages: messages,
-        max_completion_tokens: 2000,
+        model: 'gpt-5.1-codex',
+        max_output_tokens: 10000,
+        reasoning: { effort: 'medium' },
+        input: messages
       }),
     });
 
@@ -236,8 +237,35 @@ ${docsContext}
 
     const openaiData = await openaiResponse.json();
     console.log('OpenAI response received');
+    
+    // Check for incomplete response
+    if (openaiData.status === 'incomplete') {
+      console.warn('Response incomplete:', openaiData.incomplete_reason);
+    }
 
-    const answer = openaiData?.choices?.[0]?.message?.content || 'Я не смог сформировать ответ на этот вопрос по доступной документации. Попробуй задать его иначе или более узко.';
+    // Log token usage
+    if (openaiData.usage) {
+      console.log('Token usage:', {
+        input: openaiData.usage.input_tokens,
+        output: openaiData.usage.output_tokens,
+        total: openaiData.usage.total_tokens
+      });
+    }
+
+    // Extract answer from Responses API format
+    let answer = '';
+    if (openaiData.output && Array.isArray(openaiData.output)) {
+      const messageOutput = openaiData.output.find((item: any) => item.type === 'message');
+      if (messageOutput && messageOutput.content) {
+        const firstContent = messageOutput.content[0];
+        answer = firstContent?.text || firstContent?.output_text || '';
+      }
+    }
+
+    if (!answer) {
+      console.error('Failed to extract answer from response:', JSON.stringify(openaiData).slice(0, 500));
+      answer = 'Я не смог сформировать ответ на этот вопрос по доступной документации. Попробуй задать его иначе или более узко.';
+    }
 
     return new Response(
       JSON.stringify({ answer }),
