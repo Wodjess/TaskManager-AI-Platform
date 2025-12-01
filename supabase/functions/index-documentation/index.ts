@@ -106,12 +106,6 @@ serve(async (req) => {
                 },
               }
             );
-                headers: {
-                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                  'Accept': 'application/vnd.github.v3.raw',
-                },
-              }
-            );
 
             if (!contentResponse.ok) {
               console.error(`Failed to fetch ${file.path}`);
