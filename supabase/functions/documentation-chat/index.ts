@@ -187,16 +187,25 @@ ${docsContext}
     if (!openaiResponse.ok) {
       const errorText = await openaiResponse.text();
       console.error('OpenAI API error:', openaiResponse.status, errorText);
+
+      // Вместо ошибки HTTP всегда возвращаем осмысленный ответ,
+      // чтобы на клиенте пользователь видел сообщение, а не "тишину"
+      const fallbackAnswer = 'Я не смог корректно обработать этот запрос к модели ИИ. Попробуй переформулировать вопрос более кратко или уточнить, о какой части системы идёт речь.';
+
       return new Response(
-        JSON.stringify({ error: 'AI chat failed' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({
+          answer: fallbackAnswer,
+          error: 'AI chat failed',
+          details: errorText,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     const openaiData = await openaiResponse.json();
     console.log('OpenAI response received');
 
-    const answer = openaiData.choices[0].message.content;
+    const answer = openaiData?.choices?.[0]?.message?.content || 'Я не смог сформировать ответ на этот вопрос по доступной документации. Попробуй задать его иначе или более узко.';
 
     return new Response(
       JSON.stringify({ answer }),
@@ -204,9 +213,15 @@ ${docsContext}
     );
   } catch (error) {
     console.error('Error in documentation-chat:', error);
+    const fallbackAnswer = 'Произошла внутренняя ошибка при обращении к RAG‑агенту. Попробуй повторить запрос чуть позже или переформулировать вопрос.';
+
+    // Также не роняем запрос, а возвращаем текстовый ответ
     return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify({
+        answer: fallbackAnswer,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });
