@@ -11,6 +11,7 @@ import { useUserRole } from '@/hooks/useUserRole';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { DocumentationList } from '@/components/DocumentationList';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
+import TaskDescription from '@/components/TaskDescription';
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -202,7 +203,11 @@ const TasksKnowledge = () => {
                       <p className="text-sm text-muted-foreground">Примеры: "Как настроить аутентификацию?", "Расскажи про архитектуру системы"</p>
                     </div> : <div className="space-y-4">
                       {chatMessages.map((msg, idx) => <div key={idx} className={`p-4 rounded-lg ${msg.role === 'user' ? 'bg-primary text-primary-foreground ml-12' : 'bg-card border mr-12'}`}>
-                          <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                          {msg.role === 'assistant' ? (
+                            <TaskDescription description={msg.content} />
+                          ) : (
+                            <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                          )}
                         </div>)}
                       {chatLoading && <div className="flex items-center gap-2 text-muted-foreground p-4">
                           <Loader2 className="h-5 w-5 animate-spin" />
