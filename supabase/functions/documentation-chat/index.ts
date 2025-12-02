@@ -112,7 +112,7 @@ serve(async (req) => {
     const { data: semanticMatches, error: searchError } = await supabase.rpc('match_documents', {
       query_embedding_text: embeddingString,
       match_threshold: 0, // No threshold - always return top results
-      match_count: 5
+      match_count: 10
     });
 
     if (searchError) {
@@ -150,7 +150,7 @@ serve(async (req) => {
         .from('documentation_embeddings')
         .select('file_path, content')
         .or(keywordQuery)
-        .limit(4);
+        .limit(1);
 
       if (kwError) {
         console.error('Keyword search error:', kwError);
@@ -177,7 +177,7 @@ serve(async (req) => {
 
     const relevantDocs = Array.from(uniqueDocs.values())
       .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, 9); // 5 semantic + 4 keyword max
+      .slice(0, 11); // 10 semantic + 1 keyword max
 
     console.log(`Final result: ${relevantDocs.length} unique documents (semantic + keyword combined)`);
 
