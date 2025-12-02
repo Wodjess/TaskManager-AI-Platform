@@ -103,14 +103,20 @@ serve(async (req) => {
 
     // Perform vector similarity search (semantic)
     console.log('Performing semantic search...');
+    console.log('Question embedding length:', questionEmbedding.length);
+    
+    // Convert embedding array to string format for the updated function
+    const embeddingString = `[${questionEmbedding.join(',')}]`;
+    console.log('Embedding string preview:', embeddingString.slice(0, 100) + '...');
+    
     const { data: semanticMatches, error: searchError } = await supabase.rpc('match_documents', {
-      query_embedding: questionEmbedding,
+      query_embedding_text: embeddingString,
       match_threshold: 0, // No threshold - always return top results
       match_count: 5
     });
 
     if (searchError) {
-      console.error('Semantic search error:', searchError);
+      console.error('Semantic search error:', JSON.stringify(searchError));
     }
 
     console.log(`Semantic search found ${semanticMatches?.length || 0} documents`);
@@ -121,12 +127,14 @@ serve(async (req) => {
       })));
     }
 
-    // Extract keywords from question for hybrid search
+    // Extract keywords from question for hybrid search - clean special characters
     const keywords = question
       .toLowerCase()
+      .replace(/[^a-zа-яё0-9\s]/gi, ' ') // Remove all special characters
       .split(/\s+/)
       .filter(word => word.length > 3) // Filter out short words
-      .filter(word => !['как', 'что', 'где', 'когда', 'почему', 'зачем', 'какой', 'какая', 'какие'].includes(word));
+      .filter(word => !['как', 'что', 'где', 'когда', 'почему', 'зачем', 'какой', 'какая', 'какие'].includes(word))
+      .slice(0, 10); // Limit number of keywords
 
     console.log('Extracted keywords for search:', keywords);
 
