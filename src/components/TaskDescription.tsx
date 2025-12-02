@@ -27,17 +27,34 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
     }
   };
 
-  // Helper function to parse quoted text
+  // Helper function to parse quoted text and inline code
   const parseQuotedText = (text: string) => {
-    const parts = text.split(/(".*?")/g);
+    // First split by inline code (single backticks), then by quoted text
+    const parts = text.split(/(`[^`]+`)/g);
     return parts.map((part, partIndex) => {
-      if (part.startsWith('"') && part.endsWith('"') && part.length > 2) {
-        const quotedText = part.slice(1, -1);
+      // Handle inline code with single backticks
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        const codeText = part.slice(1, -1);
         return (
-          <span key={partIndex} className="inline-block bg-primary/10 text-primary px-1.5 py-0.5 rounded font-medium mx-0.5 my-0.5">
-            {quotedText}
+          <span key={partIndex} className="inline-block bg-primary/10 text-primary px-1.5 py-0.5 rounded font-medium font-mono text-xs mx-0.5 my-0.5">
+            {codeText}
           </span>
         );
+      }
+      // Handle quoted text with double quotes
+      if (part.includes('"')) {
+        const quoteParts = part.split(/(".*?")/g);
+        return quoteParts.map((qPart, qIndex) => {
+          if (qPart.startsWith('"') && qPart.endsWith('"') && qPart.length > 2) {
+            const quotedText = qPart.slice(1, -1);
+            return (
+              <span key={`${partIndex}-${qIndex}`} className="inline-block bg-primary/10 text-primary px-1.5 py-0.5 rounded font-medium mx-0.5 my-0.5">
+                {quotedText}
+              </span>
+            );
+          }
+          return qPart;
+        });
       }
       return part;
     });
