@@ -96,6 +96,17 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
         // Parse headings and quoted text in regular text blocks
         const lines = part.split('\n');
         const processedLines = lines.map((line, lineIndex) => {
+          // Handle markdown headers (###, ##, #)
+          const markdownHeadingMatch = line.trim().match(/^(#{1,3})\s+(.+)$/);
+          if (markdownHeadingMatch) {
+            const headingText = markdownHeadingMatch[2];
+            return (
+              <h3 key={`${index}-${lineIndex}`} className="text-lg font-semibold text-foreground mt-4 mb-2 first:mt-0">
+                {headingText}
+              </h3>
+            );
+          }
+          // Handle custom heading format (~)
           if (line.trim().startsWith('~')) {
             const headingText = line.trim().slice(1).trim();
             return (
