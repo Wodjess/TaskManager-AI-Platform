@@ -15,6 +15,9 @@ export const useUserRole = () => {
         return;
       }
 
+      // Reset loading when user changes
+      setLoading(true);
+
       try {
         const { data, error } = await supabase
           .from('user_roles')
