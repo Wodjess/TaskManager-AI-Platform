@@ -22,6 +22,7 @@ import {
   Loader2,
   FileCode,
   Timer,
+  StopCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -208,6 +209,8 @@ export const AIWriterTab = () => {
     }
   };
 
+  const [isCancelling, setIsCancelling] = useState(false);
+
   const handleRunUpdate = async () => {
     setIsRunning(true);
     setJobStatus({ isRunning: true });
@@ -260,6 +263,52 @@ export const AIWriterTab = () => {
       setCurrentJobId(null);
     } finally {
       setIsRunning(false);
+    }
+  };
+
+  const handleCancelJob = async () => {
+    if (!currentJobId && !jobStatus.isRunning) return;
+
+    setIsCancelling(true);
+    try {
+      // Delete all pending and processing items from queue
+      const { error: deleteQueueError } = await supabase
+        .from("documentation_queue")
+        .delete()
+        .in("status", ["pending", "processing"]);
+
+      if (deleteQueueError) {
+        console.error("Error deleting queue items:", deleteQueueError);
+      }
+
+      // Update all running jobs to cancelled
+      const { error: updateJobError } = await supabase
+        .from("documentation_updates")
+        .update({ status: "cancelled" })
+        .in("status", ["processing", "scanning"]);
+
+      if (updateJobError) {
+        console.error("Error updating job status:", updateJobError);
+      }
+
+      toast({
+        title: "AI писатель остановлен",
+        description: "Все задачи в очереди удалены. Cron job продолжает работать, но очередь пуста.",
+      });
+
+      setJobStatus({ isRunning: false });
+      setCurrentJobId(null);
+      setQueueItems([]);
+      fetchUpdates();
+    } catch (error) {
+      console.error("Error cancelling job:", error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось отменить задачу",
+      });
+    } finally {
+      setIsCancelling(false);
     }
   };
 
@@ -420,6 +469,21 @@ export const AIWriterTab = () => {
               )}
               Запустить
             </Button>
+
+            {jobStatus.isRunning && (
+              <Button
+                variant="destructive"
+                onClick={handleCancelJob}
+                disabled={isCancelling}
+              >
+                {isCancelling ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <StopCircle className="w-4 h-4 mr-2" />
+                )}
+                Отменить
+              </Button>
+            )}
 
             <Button
               variant="outline"
