@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -22,6 +22,7 @@ import { VerificationReview } from './VerificationReview';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import Chat from '@/pages/Chat';
 import { DailySummary } from './DailySummary';
+import { AIWriterTab } from './AIWriterTab';
 
 interface User {
   id: string;
@@ -639,23 +640,20 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-3 lg:grid-cols-6 w-full lg:w-auto lg:max-w-5xl">
+          <TabsList className="grid grid-cols-3 lg:grid-cols-7 w-full lg:w-auto lg:max-w-6xl">
             <TabsTrigger value="management">Задачи</TabsTrigger>
             <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
             <TabsTrigger value="kpi">KPI</TabsTrigger>
             <TabsTrigger value="daily-summary">Итоги дня</TabsTrigger>
             <TabsTrigger value="chat">Чат</TabsTrigger>
+            <TabsTrigger value="ai-writer">
+              <PenTool className="w-4 h-4 mr-1" />
+              AI Писатель
+            </TabsTrigger>
           </TabsList>
 
           <div className="flex items-center gap-2 flex-shrink-0">
-            <Button 
-              variant="outline" 
-              onClick={() => navigate('/admin/documentation')}
-            >
-              <FileText className="w-4 h-4 mr-2" />
-              AI Писатель
-            </Button>
             
             <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
               <DialogTrigger asChild>
@@ -1480,6 +1478,10 @@ const AdminPanel = () => {
 
         <TabsContent value="chat" className="mt-6">
           <Chat noLayout />
+        </TabsContent>
+
+        <TabsContent value="ai-writer" className="mt-6">
+          <AIWriterTab />
         </TabsContent>
       </Tabs>
     </div>
