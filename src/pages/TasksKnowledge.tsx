@@ -30,7 +30,7 @@ const TasksKnowledge = () => {
   const {
     toast
   } = useToast();
-  const { isAdmin } = useUserRole();
+  const { isAdmin } = useUserRole(user);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);

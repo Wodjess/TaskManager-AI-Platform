@@ -12,7 +12,7 @@ import { LogOut, User } from 'lucide-react';
 const Index = () => {
   console.log('Index component rendering...');
   const { user, loading: authLoading, signOut } = useAuth();
-  const { isAdmin, loading: roleLoading } = useUserRole();
+  const { isAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
   const navigate = useNavigate();
   

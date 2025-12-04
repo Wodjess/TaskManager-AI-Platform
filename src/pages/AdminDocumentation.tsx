@@ -55,7 +55,7 @@ interface JobStatus {
 const AdminDocumentation = () => {
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
-  const { isAdmin, loading: roleLoading } = useUserRole();
+  const { isAdmin, loading: roleLoading } = useUserRole(user);
   const { toast } = useToast();
 
   const [updates, setUpdates] = useState<DocumentationUpdate[]>([]);

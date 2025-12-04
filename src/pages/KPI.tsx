@@ -36,7 +36,7 @@ const KPI = () => {
   const {
     isAdmin,
     loading: roleLoading
-  } = useUserRole();
+  } = useUserRole(user);
   const {
     toast
   } = useToast();
