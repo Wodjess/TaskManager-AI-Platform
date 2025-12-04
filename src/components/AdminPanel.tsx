@@ -638,17 +638,17 @@ const AdminPanel = () => {
       </div>
 
       <Tabs defaultValue="management" className="w-full">
-        <div className="flex items-center justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-6 max-w-6xl">
-            <TabsTrigger value="management">Управление задачами</TabsTrigger>
-            <TabsTrigger value="users">Управление пользователями</TabsTrigger>
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
+          <TabsList className="grid grid-cols-3 lg:grid-cols-6 w-full lg:w-auto lg:max-w-5xl">
+            <TabsTrigger value="management">Задачи</TabsTrigger>
+            <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
-            <TabsTrigger value="kpi">KPI и оценка задач</TabsTrigger>
-            <TabsTrigger value="daily-summary">Что сделали?</TabsTrigger>
+            <TabsTrigger value="kpi">KPI</TabsTrigger>
+            <TabsTrigger value="daily-summary">Итоги дня</TabsTrigger>
             <TabsTrigger value="chat">Чат</TabsTrigger>
           </TabsList>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-shrink-0">
             <Button 
               variant="outline" 
               onClick={() => navigate('/admin/documentation')}
