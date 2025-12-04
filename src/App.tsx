@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Index from "./pages/Index";
 import KPI from "./pages/KPI";
 import AdminKPI from "./pages/AdminKPI";
+import AdminDocumentation from "./pages/AdminDocumentation";
 import Auth from "./pages/Auth";
 import Tests from "./pages/Tests";
 import TasksKnowledge from "./pages/TasksKnowledge";
@@ -44,6 +45,7 @@ const App = () => (
             <Route path="/knowledge" element={<TasksKnowledge />} />
             <Route path="/tests" element={<Tests />} />
             <Route path="/admin/kpi" element={<AdminKPI />} />
+            <Route path="/admin/documentation" element={<AdminDocumentation />} />
             <Route path="/auth" element={<Auth />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
