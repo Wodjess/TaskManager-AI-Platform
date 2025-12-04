@@ -1,31 +1,31 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.56.0';
 
 const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-const DOCUMENTATION_REPO = "The-BM-AI/Documentation";
-const ORG_NAME = "The-BM-AI";
+const DOCUMENTATION_REPO = 'The-BM-AI/Documentation';
+const ORG_NAME = 'The-BM-AI';
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
+  if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
-  const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-  const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+  const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
+  const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
   if (!GITHUB_TOKEN || !OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.error("Missing required environment variables");
-    return new Response(JSON.stringify({ error: "Missing environment variables" }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error('Missing required environment variables');
+    return new Response(
+      JSON.stringify({ error: 'Missing environment variables' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
   }
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
@@ -33,55 +33,56 @@ serve(async (req) => {
   try {
     // Get next pending item from queue
     const { data: queueItem, error: fetchError } = await supabase
-      .from("documentation_queue")
-      .select("*")
-      .eq("status", "pending")
-      .order("created_at", { ascending: true })
+      .from('documentation_queue')
+      .select('*')
+      .eq('status', 'pending')
+      .order('created_at', { ascending: true })
       .limit(1)
       .single();
 
     if (fetchError || !queueItem) {
-      console.log("No pending items in queue");
-
+      console.log('No pending items in queue');
+      
       // Check if any job is complete (all items processed)
       const { data: runningJobs } = await supabase
-        .from("documentation_updates")
-        .select("id")
-        .eq("status", "processing")
+        .from('documentation_updates')
+        .select('id')
+        .eq('status', 'processing')
         .limit(10);
 
       for (const job of runningJobs || []) {
         const { data: pendingCount } = await supabase
-          .from("documentation_queue")
-          .select("id", { count: "exact", head: true })
-          .eq("job_id", job.id)
-          .eq("status", "pending");
+          .from('documentation_queue')
+          .select('id', { count: 'exact', head: true })
+          .eq('job_id', job.id)
+          .eq('status', 'pending');
 
         const { data: processingCount } = await supabase
-          .from("documentation_queue")
-          .select("id", { count: "exact", head: true })
-          .eq("job_id", job.id)
-          .eq("status", "processing");
+          .from('documentation_queue')
+          .select('id', { count: 'exact', head: true })
+          .eq('job_id', job.id)
+          .eq('status', 'processing');
 
         // If no pending or processing items, mark job as complete
         if (!pendingCount && !processingCount) {
-          const { data: stats } = await supabase.from("documentation_queue").select("status").eq("job_id", job.id);
+          const { data: stats } = await supabase
+            .from('documentation_queue')
+            .select('status')
+            .eq('job_id', job.id);
 
-          const successCount = stats?.filter((s) => s.status === "success").length || 0;
-          const errorCount = stats?.filter((s) => s.status === "error").length || 0;
+          const successCount = stats?.filter(s => s.status === 'success').length || 0;
+          const errorCount = stats?.filter(s => s.status === 'error').length || 0;
 
           await supabase
-            .from("documentation_updates")
+            .from('documentation_updates')
             .update({
-              status: "complete",
+              status: 'complete',
               files_success: successCount,
               files_error: errorCount,
               current_file: null,
-              details: [
-                { status: "complete", message: `Завершено: ${successCount} успешно, ${errorCount} с ошибками` },
-              ],
+              details: [{ status: 'complete', message: `Завершено: ${successCount} успешно, ${errorCount} с ошибками` }],
             })
-            .eq("id", job.id);
+            .eq('id', job.id);
 
           console.log(`Job ${job.id} marked as complete`);
 
@@ -89,52 +90,53 @@ serve(async (req) => {
           if (successCount > 0) {
             try {
               await fetch(`${SUPABASE_URL}/functions/v1/index-documentation`, {
-                method: "POST",
+                method: 'POST',
                 headers: {
-                  Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-                  "Content-Type": "application/json",
+                  'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+                  'Content-Type': 'application/json',
                 },
               });
-              console.log("Triggered documentation re-indexing");
+              console.log('Triggered documentation re-indexing');
             } catch (e) {
-              console.error("Failed to trigger re-indexing:", e);
+              console.error('Failed to trigger re-indexing:', e);
             }
           }
         }
       }
 
-      return new Response(JSON.stringify({ message: "No pending items" }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ message: 'No pending items' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     console.log(`Processing queue item: ${queueItem.file_path}`);
 
     // Mark as processing
     await supabase
-      .from("documentation_queue")
-      .update({ status: "processing", started_at: new Date().toISOString() })
-      .eq("id", queueItem.id);
+      .from('documentation_queue')
+      .update({ status: 'processing', started_at: new Date().toISOString() })
+      .eq('id', queueItem.id);
 
     // Update job status with current file
     await supabase
-      .from("documentation_updates")
+      .from('documentation_updates')
       .update({ current_file: queueItem.file_path })
-      .eq("id", queueItem.job_id);
+      .eq('id', queueItem.job_id);
 
     let fileContent = queueItem.file_content;
 
     // Fetch file content if not cached
     if (!fileContent) {
-      console.log("Fetching file content from GitHub...");
+      console.log('Fetching file content from GitHub...');
       const contentResponse = await fetch(
         `https://api.github.com/repos/${ORG_NAME}/${queueItem.repo_name}/contents/${queueItem.file_path}?ref=${queueItem.branch_name}`,
         {
           headers: {
-            Authorization: `Bearer ${GITHUB_TOKEN}`,
-            Accept: "application/vnd.github.v3.raw",
+            'Authorization': `Bearer ${GITHUB_TOKEN}`,
+            'Accept': 'application/vnd.github.v3.raw',
           },
-        },
+        }
       );
 
       if (!contentResponse.ok) {
@@ -152,11 +154,11 @@ serve(async (req) => {
       queueItem.file_path,
       queueItem.repo_name,
       queueItem.branch_name,
-      fileContent,
+      fileContent
     );
 
     if (!documentation) {
-      throw new Error("Failed to generate documentation");
+      throw new Error('Failed to generate documentation');
     }
 
     console.log(`Generated documentation: ${documentation.length} chars`);
@@ -166,77 +168,79 @@ serve(async (req) => {
     const writeResult = await writeToDocumentationRepo(GITHUB_TOKEN, docPath, documentation);
 
     if (!writeResult.success) {
-      throw new Error(writeResult.error || "Failed to write to Documentation repo");
+      throw new Error(writeResult.error || 'Failed to write to Documentation repo');
     }
 
     // Mark as success
     await supabase
-      .from("documentation_queue")
-      .update({
-        status: "success",
-        completed_at: new Date().toISOString(),
+      .from('documentation_queue')
+      .update({ 
+        status: 'success', 
+        completed_at: new Date().toISOString() 
       })
-      .eq("id", queueItem.id);
+      .eq('id', queueItem.id);
 
     // Update job progress
     await updateJobProgress(supabase, queueItem.job_id);
 
     console.log(`Successfully processed: ${queueItem.file_path}`);
 
-    return new Response(JSON.stringify({ success: true, file: queueItem.file_path }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({ success: true, file: queueItem.file_path }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Unknown error";
-    console.error("Error processing queue item:", errorMessage);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    console.error('Error processing queue item:', errorMessage);
 
     // Try to update the failed item
     try {
       const { data: currentItem } = await supabase
-        .from("documentation_queue")
-        .select("id, job_id")
-        .eq("status", "processing")
+        .from('documentation_queue')
+        .select('id, job_id')
+        .eq('status', 'processing')
         .limit(1)
         .single();
 
       if (currentItem) {
         await supabase
-          .from("documentation_queue")
-          .update({
-            status: "error",
+          .from('documentation_queue')
+          .update({ 
+            status: 'error', 
             error_message: errorMessage,
-            completed_at: new Date().toISOString(),
+            completed_at: new Date().toISOString() 
           })
-          .eq("id", currentItem.id);
+          .eq('id', currentItem.id);
 
         await updateJobProgress(supabase, currentItem.job_id);
       }
     } catch (e) {
-      console.error("Error updating failed item:", e);
+      console.error('Error updating failed item:', e);
     }
 
-    return new Response(JSON.stringify({ error: errorMessage }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return new Response(
+      JSON.stringify({ error: errorMessage }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
   }
 });
 
 async function updateJobProgress(supabase: any, jobId: string) {
   const { data: items } = await supabase
-    .from("documentation_queue")
-    .select("status, file_path, repo_name, branch_name, error_message")
-    .eq("job_id", jobId);
+    .from('documentation_queue')
+    .select('status, file_path, repo_name, branch_name, error_message')
+    .eq('job_id', jobId);
 
   if (!items) return;
 
-  const successCount = items.filter((i: any) => i.status === "success").length;
-  const errorCount = items.filter((i: any) => i.status === "error").length;
+  const successCount = items.filter((i: any) => i.status === 'success').length;
+  const errorCount = items.filter((i: any) => i.status === 'error').length;
   const totalProcessed = successCount + errorCount;
   const totalFiles = items.length;
 
   const details = items
-    .filter((i: any) => i.status === "success" || i.status === "error")
+    .filter((i: any) => i.status === 'success' || i.status === 'error')
     .map((i: any) => ({
       repo: i.repo_name,
       branch: i.branch_name,
@@ -246,14 +250,17 @@ async function updateJobProgress(supabase: any, jobId: string) {
     }));
 
   await supabase
-    .from("documentation_updates")
+    .from('documentation_updates')
     .update({
       files_processed: totalFiles,
       files_success: successCount,
       files_error: errorCount,
-      details: [{ status: "processing", message: `Обработано ${totalProcessed}/${totalFiles} файлов` }, ...details],
+      details: [
+        { status: 'processing', message: `Обработано ${totalProcessed}/${totalFiles} файлов` },
+        ...details,
+      ],
     })
-    .eq("id", jobId);
+    .eq('id', jobId);
 }
 
 async function generateDocumentation(
@@ -261,7 +268,7 @@ async function generateDocumentation(
   filename: string,
   repo: string,
   branch: string,
-  content: string,
+  content: string
 ): Promise<string | null> {
   console.log(`Generating documentation for ${filename} using gpt-5.1-codex...`);
 
@@ -292,42 +299,42 @@ ${content}
 \`\`\``;
 
   try {
-    const response = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
+    const response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: "gpt-5.1-codex",
+        model: 'gpt-5.1-codex',
         input: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
         ],
-        text: { format: { type: "text" } },
-        reasoning: { effort: "middle" },
+        text: { format: { type: 'text' } },
+        reasoning: { effort: 'high' },
         max_output_tokens: 8000,
       }),
     });
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("OpenAI API error:", errorText);
+      console.error('OpenAI API error:', errorText);
       return null;
     }
 
     const data = await response.json();
-
+    
     // Extract message from responses API format
-    const messageOutput = data.output?.find((o: any) => o.type === "message");
+    const messageOutput = data.output?.find((o: any) => o.type === 'message');
     if (messageOutput?.content?.[0]?.text) {
       return messageOutput.content[0].text;
     }
 
-    console.error("Unexpected response format:", JSON.stringify(data).slice(0, 500));
+    console.error('Unexpected response format:', JSON.stringify(data).slice(0, 500));
     return null;
   } catch (error) {
-    console.error("Error calling OpenAI:", error);
+    console.error('Error calling OpenAI:', error);
     return null;
   }
 }
@@ -335,18 +342,21 @@ ${content}
 async function writeToDocumentationRepo(
   token: string,
   path: string,
-  content: string,
+  content: string
 ): Promise<{ success: boolean; error?: string }> {
   console.log(`Writing to Documentation repo: ${path}`);
 
   try {
     // Check if file exists
-    const existsResponse = await fetch(`https://api.github.com/repos/${DOCUMENTATION_REPO}/contents/${path}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github.v3+json",
-      },
-    });
+    const existsResponse = await fetch(
+      `https://api.github.com/repos/${DOCUMENTATION_REPO}/contents/${path}`,
+      {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github.v3+json',
+        },
+      }
+    );
 
     let sha: string | undefined;
     if (existsResponse.ok) {
@@ -355,29 +365,32 @@ async function writeToDocumentationRepo(
     }
 
     // Create or update file
-    const response = await fetch(`https://api.github.com/repos/${DOCUMENTATION_REPO}/contents/${path}`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github.v3+json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        message: `Update documentation for ${path}`,
-        content: btoa(unescape(encodeURIComponent(content))),
-        ...(sha && { sha }),
-      }),
-    });
+    const response = await fetch(
+      `https://api.github.com/repos/${DOCUMENTATION_REPO}/contents/${path}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/vnd.github.v3+json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          message: `Update documentation for ${path}`,
+          content: btoa(unescape(encodeURIComponent(content))),
+          ...(sha && { sha }),
+        }),
+      }
+    );
 
     if (!response.ok) {
       const errorText = await response.text();
-      console.error("GitHub API error:", errorText);
+      console.error('GitHub API error:', errorText);
       return { success: false, error: `GitHub error: ${response.status}` };
     }
 
     return { success: true };
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : "Unknown error";
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     return { success: false, error: errorMessage };
   }
 }

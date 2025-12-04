@@ -1,35 +1,35 @@
-import { useState, useEffect } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Progress } from "@/components/ui/progress";
-import { supabase } from "@/integrations/supabase/client";
-import { useToast } from "@/hooks/use-toast";
-import { format } from "date-fns";
-import { ru } from "date-fns/locale";
-import {
-  CalendarIcon,
-  Play,
-  RefreshCw,
-  FileText,
-  CheckCircle2,
-  XCircle,
+import { useState, useEffect } from 'react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Calendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Progress } from '@/components/ui/progress';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
+import { format } from 'date-fns';
+import { ru } from 'date-fns/locale';
+import { 
+  CalendarIcon, 
+  Play, 
+  RefreshCw, 
+  FileText, 
+  CheckCircle2, 
+  XCircle, 
   Clock,
   Loader2,
   FileCode,
-  Timer,
-} from "lucide-react";
-import { cn } from "@/lib/utils";
+  Timer
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface DocumentationUpdateDetail {
   repo?: string;
   branch?: string;
   filename?: string;
-  status?: "success" | "error" | "processing" | "scanning" | "found" | "complete";
+  status?: 'success' | 'error' | 'processing' | 'scanning' | 'found' | 'complete';
   error_message?: string;
   error?: string;
   message?: string;
@@ -91,7 +91,7 @@ export const AIWriterTab = () => {
   // Poll for job status every 10 seconds when running
   useEffect(() => {
     if (!jobStatus.isRunning && !currentJobId) return;
-
+    
     const interval = setInterval(() => {
       checkJobStatus();
       fetchUpdates();
@@ -106,21 +106,21 @@ export const AIWriterTab = () => {
   const fetchUpdates = async () => {
     try {
       const { data, error } = await supabase
-        .from("documentation_updates")
-        .select("*")
-        .order("run_date", { ascending: false })
+        .from('documentation_updates')
+        .select('*')
+        .order('run_date', { ascending: false })
         .limit(50);
 
       if (error) throw error;
-
-      const transformedData: DocumentationUpdate[] = (data || []).map((item) => ({
+      
+      const transformedData: DocumentationUpdate[] = (data || []).map(item => ({
         ...item,
-        details: Array.isArray(item.details) ? (item.details as DocumentationUpdateDetail[]) : null,
+        details: Array.isArray(item.details) ? item.details as DocumentationUpdateDetail[] : null,
       }));
-
+      
       setUpdates(transformedData);
     } catch (error) {
-      console.error("Error fetching updates:", error);
+      console.error('Error fetching updates:', error);
     } finally {
       setIsLoading(false);
     }
@@ -129,15 +129,15 @@ export const AIWriterTab = () => {
   const fetchQueueItems = async (jobId: string) => {
     try {
       const { data, error } = await supabase
-        .from("documentation_queue")
-        .select("*")
-        .eq("job_id", jobId)
-        .order("created_at", { ascending: true });
+        .from('documentation_queue')
+        .select('*')
+        .eq('job_id', jobId)
+        .order('created_at', { ascending: true });
 
       if (error) throw error;
       setQueueItems((data as QueueItem[]) || []);
     } catch (error) {
-      console.error("Error fetching queue items:", error);
+      console.error('Error fetching queue items:', error);
     }
   };
 
@@ -145,10 +145,10 @@ export const AIWriterTab = () => {
     try {
       // Check for processing jobs
       const { data, error } = await supabase
-        .from("documentation_updates")
-        .select("*")
-        .in("status", ["processing", "scanning"])
-        .order("created_at", { ascending: false })
+        .from('documentation_updates')
+        .select('*')
+        .in('status', ['processing', 'scanning'])
+        .order('created_at', { ascending: false })
         .limit(1);
 
       if (error) throw error;
@@ -156,17 +156,20 @@ export const AIWriterTab = () => {
       if (data && data.length > 0) {
         const lastUpdate = data[0];
         setCurrentJobId(lastUpdate.id);
-
+        
         // Fetch queue items for this job
-        const { data: queue } = await supabase.from("documentation_queue").select("*").eq("job_id", lastUpdate.id);
+        const { data: queue } = await supabase
+          .from('documentation_queue')
+          .select('*')
+          .eq('job_id', lastUpdate.id);
 
         const queueData = (queue as QueueItem[]) || [];
         setQueueItems(queueData);
 
-        const pendingCount = queueData.filter((q) => q.status === "pending").length;
-        const processingCount = queueData.filter((q) => q.status === "processing").length;
-        const successCount = queueData.filter((q) => q.status === "success").length;
-        const errorCount = queueData.filter((q) => q.status === "error").length;
+        const pendingCount = queueData.filter(q => q.status === 'pending').length;
+        const processingCount = queueData.filter(q => q.status === 'processing').length;
+        const successCount = queueData.filter(q => q.status === 'success').length;
+        const errorCount = queueData.filter(q => q.status === 'error').length;
         const totalProcessed = successCount + errorCount;
         const totalFiles = queueData.length;
 
@@ -175,17 +178,19 @@ export const AIWriterTab = () => {
         const remainingMinutes = remainingFiles * 2;
         const hours = Math.floor(remainingMinutes / 60);
         const minutes = remainingMinutes % 60;
-        const estimatedTime = hours > 0 ? `~${hours}ч ${minutes}мин` : `~${minutes}мин`;
+        const estimatedTime = hours > 0 
+          ? `~${hours}ч ${minutes}мин` 
+          : `~${minutes}мин`;
 
-        const currentFile = lastUpdate.current_file || queueData.find((q) => q.status === "processing")?.file_path;
+        const currentFile = lastUpdate.current_file || queueData.find(q => q.status === 'processing')?.file_path;
 
         const processedFiles = queueData
-          .filter((q) => q.status === "success" || q.status === "error")
-          .map((q) => ({
+          .filter(q => q.status === 'success' || q.status === 'error')
+          .map(q => ({
             repo: q.repo_name,
             branch: q.branch_name,
             filename: q.file_path,
-            status: q.status as "success" | "error",
+            status: q.status as 'success' | 'error',
             error_message: q.error_message,
           }));
 
@@ -199,12 +204,12 @@ export const AIWriterTab = () => {
         });
         return;
       }
-
+      
       setJobStatus({ isRunning: false });
       setCurrentJobId(null);
       setQueueItems([]);
     } catch (error) {
-      console.error("Error checking job status:", error);
+      console.error('Error checking job status:', error);
     }
   };
 
@@ -213,25 +218,26 @@ export const AIWriterTab = () => {
     setJobStatus({ isRunning: true });
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      if (!session) throw new Error("Не авторизован");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Не авторизован');
 
-      const dateStr = format(selectedDate, "yyyy-MM-dd");
-
-      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ date: dateStr }),
-      });
+      const dateStr = format(selectedDate, 'yyyy-MM-dd');
+      
+      const response = await fetch(
+        `https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ date: dateStr }),
+        }
+      );
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "Failed to start documentation update");
+        throw new Error(errorData.error || 'Failed to start documentation update');
       }
 
       const result = await response.json();
@@ -242,7 +248,7 @@ export const AIWriterTab = () => {
 
       toast({
         title: "Обновление запущено",
-        description: result.message || `Поиск коммитов за ${format(selectedDate, "dd.MM.yyyy", { locale: ru })}`,
+        description: result.message || `Поиск коммитов за ${format(selectedDate, 'dd.MM.yyyy', { locale: ru })}`,
       });
 
       setTimeout(() => {
@@ -250,7 +256,7 @@ export const AIWriterTab = () => {
         fetchUpdates();
       }, 1000);
     } catch (error) {
-      console.error("Error starting update:", error);
+      console.error('Error starting update:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
@@ -263,11 +269,12 @@ export const AIWriterTab = () => {
     }
   };
 
-  const progressPercent =
-    jobStatus.total && jobStatus.progress !== undefined ? Math.round((jobStatus.progress / jobStatus.total) * 100) : 0;
+  const progressPercent = jobStatus.total && jobStatus.progress !== undefined 
+    ? Math.round((jobStatus.progress / jobStatus.total) * 100) 
+    : 0;
 
-  const pendingInQueue = queueItems.filter((q) => q.status === "pending").length;
-  const processingInQueue = queueItems.filter((q) => q.status === "processing").length;
+  const pendingInQueue = queueItems.filter(q => q.status === 'pending').length;
+  const processingInQueue = queueItems.filter(q => q.status === 'processing').length;
 
   return (
     <div className="space-y-6">
@@ -349,16 +356,16 @@ export const AIWriterTab = () => {
               <ScrollArea className="h-[200px] border rounded-lg">
                 <div className="p-2 space-y-1">
                   {jobStatus.processedFiles.map((file, index) => (
-                    <div
+                    <div 
                       key={index}
                       className={cn(
                         "flex items-center gap-2 p-2 rounded text-sm",
-                        file.status === "success"
-                          ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400"
-                          : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400",
+                        file.status === 'success' 
+                          ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400" 
+                          : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400"
                       )}
                     >
-                      {file.status === "success" ? (
+                      {file.status === 'success' ? (
                         <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
                       ) : (
                         <XCircle className="w-4 h-4 flex-shrink-0" />
@@ -394,11 +401,15 @@ export const AIWriterTab = () => {
                   variant="outline"
                   className={cn(
                     "w-[240px] justify-start text-left font-normal",
-                    !selectedDate && "text-muted-foreground",
+                    !selectedDate && "text-muted-foreground"
                   )}
                 >
                   <CalendarIcon className="mr-2 h-4 w-4" />
-                  {selectedDate ? format(selectedDate, "PPP", { locale: ru }) : <span>Выберите дату</span>}
+                  {selectedDate ? (
+                    format(selectedDate, "PPP", { locale: ru })
+                  ) : (
+                    <span>Выберите дату</span>
+                  )}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
@@ -412,7 +423,10 @@ export const AIWriterTab = () => {
               </PopoverContent>
             </Popover>
 
-            <Button onClick={handleRunUpdate} disabled={isRunning || jobStatus.isRunning}>
+            <Button 
+              onClick={handleRunUpdate} 
+              disabled={isRunning || jobStatus.isRunning}
+            >
               {isRunning || jobStatus.isRunning ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
               ) : (
@@ -421,13 +435,7 @@ export const AIWriterTab = () => {
               Запустить
             </Button>
 
-            <Button
-              variant="outline"
-              onClick={() => {
-                fetchUpdates();
-                checkJobStatus();
-              }}
-            >
+            <Button variant="outline" onClick={() => { fetchUpdates(); checkJobStatus(); }}>
               <RefreshCw className="w-4 h-4 mr-2" />
               Обновить
             </Button>
@@ -442,7 +450,9 @@ export const AIWriterTab = () => {
             <FileText className="w-5 h-5" />
             История обновлений
           </CardTitle>
-          <CardDescription>Последние 50 запусков автоматического обновления документации</CardDescription>
+          <CardDescription>
+            Последние 50 запусков автоматического обновления документации
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -450,7 +460,9 @@ export const AIWriterTab = () => {
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
             </div>
           ) : updates.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">Нет данных об обновлениях</div>
+            <div className="text-center py-8 text-muted-foreground">
+              Нет данных об обновлениях
+            </div>
           ) : (
             <Table>
               <TableHeader>
@@ -466,12 +478,14 @@ export const AIWriterTab = () => {
               <TableBody>
                 {updates.map((update) => {
                   const isCurrentJob = update.id === currentJobId;
-                  const isProcessing = update.status === "processing" || update.status === "scanning";
-                  const isComplete = update.status === "complete";
+                  const isProcessing = update.status === 'processing' || update.status === 'scanning';
+                  const isComplete = update.status === 'complete';
 
                   return (
                     <TableRow key={update.id} className={isCurrentJob ? "bg-muted/50" : ""}>
-                      <TableCell>{format(new Date(update.run_date), "dd.MM.yyyy HH:mm", { locale: ru })}</TableCell>
+                      <TableCell>
+                        {format(new Date(update.run_date), "dd.MM.yyyy HH:mm", { locale: ru })}
+                      </TableCell>
                       <TableCell>{update.files_processed || update.total_files || 0}</TableCell>
                       <TableCell>
                         <span className="flex items-center gap-1 text-green-600">
@@ -480,12 +494,10 @@ export const AIWriterTab = () => {
                         </span>
                       </TableCell>
                       <TableCell>
-                        <span
-                          className={cn(
-                            "flex items-center gap-1",
-                            update.files_error > 0 ? "text-red-600" : "text-muted-foreground",
-                          )}
-                        >
+                        <span className={cn(
+                          "flex items-center gap-1",
+                          update.files_error > 0 ? "text-red-600" : "text-muted-foreground"
+                        )}>
                           <XCircle className="w-4 h-4" />
                           {update.files_error}
                         </span>
@@ -493,18 +505,23 @@ export const AIWriterTab = () => {
                       <TableCell>
                         {isProcessing ? (
                           <Badge variant="default" className="animate-pulse">
-                            <Loader2 className="w-3 h-3 mr-1 animate-spin" />В процессе
+                            <Loader2 className="w-3 h-3 mr-1 animate-spin" />
+                            В процессе
                           </Badge>
                         ) : isComplete ? (
                           <Badge variant="secondary">Завершено</Badge>
-                        ) : update.status === "error" ? (
+                        ) : update.status === 'error' ? (
                           <Badge variant="destructive">Ошибка</Badge>
                         ) : (
                           <Badge variant="outline">-</Badge>
                         )}
                       </TableCell>
                       <TableCell>
-                        <Button variant="ghost" size="sm" onClick={() => setSelectedLog(update)}>
+                        <Button 
+                          variant="ghost" 
+                          size="sm"
+                          onClick={() => setSelectedLog(update)}
+                        >
                           Подробнее
                         </Button>
                       </TableCell>
@@ -535,51 +552,46 @@ export const AIWriterTab = () => {
               {selectedLog.details && selectedLog.details.length > 0 ? (
                 <div className="space-y-2">
                   {selectedLog.details
-                    .filter(
-                      (d) =>
-                        d.status === "success" ||
-                        d.status === "error" ||
-                        d.status === "complete" ||
-                        d.status === "found",
-                    )
+                    .filter(d => d.status === 'success' || d.status === 'error' || d.status === 'complete' || d.status === 'found')
                     .map((detail, index) => (
-                      <div
-                        key={index}
-                        className={cn(
-                          "p-3 rounded-lg",
-                          detail.status === "success" && "bg-green-50 dark:bg-green-950/30",
-                          detail.status === "error" && "bg-red-50 dark:bg-red-950/30",
-                          (detail.status === "complete" || detail.status === "found") &&
-                            "bg-blue-50 dark:bg-blue-950/30",
-                        )}
-                      >
-                        {detail.status === "complete" || detail.status === "found" ? (
+                    <div 
+                      key={index}
+                      className={cn(
+                        "p-3 rounded-lg",
+                        detail.status === 'success' && "bg-green-50 dark:bg-green-950/30",
+                        detail.status === 'error' && "bg-red-50 dark:bg-red-950/30",
+                        (detail.status === 'complete' || detail.status === 'found') && "bg-blue-50 dark:bg-blue-950/30"
+                      )}
+                    >
+                      {(detail.status === 'complete' || detail.status === 'found') ? (
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                          <span>{detail.message}</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <CheckCircle2 className="w-4 h-4 dark:bg-red-950/30" />
-                            <span>{detail.message}</span>
-                          </div>
-                        ) : (
-                          <div className="space-y-1">
-                            <div className="flex items-center gap-2">
-                              {detail.status === "success" ? (
-                                <CheckCircle2 className="w-4 h-4 text-green-600" />
-                              ) : (
-                                <XCircle className="w-4 h-4 text-red-600" />
-                              )}
-                              <span className="font-medium">
-                                {detail.repo}/{detail.branch}/{detail.filename}
-                              </span>
-                            </div>
-                            {detail.error_message && (
-                              <p className="text-sm text-red-600 ml-6">{detail.error_message}</p>
+                            {detail.status === 'success' ? (
+                              <CheckCircle2 className="w-4 h-4 text-green-600" />
+                            ) : (
+                              <XCircle className="w-4 h-4 text-red-600" />
                             )}
+                            <span className="font-medium">
+                              {detail.repo}/{detail.branch}/{detail.filename}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    ))}
+                          {detail.error_message && (
+                            <p className="text-sm text-red-600 ml-6">{detail.error_message}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               ) : (
-                <div className="text-center py-8 text-muted-foreground">Нет подробных данных</div>
+                <div className="text-center py-8 text-muted-foreground">
+                  Нет подробных данных
+                </div>
               )}
             </ScrollArea>
           </CardContent>
