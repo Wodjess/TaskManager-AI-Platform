@@ -69,7 +69,7 @@ interface TaskStats {
 
 const AdminKPI = () => {
   const { user, loading: authLoading } = useAuth();
-  const { isAdmin, loading: roleLoading } = useUserRole();
+  const { isAdmin, loading: roleLoading } = useUserRole(user);
   const { toast } = useToast();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
