@@ -490,7 +490,7 @@ export const AIWriterTab = () => {
                           </div> : <div className="space-y-1">
                             <div className="flex items-center gap-2">
                               {detail.status === "success" ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <XCircle className="w-4 h-4 text-red-600" />}
-                              <span className="font-medium">
+                              <span className="font-medium text-secondary">
                                 {detail.repo}/{detail.branch}/{detail.filename}
                               </span>
                             </div>
