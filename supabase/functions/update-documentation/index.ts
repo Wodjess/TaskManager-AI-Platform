@@ -22,7 +22,7 @@ interface DocumentationUpdate {
   repo: string;
   branch: string;
   filename: string;
-  status: 'success' | 'error';
+  status: 'success' | 'error' | 'processing';
   error_message?: string;
 }
 
@@ -46,14 +46,32 @@ serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+  // Parse request body for custom date
+  let targetDate: Date;
+  try {
+    const body = await req.json().catch(() => ({}));
+    if (body.date) {
+      targetDate = new Date(body.date);
+      targetDate.setHours(0, 0, 0, 0);
+    } else {
+      targetDate = new Date();
+      targetDate.setHours(0, 0, 0, 0);
+    }
+  } catch {
+    targetDate = new Date();
+    targetDate.setHours(0, 0, 0, 0);
+  }
+
+  const sinceDate = targetDate.toISOString();
+  const untilDate = new Date(targetDate.getTime() + 24 * 60 * 60 * 1000).toISOString();
+
+  console.log(`Starting documentation update for date: ${sinceDate} to ${untilDate}`);
+
   // Background task for long-running operation
   const backgroundTask = async () => {
     const updates: DocumentationUpdate[] = [];
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const sinceDate = today.toISOString();
 
-    console.log(`Starting documentation update for changes since ${sinceDate}`);
+    console.log(`Starting documentation update for changes from ${sinceDate} to ${untilDate}`);
 
     try {
       // Step 1: Get all repositories from The-BM-AI organization
@@ -83,7 +101,7 @@ serve(async (req) => {
       // Collect all changed files
       const changedFiles: ChangedFile[] = [];
 
-      // Step 2: For each repo, get branches and today's commits
+      // Step 2: For each repo, get branches and selected day's commits
       for (const repo of sourceRepos) {
         console.log(`Processing repo: ${repo.full_name}`);
         
@@ -106,10 +124,10 @@ serve(async (req) => {
         const branches = await branchesResponse.json();
         console.log(`Found ${branches.length} branches in ${repo.name}`);
 
-        // Step 3: For each branch, get today's commits
+        // Step 3: For each branch, get selected day's commits
         for (const branch of branches) {
           const commitsResponse = await fetch(
-            `https://api.github.com/repos/${repo.full_name}/commits?sha=${branch.name}&since=${sinceDate}&per_page=100`,
+            `https://api.github.com/repos/${repo.full_name}/commits?sha=${branch.name}&since=${sinceDate}&until=${untilDate}&per_page=100`,
             {
               headers: {
                 'Authorization': `Bearer ${GITHUB_TOKEN}`,
