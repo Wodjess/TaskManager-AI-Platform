@@ -188,7 +188,7 @@ Respond with a JSON object in this format:
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-5.1-codex",
+        model: "gpt-5.1-codex-max",
         max_output_tokens: 80000,
         reasoning: { effort: "high" },
         input: [
