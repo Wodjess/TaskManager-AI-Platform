@@ -116,33 +116,87 @@ export type Database = {
         }
         Relationships: []
       }
+      documentation_queue: {
+        Row: {
+          branch_name: string
+          commit_sha: string | null
+          completed_at: string | null
+          created_at: string
+          error_message: string | null
+          file_content: string | null
+          file_path: string
+          id: string
+          job_id: string
+          repo_name: string
+          started_at: string | null
+          status: string
+        }
+        Insert: {
+          branch_name: string
+          commit_sha?: string | null
+          completed_at?: string | null
+          created_at?: string
+          error_message?: string | null
+          file_content?: string | null
+          file_path: string
+          id?: string
+          job_id: string
+          repo_name: string
+          started_at?: string | null
+          status?: string
+        }
+        Update: {
+          branch_name?: string
+          commit_sha?: string | null
+          completed_at?: string | null
+          created_at?: string
+          error_message?: string | null
+          file_content?: string | null
+          file_path?: string
+          id?: string
+          job_id?: string
+          repo_name?: string
+          started_at?: string | null
+          status?: string
+        }
+        Relationships: []
+      }
       documentation_updates: {
         Row: {
           created_at: string
+          current_file: string | null
           details: Json | null
           files_error: number
           files_processed: number
           files_success: number
           id: string
           run_date: string
+          status: string | null
+          total_files: number | null
         }
         Insert: {
           created_at?: string
+          current_file?: string | null
           details?: Json | null
           files_error?: number
           files_processed?: number
           files_success?: number
           id?: string
           run_date?: string
+          status?: string | null
+          total_files?: number | null
         }
         Update: {
           created_at?: string
+          current_file?: string | null
           details?: Json | null
           files_error?: number
           files_processed?: number
           files_success?: number
           id?: string
           run_date?: string
+          status?: string | null
+          total_files?: number | null
         }
         Relationships: []
       }
