@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Send, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useUserRole } from '@/hooks/useUserRole';
+import { useAuth } from '@/hooks/useAuth';
 
 interface User {
   id: string;
@@ -32,6 +33,7 @@ interface Message {
 }
 
 export const VerificationReview = () => {
+  const { user } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -43,7 +45,7 @@ export const VerificationReview = () => {
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
-  const { isAdmin } = useUserRole();
+  const { isAdmin } = useUserRole(user);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
