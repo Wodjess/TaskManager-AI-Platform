@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -648,13 +648,22 @@ const AdminPanel = () => {
             <TabsTrigger value="chat">Чат</TabsTrigger>
           </TabsList>
 
-          <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-            <DialogTrigger asChild>
-              <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
-                <Plus className="w-4 h-4 mr-2" />
-                Создать задачу
-              </Button>
-            </DialogTrigger>
+          <div className="flex items-center gap-2">
+            <Button 
+              variant="outline" 
+              onClick={() => navigate('/admin/documentation')}
+            >
+              <FileText className="w-4 h-4 mr-2" />
+              AI Писатель
+            </Button>
+            
+            <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
+              <DialogTrigger asChild>
+                <Button variant="secondary" className="bg-muted text-muted-foreground hover:bg-muted/80">
+                  <Plus className="w-4 h-4 mr-2" />
+                  Создать задачу
+                </Button>
+              </DialogTrigger>
             <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Создать новую задачу</DialogTitle>
@@ -746,6 +755,7 @@ const AdminPanel = () => {
               </form>
             </DialogContent>
           </Dialog>
+          </div>
         </div>
 
         {/* Edit Task Dialog */}
