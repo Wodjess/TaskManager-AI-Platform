@@ -38,7 +38,7 @@ interface Task {
 
 const Tasks = () => {
   const { user } = useAuth();
-  const { isAdmin } = useUserRole();
+  const { isAdmin } = useUserRole(user);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const [userProfile, setUserProfile] = useState<{ username: string } | null>(null);
