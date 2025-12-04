@@ -11,21 +11,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import {
-  CalendarIcon,
-  Play,
-  RefreshCw,
-  FileText,
-  CheckCircle2,
-  XCircle,
-  Clock,
-  Loader2,
-  FileCode,
-  Timer,
-  StopCircle,
-} from "lucide-react";
+import { CalendarIcon, Play, RefreshCw, FileText, CheckCircle2, XCircle, Clock, Loader2, FileCode, Timer, StopCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
-
 interface DocumentationUpdateDetail {
   repo?: string;
   branch?: string;
@@ -36,7 +23,6 @@ interface DocumentationUpdateDetail {
   message?: string;
   currentFile?: string;
 }
-
 interface DocumentationUpdate {
   id: string;
   run_date: string;
@@ -49,7 +35,6 @@ interface DocumentationUpdate {
   total_files?: number;
   current_file?: string;
 }
-
 interface QueueItem {
   id: string;
   job_id: string;
@@ -62,7 +47,6 @@ interface QueueItem {
   started_at?: string;
   completed_at?: string;
 }
-
 interface JobStatus {
   isRunning: boolean;
   currentFile?: string;
@@ -71,19 +55,20 @@ interface JobStatus {
   processedFiles?: DocumentationUpdateDetail[];
   estimatedTime?: string;
 }
-
 export const AIWriterTab = () => {
-  const { toast } = useToast();
-
+  const {
+    toast
+  } = useToast();
   const [updates, setUpdates] = useState<DocumentationUpdate[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isLoading, setIsLoading] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
-  const [jobStatus, setJobStatus] = useState<JobStatus>({ isRunning: false });
+  const [jobStatus, setJobStatus] = useState<JobStatus>({
+    isRunning: false
+  });
   const [selectedLog, setSelectedLog] = useState<DocumentationUpdate | null>(null);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
-
   useEffect(() => {
     fetchUpdates();
     checkJobStatus();
@@ -92,7 +77,6 @@ export const AIWriterTab = () => {
   // Poll for job status every 10 seconds when running
   useEffect(() => {
     if (!jobStatus.isRunning && !currentJobId) return;
-
     const interval = setInterval(() => {
       checkJobStatus();
       fetchUpdates();
@@ -100,25 +84,21 @@ export const AIWriterTab = () => {
         fetchQueueItems(currentJobId);
       }
     }, 10000);
-
     return () => clearInterval(interval);
   }, [jobStatus.isRunning, currentJobId]);
-
   const fetchUpdates = async () => {
     try {
-      const { data, error } = await supabase
-        .from("documentation_updates")
-        .select("*")
-        .order("run_date", { ascending: false })
-        .limit(50);
-
+      const {
+        data,
+        error
+      } = await supabase.from("documentation_updates").select("*").order("run_date", {
+        ascending: false
+      }).limit(50);
       if (error) throw error;
-
-      const transformedData: DocumentationUpdate[] = (data || []).map((item) => ({
+      const transformedData: DocumentationUpdate[] = (data || []).map(item => ({
         ...item,
-        details: Array.isArray(item.details) ? (item.details as DocumentationUpdateDetail[]) : null,
+        details: Array.isArray(item.details) ? item.details as DocumentationUpdateDetail[] : null
       }));
-
       setUpdates(transformedData);
     } catch (error) {
       console.error("Error fetching updates:", error);
@@ -126,48 +106,44 @@ export const AIWriterTab = () => {
       setIsLoading(false);
     }
   };
-
   const fetchQueueItems = async (jobId: string) => {
     try {
-      const { data, error } = await supabase
-        .from("documentation_queue")
-        .select("*")
-        .eq("job_id", jobId)
-        .order("created_at", { ascending: true });
-
+      const {
+        data,
+        error
+      } = await supabase.from("documentation_queue").select("*").eq("job_id", jobId).order("created_at", {
+        ascending: true
+      });
       if (error) throw error;
-      setQueueItems((data as QueueItem[]) || []);
+      setQueueItems(data as QueueItem[] || []);
     } catch (error) {
       console.error("Error fetching queue items:", error);
     }
   };
-
   const checkJobStatus = async () => {
     try {
       // Check for processing jobs
-      const { data, error } = await supabase
-        .from("documentation_updates")
-        .select("*")
-        .in("status", ["processing", "scanning"])
-        .order("created_at", { ascending: false })
-        .limit(1);
-
+      const {
+        data,
+        error
+      } = await supabase.from("documentation_updates").select("*").in("status", ["processing", "scanning"]).order("created_at", {
+        ascending: false
+      }).limit(1);
       if (error) throw error;
-
       if (data && data.length > 0) {
         const lastUpdate = data[0];
         setCurrentJobId(lastUpdate.id);
 
         // Fetch queue items for this job
-        const { data: queue } = await supabase.from("documentation_queue").select("*").eq("job_id", lastUpdate.id);
-
-        const queueData = (queue as QueueItem[]) || [];
+        const {
+          data: queue
+        } = await supabase.from("documentation_queue").select("*").eq("job_id", lastUpdate.id);
+        const queueData = queue as QueueItem[] || [];
         setQueueItems(queueData);
-
-        const pendingCount = queueData.filter((q) => q.status === "pending").length;
-        const processingCount = queueData.filter((q) => q.status === "processing").length;
-        const successCount = queueData.filter((q) => q.status === "success").length;
-        const errorCount = queueData.filter((q) => q.status === "error").length;
+        const pendingCount = queueData.filter(q => q.status === "pending").length;
+        const processingCount = queueData.filter(q => q.status === "processing").length;
+        const successCount = queueData.filter(q => q.status === "success").length;
+        const errorCount = queueData.filter(q => q.status === "error").length;
         const totalProcessed = successCount + errorCount;
         const totalFiles = queueData.length;
 
@@ -177,77 +153,72 @@ export const AIWriterTab = () => {
         const hours = Math.floor(remainingMinutes / 60);
         const minutes = remainingMinutes % 60;
         const estimatedTime = hours > 0 ? `~${hours}ч ${minutes}мин` : `~${minutes}мин`;
-
-        const currentFile = lastUpdate.current_file || queueData.find((q) => q.status === "processing")?.file_path;
-
-        const processedFiles = queueData
-          .filter((q) => q.status === "success" || q.status === "error")
-          .map((q) => ({
-            repo: q.repo_name,
-            branch: q.branch_name,
-            filename: q.file_path,
-            status: q.status as "success" | "error",
-            error_message: q.error_message,
-          }));
-
+        const currentFile = lastUpdate.current_file || queueData.find(q => q.status === "processing")?.file_path;
+        const processedFiles = queueData.filter(q => q.status === "success" || q.status === "error").map(q => ({
+          repo: q.repo_name,
+          branch: q.branch_name,
+          filename: q.file_path,
+          status: q.status as "success" | "error",
+          error_message: q.error_message
+        }));
         setJobStatus({
           isRunning: true,
           currentFile,
           progress: totalProcessed,
           total: totalFiles,
           processedFiles,
-          estimatedTime,
+          estimatedTime
         });
         return;
       }
-
-      setJobStatus({ isRunning: false });
+      setJobStatus({
+        isRunning: false
+      });
       setCurrentJobId(null);
       setQueueItems([]);
     } catch (error) {
       console.error("Error checking job status:", error);
     }
   };
-
   const [isCancelling, setIsCancelling] = useState(false);
-
   const handleRunUpdate = async () => {
     setIsRunning(true);
-    setJobStatus({ isRunning: true });
-
+    setJobStatus({
+      isRunning: true
+    });
     try {
       const {
-        data: { session },
+        data: {
+          session
+        }
       } = await supabase.auth.getSession();
       if (!session) throw new Error("Не авторизован");
-
       const dateStr = format(selectedDate, "yyyy-MM-dd");
-
       const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${session.access_token}`
         },
-        body: JSON.stringify({ date: dateStr }),
+        body: JSON.stringify({
+          date: dateStr
+        })
       });
-
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || "Failed to start documentation update");
       }
-
       const result = await response.json();
       if (result.job_id) {
         setCurrentJobId(result.job_id);
         fetchQueueItems(result.job_id);
       }
-
       toast({
         title: "Обновление запущено",
-        description: result.message || `Поиск коммитов за ${format(selectedDate, "dd.MM.yyyy", { locale: ru })}`,
+        description: result.message || `Поиск коммитов за ${format(selectedDate, "dd.MM.yyyy", {
+          locale: ru
+        })}`
       });
-
       setTimeout(() => {
         checkJobStatus();
         fetchUpdates();
@@ -257,46 +228,44 @@ export const AIWriterTab = () => {
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: error instanceof Error ? error.message : "Не удалось запустить обновление документации",
+        description: error instanceof Error ? error.message : "Не удалось запустить обновление документации"
       });
-      setJobStatus({ isRunning: false });
+      setJobStatus({
+        isRunning: false
+      });
       setCurrentJobId(null);
     } finally {
       setIsRunning(false);
     }
   };
-
   const handleCancelJob = async () => {
     if (!currentJobId && !jobStatus.isRunning) return;
-
     setIsCancelling(true);
     try {
       // Delete all pending and processing items from queue
-      const { error: deleteQueueError } = await supabase
-        .from("documentation_queue")
-        .delete()
-        .in("status", ["pending", "processing"]);
-
+      const {
+        error: deleteQueueError
+      } = await supabase.from("documentation_queue").delete().in("status", ["pending", "processing"]);
       if (deleteQueueError) {
         console.error("Error deleting queue items:", deleteQueueError);
       }
 
       // Update all running jobs to cancelled
-      const { error: updateJobError } = await supabase
-        .from("documentation_updates")
-        .update({ status: "cancelled" })
-        .in("status", ["processing", "scanning"]);
-
+      const {
+        error: updateJobError
+      } = await supabase.from("documentation_updates").update({
+        status: "cancelled"
+      }).in("status", ["processing", "scanning"]);
       if (updateJobError) {
         console.error("Error updating job status:", updateJobError);
       }
-
       toast({
         title: "AI писатель остановлен",
-        description: "Все задачи в очереди удалены. Cron job продолжает работать, но очередь пуста.",
+        description: "Все задачи в очереди удалены. Cron job продолжает работать, но очередь пуста."
       });
-
-      setJobStatus({ isRunning: false });
+      setJobStatus({
+        isRunning: false
+      });
       setCurrentJobId(null);
       setQueueItems([]);
       fetchUpdates();
@@ -305,21 +274,16 @@ export const AIWriterTab = () => {
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось отменить задачу",
+        description: "Не удалось отменить задачу"
       });
     } finally {
       setIsCancelling(false);
     }
   };
-
-  const progressPercent =
-    jobStatus.total && jobStatus.progress !== undefined ? Math.round((jobStatus.progress / jobStatus.total) * 100) : 0;
-
-  const pendingInQueue = queueItems.filter((q) => q.status === "pending").length;
-  const processingInQueue = queueItems.filter((q) => q.status === "processing").length;
-
-  return (
-    <div className="space-y-6">
+  const progressPercent = jobStatus.total && jobStatus.progress !== undefined ? Math.round(jobStatus.progress / jobStatus.total * 100) : 0;
+  const pendingInQueue = queueItems.filter(q => q.status === "pending").length;
+  const processingInQueue = queueItems.filter(q => q.status === "processing").length;
+  return <div className="space-y-6">
       {/* Status Card */}
       <Card>
         <CardHeader>
@@ -330,97 +294,65 @@ export const AIWriterTab = () => {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center gap-4 flex-wrap">
-            {jobStatus.isRunning ? (
-              <>
+            {jobStatus.isRunning ? <>
                 <Badge variant="default" className="animate-pulse">
                   <Loader2 className="w-3 h-3 mr-1 animate-spin" />
                   Выполняется
                 </Badge>
-                {jobStatus.progress !== undefined && jobStatus.total !== undefined && (
-                  <span className="text-sm text-muted-foreground">
+                {jobStatus.progress !== undefined && jobStatus.total !== undefined && <span className="text-sm text-muted-foreground">
                     {jobStatus.progress}/{jobStatus.total} файлов
-                  </span>
-                )}
-                {jobStatus.estimatedTime && (
-                  <Badge variant="outline" className="gap-1">
+                  </span>}
+                {jobStatus.estimatedTime && <Badge variant="outline" className="gap-1">
                     <Timer className="w-3 h-3" />
                     {jobStatus.estimatedTime}
-                  </Badge>
-                )}
-              </>
-            ) : (
-              <Badge variant="secondary">
+                  </Badge>}
+              </> : <Badge variant="secondary">
                 <CheckCircle2 className="w-3 h-3 mr-1" />
                 Ожидание
-              </Badge>
-            )}
+              </Badge>}
           </div>
 
           {/* Queue info */}
-          {jobStatus.isRunning && queueItems.length > 0 && (
-            <div className="flex gap-4 text-sm">
+          {jobStatus.isRunning && queueItems.length > 0 && <div className="flex gap-4 text-sm">
               <span className="text-muted-foreground">
                 В очереди: <strong>{pendingInQueue}</strong>
               </span>
-              {processingInQueue > 0 && (
-                <span className="text-blue-600">
+              {processingInQueue > 0 && <span className="text-blue-600">
                   Обрабатывается: <strong>{processingInQueue}</strong>
-                </span>
-              )}
-            </div>
-          )}
+                </span>}
+            </div>}
 
           {/* Progress bar */}
-          {jobStatus.isRunning && jobStatus.total !== undefined && jobStatus.total > 0 && (
-            <div className="space-y-2">
+          {jobStatus.isRunning && jobStatus.total !== undefined && jobStatus.total > 0 && <div className="space-y-2">
               <Progress value={progressPercent} className="h-2" />
               <p className="text-xs text-muted-foreground">
                 Прогресс: {progressPercent}% • Cron запускается каждые 2 минуты
               </p>
-            </div>
-          )}
+            </div>}
 
           {/* Current file */}
-          {jobStatus.isRunning && jobStatus.currentFile && (
-            <div className="p-3 bg-muted rounded-lg">
+          {jobStatus.isRunning && jobStatus.currentFile && <div className="p-3 bg-muted rounded-lg">
               <p className="text-xs text-muted-foreground mb-1">Обрабатывается:</p>
               <code className="text-sm break-all">{jobStatus.currentFile}</code>
-            </div>
-          )}
+            </div>}
 
           {/* Live processed files */}
-          {jobStatus.isRunning && jobStatus.processedFiles && jobStatus.processedFiles.length > 0 && (
-            <div className="space-y-2">
+          {jobStatus.isRunning && jobStatus.processedFiles && jobStatus.processedFiles.length > 0 && <div className="space-y-2">
               <p className="text-sm font-medium flex items-center gap-2">
                 <FileCode className="w-4 h-4" />
                 Обработанные файлы ({jobStatus.processedFiles.length})
               </p>
               <ScrollArea className="h-[200px] border rounded-lg">
                 <div className="p-2 space-y-1">
-                  {jobStatus.processedFiles.map((file, index) => (
-                    <div
-                      key={index}
-                      className={cn(
-                        "flex items-center gap-2 p-2 rounded text-sm",
-                        file.status === "success"
-                          ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400"
-                          : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400",
-                      )}
-                    >
-                      {file.status === "success" ? (
-                        <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                      ) : (
-                        <XCircle className="w-4 h-4 flex-shrink-0" />
-                      )}
+                  {jobStatus.processedFiles.map((file, index) => <div key={index} className={cn("flex items-center gap-2 p-2 rounded text-sm", file.status === "success" ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400")}>
+                      {file.status === "success" ? <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> : <XCircle className="w-4 h-4 flex-shrink-0" />}
                       <span className="truncate flex-1">
                         {file.repo}/{file.branch}/{file.filename}
                       </span>
-                    </div>
-                  ))}
+                    </div>)}
                 </div>
               </ScrollArea>
-            </div>
-          )}
+            </div>}
         </CardContent>
       </Card>
 
@@ -439,59 +371,32 @@ export const AIWriterTab = () => {
           <div className="flex items-center gap-4 flex-wrap">
             <Popover>
               <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  className={cn(
-                    "w-[240px] justify-start text-left font-normal",
-                    !selectedDate && "text-muted-foreground",
-                  )}
-                >
+                <Button variant="outline" className={cn("w-[240px] justify-start text-left font-normal", !selectedDate && "text-muted-foreground")}>
                   <CalendarIcon className="mr-2 h-4 w-4" />
-                  {selectedDate ? format(selectedDate, "PPP", { locale: ru }) : <span>Выберите дату</span>}
+                  {selectedDate ? format(selectedDate, "PPP", {
+                  locale: ru
+                }) : <span>Выберите дату</span>}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar
-                  mode="single"
-                  selected={selectedDate}
-                  onSelect={(date) => date && setSelectedDate(date)}
-                  disabled={(date) => date > new Date()}
-                  initialFocus
-                />
+                <Calendar mode="single" selected={selectedDate} onSelect={date => date && setSelectedDate(date)} disabled={date => date > new Date()} initialFocus />
               </PopoverContent>
             </Popover>
 
             <Button onClick={handleRunUpdate} disabled={isRunning || jobStatus.isRunning}>
-              {isRunning || jobStatus.isRunning ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Play className="w-4 h-4 mr-2" />
-              )}
+              {isRunning || jobStatus.isRunning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
               Запустить
             </Button>
 
-            {jobStatus.isRunning && (
-              <Button
-                variant="destructive"
-                onClick={handleCancelJob}
-                disabled={isCancelling}
-              >
-                {isCancelling ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <StopCircle className="w-4 h-4 mr-2" />
-                )}
+            {jobStatus.isRunning && <Button variant="destructive" onClick={handleCancelJob} disabled={isCancelling}>
+                {isCancelling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <StopCircle className="w-4 h-4 mr-2" />}
                 Отменить
-              </Button>
-            )}
+              </Button>}
 
-            <Button
-              variant="outline"
-              onClick={() => {
-                fetchUpdates();
-                checkJobStatus();
-              }}
-            >
+            <Button variant="outline" onClick={() => {
+            fetchUpdates();
+            checkJobStatus();
+          }}>
               <RefreshCw className="w-4 h-4 mr-2" />
               Обновить
             </Button>
@@ -509,14 +414,9 @@ export const AIWriterTab = () => {
           <CardDescription>Последние 50 запусков автоматического обновления документации</CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
-            <div className="flex justify-center py-8">
+          {isLoading ? <div className="flex justify-center py-8">
               <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : updates.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">Нет данных об обновлениях</div>
-          ) : (
-            <Table>
+            </div> : updates.length === 0 ? <div className="text-center py-8 text-muted-foreground">Нет данных об обновлениях</div> : <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Дата запуска</TableHead>
@@ -528,14 +428,14 @@ export const AIWriterTab = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {updates.map((update) => {
-                  const isCurrentJob = update.id === currentJobId;
-                  const isProcessing = update.status === "processing" || update.status === "scanning";
-                  const isComplete = update.status === "complete";
-
-                  return (
-                    <TableRow key={update.id} className={isCurrentJob ? "bg-muted/50" : ""}>
-                      <TableCell>{format(new Date(update.run_date), "dd.MM.yyyy HH:mm", { locale: ru })}</TableCell>
+                {updates.map(update => {
+              const isCurrentJob = update.id === currentJobId;
+              const isProcessing = update.status === "processing" || update.status === "scanning";
+              const isComplete = update.status === "complete";
+              return <TableRow key={update.id} className={isCurrentJob ? "bg-muted/50" : ""}>
+                      <TableCell>{format(new Date(update.run_date), "dd.MM.yyyy HH:mm", {
+                    locale: ru
+                  })}</TableCell>
                       <TableCell>{update.files_processed || update.total_files || 0}</TableCell>
                       <TableCell>
                         <span className="flex items-center gap-1 text-green-600">
@@ -544,50 +444,36 @@ export const AIWriterTab = () => {
                         </span>
                       </TableCell>
                       <TableCell>
-                        <span
-                          className={cn(
-                            "flex items-center gap-1",
-                            update.files_error > 0 ? "text-red-600" : "text-muted-foreground",
-                          )}
-                        >
+                        <span className={cn("flex items-center gap-1", update.files_error > 0 ? "text-red-600" : "text-muted-foreground")}>
                           <XCircle className="w-4 h-4" />
                           {update.files_error}
                         </span>
                       </TableCell>
                       <TableCell>
-                        {isProcessing ? (
-                          <Badge variant="default" className="animate-pulse">
+                        {isProcessing ? <Badge variant="default" className="animate-pulse">
                             <Loader2 className="w-3 h-3 mr-1 animate-spin" />В процессе
-                          </Badge>
-                        ) : isComplete ? (
-                          <Badge variant="secondary">Завершено</Badge>
-                        ) : update.status === "error" ? (
-                          <Badge variant="destructive">Ошибка</Badge>
-                        ) : (
-                          <Badge variant="outline">-</Badge>
-                        )}
+                          </Badge> : isComplete ? <Badge variant="secondary">Завершено</Badge> : update.status === "error" ? <Badge variant="destructive">Ошибка</Badge> : <Badge variant="outline">-</Badge>}
                       </TableCell>
                       <TableCell>
                         <Button variant="ghost" size="sm" onClick={() => setSelectedLog(update)}>
                           Подробнее
                         </Button>
                       </TableCell>
-                    </TableRow>
-                  );
-                })}
+                    </TableRow>;
+            })}
               </TableBody>
-            </Table>
-          )}
+            </Table>}
         </CardContent>
       </Card>
 
       {/* Log Details */}
-      {selectedLog && (
-        <Card>
+      {selectedLog && <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>
-                Детали запуска от {format(new Date(selectedLog.run_date), "dd.MM.yyyy HH:mm", { locale: ru })}
+                Детали запуска от {format(new Date(selectedLog.run_date), "dd.MM.yyyy HH:mm", {
+              locale: ru
+            })}
               </CardTitle>
               <Button variant="ghost" size="sm" onClick={() => setSelectedLog(null)}>
                 Закрыть
@@ -596,59 +482,24 @@ export const AIWriterTab = () => {
           </CardHeader>
           <CardContent>
             <ScrollArea className="h-[400px]">
-              {selectedLog.details && selectedLog.details.length > 0 ? (
-                <div className="space-y-2">
-                  {selectedLog.details
-                    .filter(
-                      (d) =>
-                        d.status === "success" ||
-                        d.status === "error" ||
-                        d.status === "complete" ||
-                        d.status === "found",
-                    )
-                    .map((detail, index) => (
-                      <div
-                        key={index}
-                        className={cn(
-                          "p-3 rounded-lg",
-                          detail.status === "success" && "bg-green-50 dark:bg-green-950/30",
-                          detail.status === "error" && "bg-red-50 dark:bg-red-950/30",
-                          (detail.status === "complete" || detail.status === "found") &&
-                            "bg-blue-50 dark:bg-blue-950/30",
-                        )}
-                      >
-                        {detail.status === "complete" || detail.status === "found" ? (
-                          <div className="flex items-center gap-2">
+              {selectedLog.details && selectedLog.details.length > 0 ? <div className="space-y-2">
+                  {selectedLog.details.filter(d => d.status === "success" || d.status === "error" || d.status === "complete" || d.status === "found").map((detail, index) => <div key={index} className={cn("p-3 rounded-lg", detail.status === "success" && "bg-green-50 dark:bg-green-950/30", detail.status === "error" && "bg-red-50 dark:bg-red-950/30", (detail.status === "complete" || detail.status === "found") && "bg-blue-50 dark:bg-blue-950/30")}>
+                        {detail.status === "complete" || detail.status === "found" ? <div className="flex items-center gap-2">
                             <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                            <span>{detail.message}</span>
-                          </div>
-                        ) : (
-                          <div className="space-y-1">
+                            <span className="text-primary-foreground">{detail.message}</span>
+                          </div> : <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              {detail.status === "success" ? (
-                                <CheckCircle2 className="w-4 h-4 text-green-600" />
-                              ) : (
-                                <XCircle className="w-4 h-4 text-red-600" />
-                              )}
+                              {detail.status === "success" ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <XCircle className="w-4 h-4 text-red-600" />}
                               <span className="font-medium">
                                 {detail.repo}/{detail.branch}/{detail.filename}
                               </span>
                             </div>
-                            {detail.error_message && (
-                              <p className="text-sm text-red-600 ml-6">{detail.error_message}</p>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              ) : (
-                <div className="text-center py-8 text-muted-foreground">Нет подробных данных</div>
-              )}
+                            {detail.error_message && <p className="text-sm text-red-600 ml-6">{detail.error_message}</p>}
+                          </div>}
+                      </div>)}
+                </div> : <div className="text-center py-8 text-muted-foreground">Нет подробных данных</div>}
             </ScrollArea>
           </CardContent>
-        </Card>
-      )}
-    </div>
-  );
+        </Card>}
+    </div>;
 };
