@@ -54,3 +54,6 @@ verify_jwt = true
 
 [functions.update-documentation]
 verify_jwt = false
+
+[functions.process-documentation-queue]
+verify_jwt = false
