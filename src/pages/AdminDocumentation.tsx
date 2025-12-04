@@ -72,17 +72,18 @@ const AdminDocumentation = () => {
   }, [user, authLoading, navigate]);
 
   useEffect(() => {
-    if (!roleLoading && !isAdmin) {
+    // Only redirect after both auth and role loading are complete
+    if (!authLoading && !roleLoading && user && !isAdmin) {
       navigate('/');
     }
-  }, [isAdmin, roleLoading, navigate]);
+  }, [isAdmin, authLoading, roleLoading, user, navigate]);
 
   useEffect(() => {
-    if (isAdmin) {
+    if (!authLoading && !roleLoading && isAdmin) {
       fetchUpdates();
       checkJobStatus();
     }
-  }, [isAdmin]);
+  }, [isAdmin, authLoading, roleLoading]);
 
   // Poll for job status every 5 seconds when running
   useEffect(() => {
@@ -223,7 +224,7 @@ const AdminDocumentation = () => {
     );
   }
 
-  if (!isAdmin) {
+  if (!user || !isAdmin) {
     return null;
   }
 
