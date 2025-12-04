@@ -51,3 +51,6 @@ verify_jwt = true
 
 [functions.documentation-chat]
 verify_jwt = true
+
+[functions.update-documentation]
+verify_jwt = false

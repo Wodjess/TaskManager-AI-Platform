@@ -116,6 +116,36 @@ export type Database = {
         }
         Relationships: []
       }
+      documentation_updates: {
+        Row: {
+          created_at: string
+          details: Json | null
+          files_error: number
+          files_processed: number
+          files_success: number
+          id: string
+          run_date: string
+        }
+        Insert: {
+          created_at?: string
+          details?: Json | null
+          files_error?: number
+          files_processed?: number
+          files_success?: number
+          id?: string
+          run_date?: string
+        }
+        Update: {
+          created_at?: string
+          details?: Json | null
+          files_error?: number
+          files_processed?: number
+          files_success?: number
+          id?: string
+          run_date?: string
+        }
+        Relationships: []
+      }
       group_call_participants: {
         Row: {
           call_id: string
