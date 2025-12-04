@@ -56,7 +56,6 @@ async function withRetry<T>(
 async function verifyGitHubAccess(token: string): Promise<{ valid: boolean; error?: string }> {
   console.log('Verifying GitHub token permissions...');
   
-  // Check read access to organization repos
   const orgResponse = await fetch(
     `https://api.github.com/orgs/${ORG_NAME}/repos?per_page=1`,
     {
@@ -76,7 +75,6 @@ async function verifyGitHubAccess(token: string): Promise<{ valid: boolean; erro
     };
   }
 
-  // Check write access to Documentation repo by trying to get repo info
   const repoResponse = await fetch(
     `https://api.github.com/repos/${DOCUMENTATION_REPO}`,
     {
@@ -98,7 +96,6 @@ async function verifyGitHubAccess(token: string): Promise<{ valid: boolean; erro
 
   const repoData = await repoResponse.json();
   
-  // Check permissions
   if (!repoData.permissions?.push) {
     console.error('Token does not have write permissions to Documentation repo');
     return { 
@@ -121,7 +118,6 @@ serve(async (req) => {
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
   const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-  // Check required environment variables
   const missingVars: string[] = [];
   if (!GITHUB_TOKEN) missingVars.push('GITHUB_TOKEN');
   if (!OPENAI_KEY) missingVars.push('OPENAI_KEY');
@@ -136,7 +132,6 @@ serve(async (req) => {
     );
   }
 
-  // Verify GitHub token permissions before starting
   const tokenCheck = await verifyGitHubAccess(GITHUB_TOKEN);
   if (!tokenCheck.valid) {
     console.error('GitHub token verification failed:', tokenCheck.error);
@@ -148,7 +143,6 @@ serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  // Parse request body for custom date
   let targetDate: Date;
   try {
     const body = await req.json().catch(() => ({}));
@@ -169,15 +163,61 @@ serve(async (req) => {
 
   console.log(`Starting documentation update for date: ${sinceDate} to ${untilDate}`);
 
+  // Create initial job record
+  const { data: jobRecord, error: jobError } = await supabase
+    .from('documentation_updates')
+    .insert({
+      run_date: new Date().toISOString(),
+      files_processed: 0,
+      files_success: 0,
+      files_error: 0,
+      details: [{ status: 'scanning', message: 'Сканирование репозиториев...' }],
+    })
+    .select()
+    .single();
+
+  if (jobError) {
+    console.error('Failed to create job record:', jobError);
+    return new Response(
+      JSON.stringify({ error: 'Failed to create job record' }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+
+  const jobId = jobRecord.id;
+  console.log(`Created job record: ${jobId}`);
+
   // Background task for long-running operation
   const backgroundTask = async () => {
     const updates: DocumentationUpdate[] = [];
     const startTime = Date.now();
 
+    // Helper to update job status
+    const updateJobStatus = async (
+      filesProcessed: number,
+      filesSuccess: number,
+      filesError: number,
+      details: any[],
+      currentFile?: string
+    ) => {
+      const statusDetails = currentFile 
+        ? [{ status: 'processing', currentFile, message: `Обрабатывается: ${currentFile}` }, ...details]
+        : details;
+      
+      await supabase
+        .from('documentation_updates')
+        .update({
+          files_processed: filesProcessed,
+          files_success: filesSuccess,
+          files_error: filesError,
+          details: statusDetails,
+        })
+        .eq('id', jobId);
+    };
+
     console.log(`[START] Documentation update for changes from ${sinceDate} to ${untilDate}`);
 
     try {
-      // Step 1: Get all repositories from The-BM-AI organization
       console.log('[STEP 1] Fetching repositories from organization...');
       
       const repos = await withRetry(async () => {
@@ -201,19 +241,15 @@ serve(async (req) => {
 
       console.log(`[INFO] Found ${repos.length} repositories`);
 
-      // Filter out the Documentation repo itself
       const sourceRepos = repos.filter((repo: any) => repo.name !== 'Documentation');
       console.log(`[INFO] Processing ${sourceRepos.length} source repositories`);
 
-      // Collect all changed files
       const changedFiles: ChangedFile[] = [];
 
-      // Step 2: For each repo, get branches and selected day's commits
       for (const repo of sourceRepos) {
         console.log(`[REPO] Processing: ${repo.full_name}`);
         
         try {
-          // Get all branches
           const branches = await withRetry(async () => {
             const branchesResponse = await fetch(
               `https://api.github.com/repos/${repo.full_name}/branches?per_page=100`,
@@ -234,7 +270,6 @@ serve(async (req) => {
 
           console.log(`[INFO] Found ${branches.length} branches in ${repo.name}`);
 
-          // Step 3: For each branch, get selected day's commits
           for (const branch of branches) {
             try {
               const commitsResponse = await fetch(
@@ -258,7 +293,6 @@ serve(async (req) => {
               
               console.log(`[BRANCH] ${repo.name}/${branch.name}: ${commits.length} commits`);
 
-              // Step 4: Get changed files from each commit
               for (const commit of commits) {
                 try {
                   const commitDetailsResponse = await fetch(
@@ -276,13 +310,11 @@ serve(async (req) => {
                   const commitDetails = await commitDetailsResponse.json();
                   
                   for (const file of commitDetails.files || []) {
-                    // Check if file has supported extension
                     const hasSupported = SUPPORTED_EXTENSIONS.some(ext => 
                       file.filename.endsWith(ext)
                     );
                     
                     if (hasSupported && file.status !== 'removed') {
-                      // Check if we already have this file in the list
                       const exists = changedFiles.some(
                         f => f.filename === file.filename && f.repo === repo.name && f.branch === branch.name
                       );
@@ -302,7 +334,6 @@ serve(async (req) => {
                 }
               }
               
-              // Small delay to avoid rate limits
               await new Promise(resolve => setTimeout(resolve, 100));
             } catch (branchError) {
               console.warn(`[WARN] Error processing branch ${branch.name}:`, branchError);
@@ -315,33 +346,39 @@ serve(async (req) => {
 
       console.log(`[STEP 2] Total unique changed files: ${changedFiles.length}`);
 
+      // Update job with total files count
+      await updateJobStatus(changedFiles.length, 0, 0, [
+        { status: 'found', message: `Найдено ${changedFiles.length} файлов для обработки` }
+      ]);
+
       if (changedFiles.length === 0) {
         console.log('[INFO] No files to update documentation for');
-        
-        // Log the run
-        await supabase.from('documentation_updates').insert({
-          run_date: new Date().toISOString(),
-          files_processed: 0,
-          files_success: 0,
-          files_error: 0,
-          details: [{ message: 'No changed files found for the selected date' }],
-        });
-        
+        await updateJobStatus(0, 0, 0, [
+          { status: 'complete', message: 'Не найдено изменённых файлов за выбранную дату' }
+        ]);
         return;
       }
 
-      // Step 5: Process each changed file
       let successCount = 0;
       let errorCount = 0;
 
       for (let i = 0; i < changedFiles.length; i++) {
         const file = changedFiles[i];
         const progress = `[${i + 1}/${changedFiles.length}]`;
+        const currentFilePath = `${file.repo}/${file.branch}/${file.filename}`;
+        
+        // Update status to show current file being processed
+        await updateJobStatus(
+          changedFiles.length, 
+          successCount, 
+          errorCount, 
+          updates,
+          currentFilePath
+        );
         
         try {
-          console.log(`${progress} Processing: ${file.repo}/${file.branch}/${file.filename}`);
+          console.log(`${progress} Processing: ${currentFilePath}`);
 
-          // Get full file content with retry
           const fileContent = await withRetry(async () => {
             const contentResponse = await fetch(
               `https://api.github.com/repos/${ORG_NAME}/${file.repo}/contents/${file.filename}?ref=${file.branch}`,
@@ -362,7 +399,6 @@ serve(async (req) => {
 
           console.log(`${progress} Fetched content (${fileContent.length} chars)`);
 
-          // Step 6: Generate documentation using gpt-5.1-codex
           const documentation = await generateDocumentation(
             OPENAI_KEY,
             file.filename,
@@ -374,12 +410,12 @@ serve(async (req) => {
           if (!documentation) {
             updates.push({ ...file, status: 'error', error_message: 'Failed to generate documentation (OpenAI error)' });
             errorCount++;
+            await updateJobStatus(changedFiles.length, successCount, errorCount, updates);
             continue;
           }
 
           console.log(`${progress} Generated documentation (${documentation.length} chars)`);
 
-          // Step 7: Write to Documentation repo with retry
           const docPath = `${file.repo}/${file.branch}/${file.filename}.Doc(1).txt`;
           
           const writeResult = await writeToDocumentationRepo(
@@ -398,7 +434,9 @@ serve(async (req) => {
             console.error(`${progress} ✗ Failed to write: ${docPath} - ${writeResult.error}`);
           }
 
-          // Delay between files to avoid rate limits
+          // Update progress after each file
+          await updateJobStatus(changedFiles.length, successCount, errorCount, updates);
+
           await new Promise(resolve => setTimeout(resolve, 2000));
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -409,23 +447,20 @@ serve(async (req) => {
             error_message: errorMessage
           });
           errorCount++;
+          await updateJobStatus(changedFiles.length, successCount, errorCount, updates);
         }
       }
 
       const duration = Math.round((Date.now() - startTime) / 1000);
       
-      // Log the run to database
-      await supabase.from('documentation_updates').insert({
-        run_date: new Date().toISOString(),
-        files_processed: changedFiles.length,
-        files_success: successCount,
-        files_error: errorCount,
-        details: updates,
-      });
+      // Final update
+      await updateJobStatus(changedFiles.length, successCount, errorCount, [
+        { status: 'complete', message: `Завершено за ${duration}с` },
+        ...updates
+      ]);
 
       console.log(`[COMPLETE] Documentation update finished in ${duration}s: ${successCount} success, ${errorCount} errors`);
 
-      // Step 8: Trigger index-documentation to update embeddings
       if (successCount > 0) {
         console.log('[STEP 3] Triggering documentation re-indexing...');
         try {
@@ -454,14 +489,15 @@ serve(async (req) => {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       console.error('[FATAL] Error in background task:', errorMessage);
       
-      // Log the error
-      await supabase.from('documentation_updates').insert({
-        run_date: new Date().toISOString(),
-        files_processed: 0,
-        files_success: 0,
-        files_error: 1,
-        details: [{ error: errorMessage, stage: 'background_task' }],
-      });
+      await supabase
+        .from('documentation_updates')
+        .update({
+          files_processed: 0,
+          files_success: 0,
+          files_error: 1,
+          details: [{ status: 'error', error: errorMessage, stage: 'background_task' }],
+        })
+        .eq('id', jobId);
     }
   };
 
@@ -472,6 +508,7 @@ serve(async (req) => {
     JSON.stringify({ 
       status: 'started', 
       message: 'Documentation update started in background',
+      job_id: jobId,
       date_range: { from: sinceDate, to: untilDate }
     }),
     { status: 202, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -536,7 +573,6 @@ ${content}
 
     const data = await response.json();
     
-    // Extract message output from response
     const messageOutput = data.output?.find((item: any) => item.type === 'message');
     if (!messageOutput?.content?.[0]?.text) {
       console.error(`[OPENAI] No message output in response for ${filename}`);
@@ -558,7 +594,6 @@ async function writeToDocumentationRepo(
   try {
     const contentBase64 = btoa(unescape(encodeURIComponent(content)));
     
-    // Check if file already exists to get SHA
     let sha: string | undefined;
     try {
       const existingResponse = await fetch(
@@ -582,7 +617,6 @@ async function writeToDocumentationRepo(
       // File doesn't exist, that's fine
     }
 
-    // Create or update file with retry
     const result = await withRetry(async () => {
       const response = await fetch(
         `https://api.github.com/repos/${DOCUMENTATION_REPO}/contents/${path}`,
@@ -605,7 +639,6 @@ async function writeToDocumentationRepo(
         const errorText = await response.text();
         let errorMessage = `GitHub API error: ${response.status}`;
         
-        // Parse specific error messages
         try {
           const errorJson = JSON.parse(errorText);
           if (errorJson.message) {
