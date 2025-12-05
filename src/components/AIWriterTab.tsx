@@ -8,12 +8,15 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
-import { format } from "date-fns";
+import { format, addDays } from "date-fns";
 import { ru } from "date-fns/locale";
-import { CalendarIcon, Play, RefreshCw, FileText, CheckCircle2, XCircle, Clock, Loader2, FileCode, Timer, StopCircle } from "lucide-react";
+import { CalendarIcon, Play, RefreshCw, FileText, CheckCircle2, XCircle, Clock, Loader2, FileCode, Timer, StopCircle, Settings, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+
 interface DocumentationUpdateDetail {
   repo?: string;
   branch?: string;
@@ -56,24 +59,34 @@ interface JobStatus {
   processedFiles?: DocumentationUpdateDetail[];
   estimatedTime?: string;
 }
+
+interface AIWriterSettings {
+  id: string;
+  days_period: number;
+  enabled: boolean;
+  updated_at: string;
+}
+
 export const AIWriterTab = () => {
-  const {
-    toast
-  } = useToast();
+  const { toast } = useToast();
   const [updates, setUpdates] = useState<DocumentationUpdate[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isLoading, setIsLoading] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
-  const [jobStatus, setJobStatus] = useState<JobStatus>({
-    isRunning: false
-  });
+  const [jobStatus, setJobStatus] = useState<JobStatus>({ isRunning: false });
   const [selectedLog, setSelectedLog] = useState<DocumentationUpdate | null>(null);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [selectedDays, setSelectedDays] = useState<number>(7);
+  
+  // Auto-scheduling settings
+  const [settings, setSettings] = useState<AIWriterSettings | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+
   useEffect(() => {
     fetchUpdates();
     checkJobStatus();
+    fetchSettings();
   }, []);
 
   // Poll for job status every 10 seconds when running
@@ -88,15 +101,71 @@ export const AIWriterTab = () => {
     }, 10000);
     return () => clearInterval(interval);
   }, [jobStatus.isRunning, currentJobId]);
+  const fetchSettings = async () => {
+    try {
+      const { data, error } = await supabase
+        .from("ai_writer_settings")
+        .select("*")
+        .limit(1)
+        .single();
+      
+      if (error) {
+        console.error("Error fetching settings:", error);
+        return;
+      }
+      
+      setSettings(data as AIWriterSettings);
+    } catch (error) {
+      console.error("Error fetching settings:", error);
+    }
+  };
+
+  const updateSettings = async (newDaysPeriod?: number, newEnabled?: boolean) => {
+    if (!settings) return;
+    
+    setIsSavingSettings(true);
+    try {
+      const updates: Partial<AIWriterSettings> = {};
+      if (newDaysPeriod !== undefined) updates.days_period = newDaysPeriod;
+      if (newEnabled !== undefined) updates.enabled = newEnabled;
+
+      const { error } = await supabase
+        .from("ai_writer_settings")
+        .update(updates)
+        .eq("id", settings.id);
+
+      if (error) throw error;
+
+      setSettings(prev => prev ? { ...prev, ...updates } : null);
+      
+      toast({
+        title: "Настройки сохранены",
+        description: newEnabled === false 
+          ? "Автозапуск отключён" 
+          : `Автозапуск: каждые ${newDaysPeriod || settings.days_period} дней в 23:30`
+      });
+    } catch (error) {
+      console.error("Error updating settings:", error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось сохранить настройки"
+      });
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
   const fetchUpdates = async () => {
     try {
-      const {
-        data,
-        error
-      } = await supabase.from("documentation_updates").select("*").order("run_date", {
-        ascending: false
-      }).limit(50);
+      const { data, error } = await supabase
+        .from("documentation_updates")
+        .select("*")
+        .order("run_date", { ascending: false })
+        .limit(50);
+      
       if (error) throw error;
+      
       const transformedData: DocumentationUpdate[] = (data || []).map(item => ({
         ...item,
         details: Array.isArray(item.details) ? item.details as DocumentationUpdateDetail[] : null
@@ -284,7 +353,100 @@ export const AIWriterTab = () => {
   const progressPercent = jobStatus.total && jobStatus.progress !== undefined ? Math.round(jobStatus.progress / jobStatus.total * 100) : 0;
   const pendingInQueue = queueItems.filter(q => q.status === "pending").length;
   const processingInQueue = queueItems.filter(q => q.status === "processing").length;
-  return <div className="space-y-6">
+  // Calculate next run date based on settings
+  const getNextRunDate = () => {
+    if (!settings?.enabled) return null;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // Find the next run based on day interval
+    const daysSinceEpoch = Math.floor(today.getTime() / (1000 * 60 * 60 * 24));
+    const daysUntilNext = settings.days_period - (daysSinceEpoch % settings.days_period);
+    const nextRun = addDays(today, daysUntilNext === settings.days_period ? 0 : daysUntilNext);
+    nextRun.setHours(23, 30, 0, 0);
+    if (nextRun <= now) {
+      return addDays(nextRun, settings.days_period);
+    }
+    return nextRun;
+  };
+
+  const nextRunDate = getNextRunDate();
+
+  return (
+    <div className="space-y-6">
+      {/* Auto-scheduling Settings Card */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Settings className="w-5 h-5" />
+            Автозапуск
+          </CardTitle>
+          <CardDescription>
+            Настройка автоматического запуска AI Writer по расписанию (cron job в 23:30)
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {settings ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <Switch
+                    id="auto-enabled"
+                    checked={settings.enabled}
+                    onCheckedChange={(checked) => updateSettings(undefined, checked)}
+                    disabled={isSavingSettings}
+                  />
+                  <Label htmlFor="auto-enabled" className="font-medium">
+                    {settings.enabled ? "Включён" : "Отключён"}
+                  </Label>
+                </div>
+                
+                <div className="flex items-center gap-2">
+                  <Label className="text-muted-foreground">Период:</Label>
+                  <Select
+                    value={String(settings.days_period)}
+                    onValueChange={(value) => updateSettings(Number(value), undefined)}
+                    disabled={isSavingSettings || !settings.enabled}
+                  >
+                    <SelectTrigger className="w-[120px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">1 день</SelectItem>
+                      <SelectItem value="3">3 дня</SelectItem>
+                      <SelectItem value="7">7 дней</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              
+              {settings.enabled && nextRunDate && (
+                <div className="flex items-center gap-2 p-3 bg-muted rounded-lg">
+                  <Zap className="w-4 h-4 text-primary" />
+                  <span className="text-sm">
+                    Следующий запуск: <strong>{format(nextRunDate, "d MMMM yyyy 'в' HH:mm", { locale: ru })}</strong>
+                  </span>
+                  <Badge variant="outline" className="ml-auto">
+                    каждые {settings.days_period} {settings.days_period === 1 ? "день" : settings.days_period === 3 ? "дня" : "дней"}
+                  </Badge>
+                </div>
+              )}
+              
+              {isSavingSettings && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Сохранение...
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Загрузка настроек...
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {/* Status Card */}
       <Card>
         <CardHeader>
@@ -295,65 +457,97 @@ export const AIWriterTab = () => {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex items-center gap-4 flex-wrap">
-            {jobStatus.isRunning ? <>
+            {jobStatus.isRunning ? (
+              <>
                 <Badge variant="default" className="animate-pulse">
                   <Loader2 className="w-3 h-3 mr-1 animate-spin" />
                   Выполняется
                 </Badge>
-                {jobStatus.progress !== undefined && jobStatus.total !== undefined && <span className="text-sm text-muted-foreground">
+                {jobStatus.progress !== undefined && jobStatus.total !== undefined && (
+                  <span className="text-sm text-muted-foreground">
                     {jobStatus.progress}/{jobStatus.total} файлов
-                  </span>}
-                {jobStatus.estimatedTime && <Badge variant="outline" className="gap-1">
+                  </span>
+                )}
+                {jobStatus.estimatedTime && (
+                  <Badge variant="outline" className="gap-1">
                     <Timer className="w-3 h-3" />
                     {jobStatus.estimatedTime}
-                  </Badge>}
-              </> : <Badge variant="secondary">
+                  </Badge>
+                )}
+              </>
+            ) : (
+              <Badge variant="secondary">
                 <CheckCircle2 className="w-3 h-3 mr-1" />
                 Ожидание
-              </Badge>}
+              </Badge>
+            )}
           </div>
 
           {/* Queue info */}
-          {jobStatus.isRunning && queueItems.length > 0 && <div className="flex gap-4 text-sm">
+          {jobStatus.isRunning && queueItems.length > 0 && (
+            <div className="flex gap-4 text-sm">
               <span className="text-muted-foreground">
                 В очереди: <strong>{pendingInQueue}</strong>
               </span>
-              {processingInQueue > 0 && <span className="text-blue-600">
+              {processingInQueue > 0 && (
+                <span className="text-blue-600">
                   Обрабатывается: <strong>{processingInQueue}</strong>
-                </span>}
-            </div>}
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Progress bar */}
-          {jobStatus.isRunning && jobStatus.total !== undefined && jobStatus.total > 0 && <div className="space-y-2">
+          {jobStatus.isRunning && jobStatus.total !== undefined && jobStatus.total > 0 && (
+            <div className="space-y-2">
               <Progress value={progressPercent} className="h-2" />
               <p className="text-xs text-muted-foreground">
                 Прогресс: {progressPercent}% • Cron запускается каждые 2 минуты
               </p>
-            </div>}
+            </div>
+          )}
 
           {/* Current file */}
-          {jobStatus.isRunning && jobStatus.currentFile && <div className="p-3 bg-muted rounded-lg">
+          {jobStatus.isRunning && jobStatus.currentFile && (
+            <div className="p-3 bg-muted rounded-lg">
               <p className="text-xs text-muted-foreground mb-1">Обрабатывается:</p>
               <code className="text-sm break-all">{jobStatus.currentFile}</code>
-            </div>}
+            </div>
+          )}
 
           {/* Live processed files */}
-          {jobStatus.isRunning && jobStatus.processedFiles && jobStatus.processedFiles.length > 0 && <div className="space-y-2">
+          {jobStatus.isRunning && jobStatus.processedFiles && jobStatus.processedFiles.length > 0 && (
+            <div className="space-y-2">
               <p className="text-sm font-medium flex items-center gap-2">
                 <FileCode className="w-4 h-4" />
                 Обработанные файлы ({jobStatus.processedFiles.length})
               </p>
               <ScrollArea className="h-[200px] border rounded-lg">
                 <div className="p-2 space-y-1">
-                  {jobStatus.processedFiles.map((file, index) => <div key={index} className={cn("flex items-center gap-2 p-2 rounded text-sm", file.status === "success" ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400" : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400")}>
-                      {file.status === "success" ? <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> : <XCircle className="w-4 h-4 flex-shrink-0" />}
+                  {jobStatus.processedFiles.map((file, index) => (
+                    <div
+                      key={index}
+                      className={cn(
+                        "flex items-center gap-2 p-2 rounded text-sm",
+                        file.status === "success"
+                          ? "bg-green-50 text-green-700 dark:bg-green-950/30 dark:text-green-400"
+                          : "bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400"
+                      )}
+                    >
+                      {file.status === "success" ? (
+                        <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 flex-shrink-0" />
+                      )}
                       <span className="truncate flex-1">
                         {file.repo}/{file.branch}/{file.filename}
                       </span>
-                    </div>)}
+                    </div>
+                  ))}
                 </div>
               </ScrollArea>
-            </div>}
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -513,5 +707,6 @@ export const AIWriterTab = () => {
             </ScrollArea>
           </CardContent>
         </Card>}
-    </div>;
+    </div>
+  );
 };
