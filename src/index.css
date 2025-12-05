@@ -2,89 +2,101 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+/* GitHub Color Palette Design System */
 
 @layer base {
   :root {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    /* GitHub Dark Theme */
+    --background: 215 28% 5%;           /* #0d1117 */
+    --foreground: 210 14% 93%;          /* #e6edf3 */
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+    --card: 215 21% 9%;                 /* #161b22 */
+    --card-foreground: 210 14% 93%;     /* #e6edf3 */
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+    --popover: 215 21% 9%;              /* #161b22 */
+    --popover-foreground: 210 14% 93%;  /* #e6edf3 */
 
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary: 212 92% 45%;             /* #2f81f1 - GitHub blue */
+    --primary-foreground: 0 0% 100%;    /* white */
 
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 215 14% 17%;           /* #21262d */
+    --secondary-foreground: 210 14% 93%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --muted: 215 14% 17%;               /* #21262d */
+    --muted-foreground: 212 9% 54%;     /* #7d8590 */
 
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --accent: 215 14% 17%;              /* #21262d */
+    --accent-foreground: 210 14% 93%;
 
-    --destructive: 280 65% 45%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 51%;           /* GitHub red */
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --border: 215 14% 21%;              /* #30363d */
+    --input: 215 14% 21%;               /* #30363d */
+    --ring: 212 92% 45%;                /* GitHub blue */
 
-    --radius: 0.5rem;
+    --radius: 0.375rem;
 
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+    /* Sidebar - GitHub dark sidebar */
+    --sidebar-background: 215 21% 9%;
+    --sidebar-foreground: 210 14% 93%;
+    --sidebar-primary: 212 92% 45%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-accent: 215 14% 17%;
+    --sidebar-accent-foreground: 210 14% 93%;
+    --sidebar-border: 215 14% 21%;
+    --sidebar-ring: 212 92% 45%;
+
+    /* GitHub specific colors */
+    --github-green: 140 63% 32%;        /* #238636 - success */
+    --github-orange: 26 90% 50%;        /* #d29922 - warning */
+    --github-purple: 263 61% 58%;       /* #8957e5 - accent */
   }
 
   .light {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* GitHub Light Theme */
+    --background: 0 0% 100%;            /* white */
+    --foreground: 210 12% 16%;          /* #1f2328 */
 
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card: 210 20% 98%;                /* #f6f8fa */
+    --card-foreground: 210 12% 16%;     /* #1f2328 */
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 210 12% 16%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 212 92% 45%;             /* #2f81f1 - GitHub blue */
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 210 20% 96%;           /* #f6f8fa */
+    --secondary-foreground: 210 12% 16%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 210 20% 96%;               /* #f6f8fa */
+    --muted-foreground: 210 9% 43%;     /* #656d76 */
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --accent: 210 20% 96%;
+    --accent-foreground: 210 12% 16%;
 
-    --destructive: 280 65% 45%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    
-    --sidebar-background: 0 0% 98%;
-    --sidebar-foreground: 240 5.3% 26.1%;
-    --sidebar-primary: 240 5.9% 10%;
-    --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
-    --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --border: 210 18% 87%;              /* #d0d7de */
+    --input: 210 18% 87%;
+    --ring: 212 92% 45%;
+
+    /* Sidebar - GitHub light sidebar */
+    --sidebar-background: 210 20% 98%;
+    --sidebar-foreground: 210 12% 16%;
+    --sidebar-primary: 212 92% 45%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 210 20% 94%;
+    --sidebar-accent-foreground: 210 12% 16%;
+    --sidebar-border: 210 18% 87%;
+    --sidebar-ring: 212 92% 45%;
+
+    /* GitHub specific colors */
+    --github-green: 140 63% 32%;
+    --github-orange: 26 90% 50%;
+    --github-purple: 263 61% 58%;
   }
 }
 
