@@ -6,97 +6,87 @@
 
 @layer base {
   :root {
-    /* GitHub Dark Theme */
-    --background: 215 28% 5%;           /* #0d1117 */
-    --foreground: 210 14% 93%;          /* #e6edf3 */
+    /* GitHub Dark Theme - Improved Contrast */
+    --background: 220 13% 8%;           /* Deep dark */
+    --foreground: 210 20% 95%;          /* Bright text */
 
-    --card: 215 21% 9%;                 /* #161b22 */
-    --card-foreground: 210 14% 93%;     /* #e6edf3 */
+    --card: 220 13% 11%;                /* Slightly lighter */
+    --card-foreground: 210 20% 95%;
 
-    --popover: 215 21% 9%;              /* #161b22 */
-    --popover-foreground: 210 14% 93%;  /* #e6edf3 */
+    --popover: 220 13% 11%;
+    --popover-foreground: 210 20% 95%;
 
-    --primary: 212 92% 45%;             /* #2f81f1 - GitHub blue */
-    --primary-foreground: 0 0% 100%;    /* white */
+    --primary: 140 60% 44%;             /* GitHub green for primary */
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 215 14% 17%;           /* #21262d */
-    --secondary-foreground: 210 14% 93%;
+    --secondary: 220 13% 18%;           /* Distinct secondary */
+    --secondary-foreground: 210 20% 95%;
 
-    --muted: 215 14% 17%;               /* #21262d */
-    --muted-foreground: 212 9% 54%;     /* #7d8590 */
+    --muted: 220 13% 15%;
+    --muted-foreground: 215 15% 60%;    /* More readable muted text */
 
-    --accent: 215 14% 17%;              /* #21262d */
-    --accent-foreground: 210 14% 93%;
+    --accent: 263 55% 52%;              /* Purple accent - very distinct */
+    --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 72% 51%;           /* GitHub red */
+    --destructive: 0 65% 50%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 215 14% 21%;              /* #30363d */
-    --input: 215 14% 21%;               /* #30363d */
-    --ring: 212 92% 45%;                /* GitHub blue */
+    --border: 220 13% 22%;              /* Visible borders */
+    --input: 220 13% 18%;
+    --ring: 140 60% 44%;                /* Green ring */
 
     --radius: 0.375rem;
 
-    /* Sidebar - GitHub dark sidebar */
-    --sidebar-background: 215 21% 9%;
-    --sidebar-foreground: 210 14% 93%;
-    --sidebar-primary: 212 92% 45%;
+    /* Sidebar */
+    --sidebar-background: 220 13% 10%;
+    --sidebar-foreground: 210 20% 95%;
+    --sidebar-primary: 140 60% 44%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 215 14% 17%;
-    --sidebar-accent-foreground: 210 14% 93%;
-    --sidebar-border: 215 14% 21%;
-    --sidebar-ring: 212 92% 45%;
-
-    /* GitHub specific colors */
-    --github-green: 140 63% 32%;        /* #238636 - success */
-    --github-orange: 26 90% 50%;        /* #d29922 - warning */
-    --github-purple: 263 61% 58%;       /* #8957e5 - accent */
+    --sidebar-accent: 263 55% 52%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 220 13% 20%;
+    --sidebar-ring: 140 60% 44%;
   }
 
   .light {
     /* GitHub Light Theme */
-    --background: 0 0% 100%;            /* white */
-    --foreground: 210 12% 16%;          /* #1f2328 */
+    --background: 0 0% 100%;
+    --foreground: 220 13% 15%;
 
-    --card: 210 20% 98%;                /* #f6f8fa */
-    --card-foreground: 210 12% 16%;     /* #1f2328 */
+    --card: 210 20% 98%;
+    --card-foreground: 220 13% 15%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 210 12% 16%;
+    --popover-foreground: 220 13% 15%;
 
-    --primary: 212 92% 45%;             /* #2f81f1 - GitHub blue */
+    --primary: 140 60% 35%;             /* Green primary */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 20% 96%;           /* #f6f8fa */
-    --secondary-foreground: 210 12% 16%;
+    --secondary: 210 20% 96%;
+    --secondary-foreground: 220 13% 15%;
 
-    --muted: 210 20% 96%;               /* #f6f8fa */
-    --muted-foreground: 210 9% 43%;     /* #656d76 */
+    --muted: 210 20% 96%;
+    --muted-foreground: 215 12% 45%;
 
-    --accent: 210 20% 96%;
-    --accent-foreground: 210 12% 16%;
+    --accent: 263 55% 52%;              /* Purple accent */
+    --accent-foreground: 0 0% 100%;
 
-    --destructive: 0 72% 51%;
+    --destructive: 0 65% 50%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 210 18% 87%;              /* #d0d7de */
+    --border: 210 18% 87%;
     --input: 210 18% 87%;
-    --ring: 212 92% 45%;
+    --ring: 140 60% 35%;
 
-    /* Sidebar - GitHub light sidebar */
+    /* Sidebar */
     --sidebar-background: 210 20% 98%;
-    --sidebar-foreground: 210 12% 16%;
-    --sidebar-primary: 212 92% 45%;
+    --sidebar-foreground: 220 13% 15%;
+    --sidebar-primary: 140 60% 35%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 210 20% 94%;
-    --sidebar-accent-foreground: 210 12% 16%;
+    --sidebar-accent: 263 55% 52%;
+    --sidebar-accent-foreground: 0 0% 100%;
     --sidebar-border: 210 18% 87%;
-    --sidebar-ring: 212 92% 45%;
-
-    /* GitHub specific colors */
-    --github-green: 140 63% 32%;
-    --github-orange: 26 90% 50%;
-    --github-purple: 263 61% 58%;
+    --sidebar-ring: 140 60% 35%;
   }
 }
 
