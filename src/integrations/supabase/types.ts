@@ -14,6 +14,30 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_writer_settings: {
+        Row: {
+          created_at: string | null
+          days_period: number
+          enabled: boolean
+          id: string
+          updated_at: string | null
+        }
+        Insert: {
+          created_at?: string | null
+          days_period?: number
+          enabled?: boolean
+          id?: string
+          updated_at?: string | null
+        }
+        Update: {
+          created_at?: string | null
+          days_period?: number
+          enabled?: boolean
+          id?: string
+          updated_at?: string | null
+        }
+        Relationships: []
+      }
       call_signals: {
         Row: {
           caller_id: string
@@ -711,6 +735,10 @@ export type Database = {
               similarity: number
             }[]
           }
+      update_ai_writer_cron: {
+        Args: { is_enabled: boolean; new_days: number }
+        Returns: undefined
+      }
     }
     Enums: {
       app_role: "admin" | "user"
