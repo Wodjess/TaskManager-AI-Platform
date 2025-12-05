@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Progress } from "@/components/ui/progress";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
@@ -69,6 +70,7 @@ export const AIWriterTab = () => {
   const [selectedLog, setSelectedLog] = useState<DocumentationUpdate | null>(null);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
+  const [selectedDays, setSelectedDays] = useState<number>(7);
   useEffect(() => {
     fetchUpdates();
     checkJobStatus();
@@ -201,7 +203,8 @@ export const AIWriterTab = () => {
           Authorization: `Bearer ${session.access_token}`
         },
         body: JSON.stringify({
-          date: dateStr
+          date: dateStr,
+          days: selectedDays
         })
       });
       if (!response.ok) {
@@ -215,9 +218,7 @@ export const AIWriterTab = () => {
       }
       toast({
         title: "Обновление запущено",
-        description: result.message || `Поиск коммитов за ${format(selectedDate, "dd.MM.yyyy", {
-          locale: ru
-        })}`
+        description: result.message || `Поиск коммитов за ${selectedDays === 1 ? format(selectedDate, "dd.MM.yyyy", { locale: ru }) : `последние ${selectedDays} дней`}`
       });
       setTimeout(() => {
         checkJobStatus();
@@ -364,7 +365,7 @@ export const AIWriterTab = () => {
             Запуск обновления
           </CardTitle>
           <CardDescription>
-            Выберите дату для поиска коммитов. Файлы обрабатываются по очереди (1 файл каждые 2 мин).
+            Выберите дату и период для поиска коммитов. Файлы обрабатываются по очереди (1 файл каждые 2 мин).
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -382,6 +383,17 @@ export const AIWriterTab = () => {
                 <Calendar mode="single" selected={selectedDate} onSelect={date => date && setSelectedDate(date)} disabled={date => date > new Date()} initialFocus />
               </PopoverContent>
             </Popover>
+
+            <Select value={String(selectedDays)} onValueChange={(value) => setSelectedDays(Number(value))}>
+              <SelectTrigger className="w-[140px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">1 день</SelectItem>
+                <SelectItem value="3">3 дня</SelectItem>
+                <SelectItem value="7">7 дней</SelectItem>
+              </SelectContent>
+            </Select>
 
             <Button onClick={handleRunUpdate} disabled={isRunning || jobStatus.isRunning}>
               {isRunning || jobStatus.isRunning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}

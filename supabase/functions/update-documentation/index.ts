@@ -103,24 +103,31 @@ serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
   let targetDate: Date;
+  let days = 1;
   try {
     const body = await req.json().catch(() => ({}));
+    days = body.days && [1, 3, 7].includes(body.days) ? body.days : 1;
     if (body.date) {
       targetDate = new Date(body.date);
-      targetDate.setHours(0, 0, 0, 0);
+      targetDate.setHours(23, 59, 59, 999);
     } else {
       targetDate = new Date();
-      targetDate.setHours(0, 0, 0, 0);
+      targetDate.setHours(23, 59, 59, 999);
     }
   } catch {
     targetDate = new Date();
-    targetDate.setHours(0, 0, 0, 0);
+    targetDate.setHours(23, 59, 59, 999);
   }
 
-  const sinceDate = targetDate.toISOString();
-  const untilDate = new Date(targetDate.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  // Calculate date range: from (targetDate - days + 1) to targetDate
+  const sinceDateTime = new Date(targetDate);
+  sinceDateTime.setDate(sinceDateTime.getDate() - (days - 1));
+  sinceDateTime.setHours(0, 0, 0, 0);
+  
+  const sinceDate = sinceDateTime.toISOString();
+  const untilDate = targetDate.toISOString();
 
-  console.log(`Starting documentation scan for date: ${sinceDate} to ${untilDate}`);
+  console.log(`Starting documentation scan for ${days} day(s): ${sinceDate} to ${untilDate}`);
 
   // Create job record
   const { data: jobRecord, error: jobError } = await supabase
@@ -274,7 +281,7 @@ serve(async (req) => {
         .from('documentation_updates')
         .update({
           status: 'complete',
-          details: [{ status: 'complete', message: 'Не найдено изменённых файлов за выбранную дату' }],
+          details: [{ status: 'complete', message: `Не найдено изменённых файлов за ${days === 1 ? 'выбранную дату' : `последние ${days} дней`}` }],
         })
         .eq('id', jobId);
 
@@ -311,7 +318,7 @@ serve(async (req) => {
         status: 'processing',
         files_processed: changedFiles.length,
         total_files: changedFiles.length,
-        details: [{ status: 'found', message: `Найдено ${changedFiles.length} файлов. Обработка начнётся автоматически каждые 2 минуты.` }],
+        details: [{ status: 'found', message: `Найдено ${changedFiles.length} файлов за ${days === 1 ? 'день' : `${days} дней`}. Обработка начнётся автоматически каждые 2 минуты.` }],
       })
       .eq('id', jobId);
 
