@@ -129,14 +129,20 @@ export const AIWriterTab = () => {
       if (newDaysPeriod !== undefined) updates.days_period = newDaysPeriod;
       if (newEnabled !== undefined) updates.enabled = newEnabled;
 
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("ai_writer_settings")
         .update(updates)
-        .eq("id", settings.id);
+        .eq("id", settings.id)
+        .select()
+        .single();
 
       if (error) throw error;
+      
+      if (!data) {
+        throw new Error("Нет прав на изменение настроек");
+      }
 
-      setSettings(prev => prev ? { ...prev, ...updates } : null);
+      setSettings(data as AIWriterSettings);
       
       toast({
         title: "Настройки сохранены",
@@ -149,7 +155,7 @@ export const AIWriterTab = () => {
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось сохранить настройки"
+        description: error instanceof Error ? error.message : "Не удалось сохранить настройки"
       });
     } finally {
       setIsSavingSettings(false);
