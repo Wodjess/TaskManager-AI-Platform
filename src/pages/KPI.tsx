@@ -70,17 +70,13 @@ const KPI = () => {
 
   const fetchSettings = async () => {
     try {
-      const { data, error } = await supabase
-        .from('kpi_settings')
-        .select('hours_multiplier')
-        .order('updated_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      // Use RPC to get multiplier without exposing the value to users
+      const { data, error } = await supabase.rpc('get_hours_multiplier');
 
       if (error) throw error;
 
       if (data) {
-        setHoursMultiplier(data.hours_multiplier);
+        setHoursMultiplier(data);
       }
     } catch (error) {
       console.error('Error fetching settings:', error);
