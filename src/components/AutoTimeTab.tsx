@@ -15,7 +15,6 @@ interface Profile {
   user_id: string;
   username: string | null;
   full_name: string | null;
-  github_username: string | null;
   auto_time_enabled: boolean;
 }
 
@@ -46,7 +45,7 @@ export function AutoTimeTab() {
     try {
       const { data, error } = await supabase
         .from("profiles")
-        .select("user_id, username, full_name, github_username, auto_time_enabled")
+        .select("user_id, username, full_name, auto_time_enabled")
         .order("full_name");
 
       if (error) throw error;
@@ -93,32 +92,6 @@ export function AutoTimeTab() {
     }
   };
 
-  const updateGithubUsername = async (userId: string, githubUsername: string) => {
-    try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ github_username: githubUsername } as any)
-        .eq("user_id", userId);
-
-      if (error) throw error;
-
-      setProfiles(prev =>
-        prev.map(p =>
-          p.user_id === userId ? { ...p, github_username: githubUsername } : p
-        )
-      );
-
-      toast({ title: "GitHub username сохранен" });
-    } catch (error) {
-      console.error("Error updating github username:", error);
-      toast({
-        variant: "destructive",
-        title: "Ошибка",
-        description: "Не удалось сохранить GitHub username",
-      });
-    }
-  };
-
   const runEstimation = async (force = false) => {
     setRunning(true);
     setResults([]);
@@ -152,7 +125,7 @@ export function AutoTimeTab() {
     }
   };
 
-  const enabledCount = profiles.filter(p => p.auto_time_enabled && p.github_username).length;
+  const enabledCount = profiles.filter(p => p.auto_time_enabled && p.username).length;
 
   return (
     <div className="space-y-6">
@@ -224,7 +197,7 @@ export function AutoTimeTab() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Сотрудник</TableHead>
-                  <TableHead>GitHub Username</TableHead>
+                  <TableHead>Username (GitHub)</TableHead>
                   <TableHead className="text-center">Авто Время</TableHead>
                 </TableRow>
               </TableHeader>
@@ -234,36 +207,16 @@ export function AutoTimeTab() {
                     <TableCell>
                       <div>
                         <div className="font-medium">{profile.full_name || "—"}</div>
-                        <div className="text-sm text-muted-foreground">{profile.username}</div>
                       </div>
                     </TableCell>
                     <TableCell>
-                      <Input
-                        placeholder="github-username"
-                        value={profile.github_username || ""}
-                        onChange={e => {
-                          // Update local state immediately
-                          setProfiles(prev =>
-                            prev.map(p =>
-                              p.user_id === profile.user_id
-                                ? { ...p, github_username: e.target.value }
-                                : p
-                            )
-                          );
-                        }}
-                        onBlur={e => {
-                          if (e.target.value !== profile.github_username) {
-                            updateGithubUsername(profile.user_id, e.target.value);
-                          }
-                        }}
-                        className="max-w-[200px]"
-                      />
+                      <span className="text-muted-foreground">{profile.username || "—"}</span>
                     </TableCell>
                     <TableCell className="text-center">
                       <Switch
                         checked={profile.auto_time_enabled}
                         onCheckedChange={checked => toggleAutoTime(profile.user_id, checked)}
-                        disabled={!profile.github_username}
+                        disabled={!profile.username}
                       />
                     </TableCell>
                   </TableRow>
