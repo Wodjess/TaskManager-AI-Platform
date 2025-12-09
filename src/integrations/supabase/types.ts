@@ -698,6 +698,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_hours_multiplier: { Args: never; Returns: number }
       has_role:
         | {
             Args: {
