@@ -283,7 +283,7 @@ ${c.files
 Оцени, сколько ЧАСОВ разработчик потратил на написание этого кода. Учитывай:
 1. Сложность изменений (простой рефакторинг vs новая функциональность)
 2. Количество и качество кода
-3. Время между коммитами (если есть)
+3. Время между коммитами (С этим надо быть аккуратным. Учитывай время коммита, понимая, что человек может коммитить каждое свое действие, а может наоборот сделать всего один коммит с большим количеством кода)
 4. Типичную скорость разработки для такого типа задач
 
 Ответь в формате JSON:
@@ -311,7 +311,7 @@ ${c.files
         { role: "user", content: prompt },
       ],
       reasoning: { effort: "high" },
-      max_output_tokens: 20500,
+      max_output_tokens: 22500,
       text: { format: { type: "json_object" } },
     }),
   });
@@ -351,16 +351,16 @@ serve(async (req) => {
     const cronSecret = req.headers.get("x-cron-secret");
     const expectedSecret = Deno.env.get("CRON_SECRET");
     const authHeader = req.headers.get("authorization");
-    
+
     const isCronAuth = expectedSecret && cronSecret === expectedSecret;
     const isJwtAuth = authHeader?.startsWith("Bearer ");
-    
+
     if (!isCronAuth && !isJwtAuth) {
       console.error("Unauthorized: No valid authentication provided");
-      return new Response(
-        JSON.stringify({ error: "Unauthorized" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
