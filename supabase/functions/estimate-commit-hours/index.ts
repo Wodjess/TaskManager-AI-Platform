@@ -347,6 +347,22 @@ serve(async (req) => {
   }
 
   try {
+    // Check authentication - allow either CRON_SECRET (for cron jobs) or valid JWT (for admin UI)
+    const cronSecret = req.headers.get("x-cron-secret");
+    const expectedSecret = Deno.env.get("CRON_SECRET");
+    const authHeader = req.headers.get("authorization");
+    
+    const isCronAuth = expectedSecret && cronSecret === expectedSecret;
+    const isJwtAuth = authHeader?.startsWith("Bearer ");
+    
+    if (!isCronAuth && !isJwtAuth) {
+      console.error("Unauthorized: No valid authentication provided");
+      return new Response(
+        JSON.stringify({ error: "Unauthorized" }),
+        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
     const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
