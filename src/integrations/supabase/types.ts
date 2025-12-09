@@ -365,9 +365,11 @@ export type Database = {
       }
       profiles: {
         Row: {
+          auto_time_enabled: boolean
           bonus_percentage: number | null
           created_at: string
           full_name: string | null
+          github_username: string | null
           id: string
           penalty_percentage: number | null
           safety_score: number | null
@@ -378,9 +380,11 @@ export type Database = {
           username: string | null
         }
         Insert: {
+          auto_time_enabled?: boolean
           bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
+          github_username?: string | null
           id?: string
           penalty_percentage?: number | null
           safety_score?: number | null
@@ -391,9 +395,11 @@ export type Database = {
           username?: string | null
         }
         Update: {
+          auto_time_enabled?: boolean
           bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
+          github_username?: string | null
           id?: string
           penalty_percentage?: number | null
           safety_score?: number | null
