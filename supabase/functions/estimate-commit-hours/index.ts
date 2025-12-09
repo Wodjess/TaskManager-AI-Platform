@@ -372,9 +372,9 @@ serve(async (req) => {
     // Get users with auto_time_enabled
     let query = supabase
       .from("profiles")
-      .select("user_id, username, full_name, github_username")
+      .select("user_id, username, full_name")
       .eq("auto_time_enabled", true)
-      .not("github_username", "is", null);
+      .not("username", "is", null);
     
     if (userId) {
       query = query.eq("user_id", userId);
@@ -396,7 +396,7 @@ serve(async (req) => {
     
     for (const user of users) {
       try {
-        console.log(`Processing user: ${user.username} (${user.github_username})`);
+        console.log(`Processing user: ${user.username}`);
         
         // Check if task already exists for this date
         const formattedDate = new Date(targetDate).toLocaleDateString("ru-RU", {
@@ -423,8 +423,8 @@ serve(async (req) => {
           continue;
         }
         
-        // Collect commits
-        const commits = await collectUserCommits(user.github_username, targetDate, GITHUB_TOKEN);
+        // Collect commits using username as GitHub username
+        const commits = await collectUserCommits(user.username, targetDate, GITHUB_TOKEN);
         
         if (commits.length === 0) {
           console.log(`No commits found for ${user.username}`);
@@ -451,7 +451,7 @@ serve(async (req) => {
           userId: user.user_id,
           username: user.username,
           fullName: user.full_name || user.username,
-          githubUsername: user.github_username,
+          githubUsername: user.username, // username is also GitHub username
           date: targetDate,
           commits,
           totalStats,
