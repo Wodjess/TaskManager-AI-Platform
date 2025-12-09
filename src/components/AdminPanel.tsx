@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -23,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import Chat from '@/pages/Chat';
 import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
+import { AutoTimeTab } from './AutoTimeTab';
 
 interface User {
   id: string;
@@ -640,7 +641,7 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-3 lg:grid-cols-7 w-full lg:w-auto lg:max-w-6xl">
+          <TabsList className="grid grid-cols-4 lg:grid-cols-8 w-full lg:w-auto lg:max-w-7xl">
             <TabsTrigger value="management">Задачи</TabsTrigger>
             <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
@@ -650,6 +651,10 @@ const AdminPanel = () => {
             <TabsTrigger value="ai-writer">
               <PenTool className="w-4 h-4 mr-1" />
               AI Писатель
+            </TabsTrigger>
+            <TabsTrigger value="auto-time">
+              <Timer className="w-4 h-4 mr-1" />
+              Авто Время
             </TabsTrigger>
           </TabsList>
 
@@ -1482,6 +1487,10 @@ const AdminPanel = () => {
 
         <TabsContent value="ai-writer" className="mt-6">
           <AIWriterTab />
+        </TabsContent>
+
+        <TabsContent value="auto-time" className="mt-6">
+          <AutoTimeTab />
         </TabsContent>
       </Tabs>
     </div>
