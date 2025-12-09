@@ -57,3 +57,6 @@ verify_jwt = false
 
 [functions.process-documentation-queue]
 verify_jwt = false
+
+[functions.estimate-commit-hours]
+verify_jwt = false
