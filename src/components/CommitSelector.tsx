@@ -57,10 +57,14 @@ const CommitSelector = ({
   const [showVerificationDialog, setShowVerificationDialog] = useState(false);
   const { toast } = useToast();
 
-  // Load repos when dialog opens
+  // Load repos and force refresh commits when dialog opens
   useEffect(() => {
     if (open) {
       fetchRepos();
+      // Force refresh commits if repo and branch are already selected
+      if (repo && branch) {
+        fetchCommits();
+      }
     }
   }, [open]);
 
