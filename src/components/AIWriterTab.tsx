@@ -425,17 +425,6 @@ export const AIWriterTab = () => {
                 </div>
               </div>
               
-              {settings.enabled && nextRunDate && (
-                <div className="flex items-center gap-2 p-3 bg-muted rounded-lg">
-                  <Zap className="w-4 h-4 text-primary" />
-                  <span className="text-sm">
-                    Следующий запуск: <strong>{format(nextRunDate, "d MMMM yyyy 'в' HH:mm", { locale: ru })}</strong>
-                  </span>
-                  <Badge variant="outline" className="ml-auto">
-                    каждые {settings.days_period} {settings.days_period === 1 ? "день" : settings.days_period === 3 ? "дня" : "дней"}
-                  </Badge>
-                </div>
-              )}
               
               {isSavingSettings && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
