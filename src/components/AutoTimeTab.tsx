@@ -67,16 +67,27 @@ export function AutoTimeTab() {
   };
   const toggleAutoTime = async (userId: string, enabled: boolean) => {
     try {
-      const {
-        error
-      } = await supabase.from("profiles").update({
-        auto_time_enabled: enabled
-      } as any).eq("user_id", userId);
+      const profile = profiles.find(p => p.user_id === userId);
+      
+      // Auto-fill gitlab_username from username if not set
+      const updateData: any = { auto_time_enabled: enabled };
+      if (enabled && !profile?.gitlab_username && profile?.username) {
+        updateData.gitlab_username = `@${profile.username}`;
+      }
+      
+      const { error } = await supabase
+        .from("profiles")
+        .update(updateData)
+        .eq("user_id", userId);
+      
       if (error) throw error;
+      
       setProfiles(prev => prev.map(p => p.user_id === userId ? {
         ...p,
-        auto_time_enabled: enabled
+        auto_time_enabled: enabled,
+        gitlab_username: updateData.gitlab_username || p.gitlab_username
       } : p));
+      
       toast({
         title: enabled ? "Авто Время включено" : "Авто Время выключено"
       });
@@ -251,7 +262,7 @@ export function AutoTimeTab() {
                         </span>}
                     </TableCell>
                     <TableCell className="text-center">
-                      <Switch checked={profile.auto_time_enabled} onCheckedChange={checked => toggleAutoTime(profile.user_id, checked)} disabled={!profile.gitlab_username} />
+                      <Switch checked={profile.auto_time_enabled} onCheckedChange={checked => toggleAutoTime(profile.user_id, checked)} />
                     </TableCell>
                   </TableRow>)}
               </TableBody>
