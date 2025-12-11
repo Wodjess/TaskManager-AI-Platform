@@ -125,7 +125,19 @@ serve(async (req) => {
           }
 
           const fileData = await contentResponse.json();
-          const content = atob(fileData.content);
+          // UTF-8 safe base64 decoding
+          let content = '';
+          try {
+            const binary = atob(fileData.content.replace(/\n/g, ''));
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+              bytes[i] = binary.charCodeAt(i);
+            }
+            content = new TextDecoder('utf-8').decode(bytes);
+          } catch (e) {
+            console.error(`Base64 decode error for ${filename}:`, e);
+            content = '';
+          }
           const additions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0;
           const deletions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0;
 

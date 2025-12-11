@@ -364,7 +364,17 @@ serve(async (req) => {
               if (response.ok) {
                 const data = await response.json();
                 if (data.content) {
-                  fileContents[file] = atob(data.content);
+                  // UTF-8 safe base64 decoding
+                  try {
+                    const binary = atob(data.content.replace(/\n/g, ''));
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) {
+                      bytes[i] = binary.charCodeAt(i);
+                    }
+                    fileContents[file] = new TextDecoder('utf-8').decode(bytes);
+                  } catch (e) {
+                    console.error(`Base64 decode error for ${file}:`, e);
+                  }
                 }
               }
             } catch (error) {
