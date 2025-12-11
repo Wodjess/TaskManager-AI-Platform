@@ -604,6 +604,14 @@ export const AIWriterTab = () => {
                 {isCancelling ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <StopCircle className="w-4 h-4 mr-2" />}
                 Отменить
               </Button>}
+
+            <Button variant="outline" onClick={() => {
+            fetchUpdates();
+            checkJobStatus();
+          }}>
+              <RefreshCw className="w-4 h-4 mr-2" />
+              Обновить
+            </Button>
           </div>
         </CardContent>
       </Card>
