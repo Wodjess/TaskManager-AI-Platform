@@ -167,7 +167,18 @@ serve(async (req) => {
       }
 
       const fileData = await contentResponse.json();
-      fileContent = atob(fileData.content);
+      // UTF-8 safe base64 decoding
+      try {
+        const binary = atob(fileData.content.replace(/\n/g, ''));
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        fileContent = new TextDecoder('utf-8').decode(bytes);
+      } catch (e) {
+        console.error('Base64 decode error:', e);
+        fileContent = '';
+      }
     }
 
     console.log(`File content length: ${fileContent.length} chars`);
