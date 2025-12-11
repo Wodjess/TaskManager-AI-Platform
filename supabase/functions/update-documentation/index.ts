@@ -47,7 +47,7 @@ async function verifyGitLabAccess(token: string, gitlabUrl: string): Promise<{ v
   console.log('Verifying GitLab token permissions...');
   
   const response = await fetch(
-    `${gitlabUrl}/api/v4/projects?membership=true&per_page=1`,
+    `${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=1`,
     {
       headers: {
         'PRIVATE-TOKEN': token,
@@ -160,7 +160,7 @@ serve(async (req) => {
     
     const repos = await withRetry(async () => {
       const reposResponse = await fetch(
-        `${GITLAB_URL}/api/v4/projects?membership=true&per_page=100`,
+        `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100`,
         {
           headers: {
             'PRIVATE-TOKEN': GITLAB_TOKEN,
@@ -176,7 +176,7 @@ serve(async (req) => {
       return await reposResponse.json();
     });
 
-    console.log(`Found ${repos.length} repositories`);
+    console.log(`Found ${repos.length} repositories from GitLab`);
 
     // Filter out Documentation repo
     const sourceRepos = repos.filter((repo: any) => repo.name !== 'Documentation');

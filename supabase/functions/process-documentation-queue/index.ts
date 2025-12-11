@@ -131,7 +131,7 @@ serve(async (req) => {
       
       // First, find the project by name
       const projectsResponse = await fetch(
-        `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(queueItem.repo_name)}&membership=true`,
+        `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(queueItem.repo_name)}&min_access_level=10`,
         {
           headers: {
             "PRIVATE-TOKEN": GITLAB_TOKEN,
@@ -380,7 +380,7 @@ async function writeToDocumentationRepo(
   try {
     // Find Documentation project
     const projectsResponse = await fetch(
-      `${gitlabUrl}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&membership=true`,
+      `${gitlabUrl}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
       {
         headers: {
           "PRIVATE-TOKEN": token,

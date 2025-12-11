@@ -35,7 +35,7 @@ serve(async (req) => {
 
     // Find Documentation project
     const projectsResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&membership=true`,
+      `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
       {
         headers: {
           'PRIVATE-TOKEN': GITLAB_TOKEN,
