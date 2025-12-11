@@ -281,8 +281,8 @@ export const DailySummary = () => {
               </p>
               <div className="space-y-1 max-h-40 overflow-y-auto">
                 {data.unmatched_commits.map((commit) => (
-                  <div key={commit.sha} className="text-xs">
-                    <code>{commit.sha}</code> by {commit.author_name || commit.author_login} - {commit.message.split('\n')[0]}
+                  <div key={commit.sha} className="text-xs text-foreground">
+                    <code className="text-muted-foreground">{commit.sha}</code> by {commit.author_name || commit.author_login} - {commit.message.split('\n')[0]}
                   </div>
                 ))}
               </div>
