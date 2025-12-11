@@ -56,71 +56,104 @@ serve(async (req) => {
           .update({ status: "processing", updated_at: new Date().toISOString() })
           .eq("id", job.id);
 
-        // Get GitHub token
-        const githubToken = Deno.env.get("GITHUB_TOKEN");
-        if (!githubToken) {
-          throw new Error("GITHUB_TOKEN is not configured");
+        // Get GitLab token
+        const gitlabToken = Deno.env.get("GITLAB_TOKEN");
+        const gitlabUrl = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
+        
+        if (!gitlabToken) {
+          throw new Error("GITLAB_TOKEN is not configured");
         }
 
-        // Fetch commit details
+        const encodedRepo = encodeURIComponent(repo);
+
+        // Fetch commit details from GitLab
         console.log("[background] Fetching commit details...");
-        const commitResponse = await fetch(`https://api.github.com/repos/${repo}/commits/${commitSha}`, {
-          headers: {
-            Authorization: `token ${githubToken}`,
-            Accept: "application/vnd.github.v3+json",
-          },
-        });
+        const commitResponse = await fetch(
+          `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
+          {
+            headers: {
+              "PRIVATE-TOKEN": gitlabToken,
+              "Content-Type": "application/json",
+            },
+          }
+        );
 
         if (!commitResponse.ok) {
           throw new Error(`Failed to fetch commit: ${commitResponse.statusText}`);
         }
 
         const commitData = await commitResponse.json();
-        const files = commitData.files || [];
 
-        console.log("[background] Fetching file contents for", files.length, "files...");
+        // Fetch commit diff to get changed files
+        const diffResponse = await fetch(
+          `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+          {
+            headers: {
+              "PRIVATE-TOKEN": gitlabToken,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+
+        if (!diffResponse.ok) {
+          throw new Error(`Failed to fetch diff: ${diffResponse.statusText}`);
+        }
+
+        const diffs = await diffResponse.json();
+        console.log("[background] Fetching file contents for", diffs.length, "files...");
 
         // Fetch full file content for each changed file
         const fileContents = await Promise.all(
-          files.map(async (file: any) => {
+          diffs.map(async (diff: any) => {
+            const filename = diff.new_path || diff.old_path;
             try {
-              const contentResponse = await fetch(
-                `https://api.github.com/repos/${repo}/contents/${file.filename}?ref=${commitSha}`,
-                {
-                  headers: {
-                    Authorization: `token ${githubToken}`,
-                    Accept: "application/vnd.github.v3.raw",
-                  },
-                },
-              );
-
-              if (!contentResponse.ok) {
-                console.warn(`[background] Could not fetch content for ${file.filename}`);
+              if (diff.deleted_file) {
                 return {
-                  filename: file.filename,
-                  status: file.status,
+                  filename,
+                  status: "removed",
                   content: null,
                 };
               }
 
-              const content = await contentResponse.text();
+              const encodedPath = encodeURIComponent(filename);
+              const contentResponse = await fetch(
+                `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
+                {
+                  headers: {
+                    "PRIVATE-TOKEN": gitlabToken,
+                    "Content-Type": "application/json",
+                  },
+                }
+              );
+
+              if (!contentResponse.ok) {
+                console.warn(`[background] Could not fetch content for ${filename}`);
+                return {
+                  filename,
+                  status: diff.new_file ? "added" : "modified",
+                  content: null,
+                };
+              }
+
+              const fileData = await contentResponse.json();
+              const content = atob(fileData.content);
+
               return {
-                filename: file.filename,
-                status: file.status,
-                additions: file.additions,
-                deletions: file.deletions,
-                changes: file.changes,
-                content: content,
+                filename,
+                status: diff.new_file ? "added" : "modified",
+                additions: diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0,
+                deletions: diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0,
+                content,
               };
             } catch (error) {
-              console.error(`[background] Error fetching ${file.filename}:`, error);
+              console.error(`[background] Error fetching ${filename}:`, error);
               return {
-                filename: file.filename,
-                status: file.status,
+                filename,
+                status: diff.new_file ? "added" : "modified",
                 content: null,
               };
             }
-          }),
+          })
         );
 
         // Fetch previous verification history if taskId provided
@@ -130,11 +163,11 @@ serve(async (req) => {
             .from("tasks")
             .select("verification_history")
             .eq("id", taskId)
-            .single();
+            .maybeSingle();
 
           if (taskData && taskData.verification_history) {
             verificationHistory = Array.isArray(taskData.verification_history)
-              ? taskData.verification_history.slice(-2) // Keep only last 2 verifications
+              ? taskData.verification_history.slice(-2)
               : [];
           }
         }
@@ -149,7 +182,7 @@ ${f.additions !== undefined ? `+${f.additions} -${f.deletions} changes` : ""}
 \`\`\`
 ${f.content || "Content not available"}
 \`\`\`
-`,
+`
           )
           .join("\n\n");
 
@@ -164,7 +197,7 @@ ${f.content || "Content not available"}
 - Confidence: ${v.confidence}%
 - Feedback: ${v.feedback}
 ${v.issues && v.issues.length > 0 ? `- Issues:\n${v.issues.map((issue: string) => `  * ${issue}`).join("\n")}` : ""}
-`,
+`
                 )
                 .join("\n")}`
             : "";
@@ -176,9 +209,9 @@ ${taskDescription}
 
 ## Commit Information:
 - SHA: ${commitSha}
-- Message: ${commitData.commit.message}
-- Author: ${commitData.commit.author.name}
-- Date: ${commitData.commit.author.date}
+- Message: ${commitData.message}
+- Author: ${commitData.author_name}
+- Date: ${commitData.authored_date}
 
 ## Changed Files:
 ${filesContext}
@@ -236,22 +269,10 @@ Be thorough but fair. Consider:
         const aiData = await aiResponse.json();
         console.log("[background] AI response received");
 
-        // Log token usage
-        if (aiData.usage) {
-          console.log("[background] Token usage:", {
-            input: aiData.usage.input_tokens,
-            output: aiData.usage.output_tokens,
-            reasoning: aiData.usage.output_tokens_details?.reasoning_tokens,
-            total: aiData.usage.total_tokens,
-            status: aiData.status,
-          });
-        }
-
         // Check for incomplete response
         if (aiData.status === "incomplete") {
           console.error("[background] Response incomplete:", {
             reason: aiData.incomplete_details?.reason,
-            usage: aiData.usage,
           });
           throw new Error(`AI response incomplete: ${aiData.incomplete_details?.reason || "unknown reason"}`);
         }
@@ -267,7 +288,6 @@ Be thorough but fair. Consider:
         }
 
         if (!aiMessage) {
-          console.error("[background] No content in OpenAI response:", JSON.stringify(aiData));
           throw new Error("No content in OpenAI response");
         }
 
@@ -285,7 +305,6 @@ Be thorough but fair. Consider:
           typeof verificationResult.confidence !== "number" ||
           typeof verificationResult.feedback !== "string"
         ) {
-          console.error("[background] Invalid AI response structure:", verificationResult);
           throw new Error("AI response missing required fields");
         }
 
@@ -299,9 +318,9 @@ Be thorough but fair. Consider:
           const newVerificationEntry = {
             timestamp: new Date().toISOString(),
             commit_sha: commitSha,
-            commit_message: commitData.commit.message,
-            commit_author: commitData.commit.author.name,
-            files_changed: files.length,
+            commit_message: commitData.message,
+            commit_author: commitData.author_name,
+            files_changed: diffs.length,
             changes_diff: filesContext,
             result: {
               passed: verificationResult.passed,
@@ -342,9 +361,9 @@ Be thorough but fair. Consider:
               issues: verificationResult.issues || [],
               commitInfo: {
                 sha: commitSha,
-                message: commitData.commit.message,
-                author: commitData.commit.author.name,
-                date: commitData.commit.author.date,
+                message: commitData.message,
+                author: commitData.author_name,
+                date: commitData.authored_date,
               },
             },
             completed_at: new Date().toISOString(),
@@ -356,7 +375,6 @@ Be thorough but fair. Consider:
       } catch (error) {
         console.error("[background] Verification failed:", error);
 
-        // Update job status to failed
         await supabase
           .from("verification_jobs")
           .update({
@@ -369,13 +387,11 @@ Be thorough but fair. Consider:
       }
     };
 
-    // Use EdgeRuntime.waitUntil to run background task
     // @ts-ignore: EdgeRuntime is available in Supabase Edge Functions
     if (typeof EdgeRuntime !== "undefined") {
       // @ts-ignore
       EdgeRuntime.waitUntil(backgroundTask());
     } else {
-      // Fallback for local development
       backgroundTask();
     }
 
@@ -388,7 +404,7 @@ Be thorough but fair. Consider:
       {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 202,
-      },
+      }
     );
   } catch (error) {
     console.error("[start-verification] Error:", error);
