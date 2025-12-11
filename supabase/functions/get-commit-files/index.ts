@@ -5,6 +5,21 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// UTF-8 safe base64 decoding
+const decodeBase64Utf8 = (b64: string): string => {
+  try {
+    const binary = atob(b64.replace(/\n/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch (e) {
+    console.error('Base64 decode failed', e);
+    return '';
+  }
+};
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -20,157 +35,117 @@ serve(async (req) => {
       );
     }
 
-    const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
-    if (!GITHUB_TOKEN) {
-      console.error('GITHUB_TOKEN is not set');
+    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
+    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
+    
+    if (!GITLAB_TOKEN) {
+      console.error('GITLAB_TOKEN is not set');
       return new Response(
-        JSON.stringify({ error: 'GitHub token not configured' }),
+        JSON.stringify({ error: 'GitLab token not configured' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     console.log(`Fetching commit files for repo: ${repo}, commit: ${commitSha}`);
 
-    // Fetch commit details from GitHub API
-    const response = await fetch(
-      `https://api.github.com/repos/${repo}/commits/${commitSha}`,
+    const encodedRepo = encodeURIComponent(repo);
+
+    // Fetch commit details from GitLab API
+    const commitResponse = await fetch(
+      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
       {
         headers: {
-          'Authorization': `Bearer ${GITHUB_TOKEN}`,
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'Lovable-Task-Manager',
+          'PRIVATE-TOKEN': GITLAB_TOKEN,
+          'Content-Type': 'application/json',
         },
       }
     );
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('GitHub API error:', response.status, errorText);
+    if (!commitResponse.ok) {
+      const errorText = await commitResponse.text();
+      console.error('GitLab API error:', commitResponse.status, errorText);
       
-      let errorMessage = `GitHub API error: ${response.status}`;
-      if (response.status === 404) {
+      let errorMessage = `GitLab API error: ${commitResponse.status}`;
+      if (commitResponse.status === 404) {
         errorMessage = `Коммит "${commitSha}" не найден в репозитории "${repo}"`;
-      } else if (response.status === 401) {
-        errorMessage = 'GitHub токен недействителен или отсутствует';
-      } else if (response.status === 403) {
+      } else if (commitResponse.status === 401) {
+        errorMessage = 'GitLab токен недействителен или отсутствует';
+      } else if (commitResponse.status === 403) {
         errorMessage = 'Нет прав доступа к репозиторию';
       }
       
       return new Response(
         JSON.stringify({ error: errorMessage }),
-        { status: response.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: commitResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const commit = await response.json();
+    const commit = await commitResponse.json();
 
-    // Try to detect branch if not provided
-    let detectedBranch = branch;
-    if (!detectedBranch) {
-      try {
-        const branchesResponse = await fetch(
-          `https://api.github.com/repos/${repo}/commits/${commitSha}/branches-where-head`,
-          {
-            headers: {
-              'Authorization': `Bearer ${GITHUB_TOKEN}`,
-              'Accept': 'application/vnd.github.v3+json',
-              'User-Agent': 'Lovable-Task-Manager',
-            },
-          }
-        );
-        
-        if (branchesResponse.ok) {
-          const branches = await branchesResponse.json();
-          if (branches && branches.length > 0) {
-            // Use the first branch (usually main/master)
-            detectedBranch = branches[0].name;
-            console.log(`Detected branch: ${detectedBranch}`);
-          }
-        }
-      } catch (e) {
-        console.warn('Could not detect branch:', e);
+    // Fetch commit diff to get list of changed files
+    const diffResponse = await fetch(
+      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+      {
+        headers: {
+          'PRIVATE-TOKEN': GITLAB_TOKEN,
+          'Content-Type': 'application/json',
+        },
       }
+    );
+
+    if (!diffResponse.ok) {
+      console.error('GitLab diff API error:', diffResponse.status);
+      return new Response(
+        JSON.stringify({ error: 'Failed to fetch commit diff' }),
+        { status: diffResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
-    // Helper: decode base64 to utf-8 string
-    const decodeBase64 = (b64: string): string => {
-      try {
-        const binary = atob(b64.replace(/\n/g, ''));
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        return new TextDecoder('utf-8').decode(bytes);
-      } catch (e) {
-        console.error('Base64 decode failed', e);
-        return '';
-      }
-    };
+    const diffs = await diffResponse.json();
     
-    // Format files and fetch full content for each file (prefer Contents API)
+    // Format files and fetch full content for each file
     const filesWithContent = await Promise.all(
-      commit.files.map(async (file: any) => {
+      diffs.map(async (diff: any) => {
+        const filename = diff.new_path || diff.old_path;
         let content = '';
 
-        if (file.status !== 'removed') {
-          // First try the Contents API to get full file content for a specific ref
+        const status = diff.deleted_file ? 'removed' : diff.new_file ? 'added' : 'modified';
+        const additions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0;
+        const deletions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0;
+
+        if (!diff.deleted_file) {
           try {
-            const contentsResp = await fetch(
-              `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(file.filename)}?ref=${encodeURIComponent(detectedBranch || commitSha)}`,
+            const encodedPath = encodeURIComponent(filename);
+            const contentResponse = await fetch(
+              `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
               {
                 headers: {
-                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                  'Accept': 'application/vnd.github.v3+json',
-                  'User-Agent': 'Lovable-Task-Manager',
+                  'PRIVATE-TOKEN': GITLAB_TOKEN,
+                  'Content-Type': 'application/json',
                 },
               }
             );
 
-            if (contentsResp.ok) {
-              const contentsJson = await contentsResp.json();
-              if (contentsJson && contentsJson.content && contentsJson.encoding === 'base64') {
-                content = decodeBase64(contentsJson.content);
-              } else if (contentsJson && contentsJson.download_url) {
-                const dl = await fetch(contentsJson.download_url, {
-                  headers: {
-                    'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                    'User-Agent': 'Lovable-Task-Manager',
-                  },
-                });
-                if (dl.ok) content = await dl.text();
+            if (contentResponse.ok) {
+              const fileData = await contentResponse.json();
+              if (fileData.content) {
+                content = decodeBase64Utf8(fileData.content);
               }
             } else {
-              console.warn(`Contents API failed for ${file.filename} (${contentsResp.status}), will try raw_url`);
+              console.warn(`Could not fetch content for ${filename}: ${contentResponse.status}`);
             }
           } catch (e) {
-            console.warn(`Contents API error for ${file.filename}:`, e);
-          }
-
-          // Fallback to raw_url if content still empty
-          if (!content && file.raw_url) {
-            try {
-              const contentResponse = await fetch(file.raw_url, {
-                headers: {
-                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                  'Accept': 'application/vnd.github.v3.raw',
-                  'User-Agent': 'Lovable-Task-Manager',
-                },
-              });
-              if (contentResponse.ok) {
-                content = await contentResponse.text();
-              }
-            } catch (e) {
-              console.error(`Raw fetch failed for ${file.filename}:`, e);
-            }
+            console.error(`Error fetching ${filename}:`, e);
           }
         }
         
         return {
-          filename: file.filename,
-          status: file.status,
-          additions: file.additions,
-          deletions: file.deletions,
-          changes: file.changes,
-          patch: file.patch,
-          raw_url: file.raw_url,
+          filename,
+          status,
+          additions,
+          deletions,
+          changes: additions + deletions,
+          patch: diff.diff || '',
           content,
         };
       })
@@ -182,20 +157,19 @@ serve(async (req) => {
     let buildScript = '';
     try {
       const buildScriptResp = await fetch(
-        `https://api.github.com/repos/${repo}/contents/build_and_run.sh?ref=${encodeURIComponent(detectedBranch || commitSha)}`,
+        `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodeURIComponent('build_and_run.sh')}?ref=${branch || commitSha}`,
         {
           headers: {
-            'Authorization': `Bearer ${GITHUB_TOKEN}`,
-            'Accept': 'application/vnd.github.v3+json',
-            'User-Agent': 'Lovable-Task-Manager',
+            'PRIVATE-TOKEN': GITLAB_TOKEN,
+            'Content-Type': 'application/json',
           },
         }
       );
 
       if (buildScriptResp.ok) {
-        const buildScriptJson = await buildScriptResp.json();
-        if (buildScriptJson && buildScriptJson.content && buildScriptJson.encoding === 'base64') {
-          buildScript = decodeBase64(buildScriptJson.content);
+        const buildScriptData = await buildScriptResp.json();
+        if (buildScriptData.content) {
+          buildScript = decodeBase64Utf8(buildScriptData.content);
           console.log('Successfully fetched build_and_run.sh');
         }
       } else {
@@ -209,12 +183,12 @@ serve(async (req) => {
       JSON.stringify({ 
         files: filesWithContent,
         commit: {
-          sha: commit.sha,
-          message: commit.commit.message,
-          author: commit.commit.author.name,
-          date: commit.commit.author.date,
-          url: commit.html_url,
-          branch: detectedBranch || 'неизвестна',
+          sha: commit.id,
+          message: commit.message,
+          author: commit.author_name,
+          date: commit.authored_date,
+          url: commit.web_url,
+          branch: branch || 'неизвестна',
         },
         buildScript
       }),

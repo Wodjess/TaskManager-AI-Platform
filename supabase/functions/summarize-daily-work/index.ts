@@ -163,7 +163,7 @@ serve(async (req) => {
           if (commitDateStr !== targetDate) continue;
 
           allCommits.push({
-            sha: commit.id.substring(0, 7),
+            sha: commit.id, // Use full SHA for API requests
             message: commit.message,
             repo: repo.name,
             branch: branch.name,
