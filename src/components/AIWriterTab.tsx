@@ -698,11 +698,11 @@ export const AIWriterTab = () => {
                   {selectedLog.details.filter(d => d.status === "success" || d.status === "error" || d.status === "complete" || d.status === "found").map((detail, index) => <div key={index} className={cn("p-3 rounded-lg", detail.status === "success" && "bg-green-50 dark:bg-green-950/30", detail.status === "error" && "bg-red-50 dark:bg-red-950/30", (detail.status === "complete" || detail.status === "found") && "bg-blue-50 dark:bg-blue-950/30")}>
                         {detail.status === "complete" || detail.status === "found" ? <div className="flex items-center gap-2">
                             <CheckCircle2 className="w-4 h-4 text-blue-600" />
-                            <span className="text-primary-foreground">{detail.message}</span>
+                            <span className="text-foreground">{detail.message}</span>
                           </div> : <div className="space-y-1">
                             <div className="flex items-center gap-2">
                               {detail.status === "success" ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <XCircle className="w-4 h-4 text-red-600" />}
-                              <span className="font-medium text-secondary">
+                              <span className="font-medium text-foreground">
                                 {detail.repo}/{detail.branch}/{detail.filename}
                               </span>
                             </div>
