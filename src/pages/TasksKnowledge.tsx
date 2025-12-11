@@ -9,7 +9,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
-import { DocumentationList } from '@/components/DocumentationList';
+import { DocumentationList, DocumentationListRef } from '@/components/DocumentationList';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 import TaskDescription from '@/components/TaskDescription';
 interface ChatMessage {
@@ -38,6 +38,7 @@ const TasksKnowledge = () => {
   const [docsCount, setDocsCount] = useState<number | null>(null);
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const docListRef = useRef<DocumentationListRef>(null);
 
   useEffect(() => {
     fetchDocsCount();
@@ -70,6 +71,7 @@ const TasksKnowledge = () => {
       });
 
       fetchDocsCount();
+      docListRef.current?.refresh();
     } catch (error) {
       console.error('Indexing error:', error);
       toast({
@@ -143,7 +145,7 @@ const TasksKnowledge = () => {
         {/* Documentation List Sidebar */}
         <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
           <div className="h-[80vh] border rounded-lg overflow-hidden bg-card">
-            <DocumentationList onFileSelect={setSelectedFile} />
+            <DocumentationList ref={docListRef} onFileSelect={setSelectedFile} />
           </div>
         </ResizablePanel>
 
