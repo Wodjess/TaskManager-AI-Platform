@@ -9,10 +9,13 @@ verify_jwt = true
 [functions.estimate-task-hours]
 verify_jwt = true
 
-[functions.get-github-commits]
+[functions.get-gitlab-repos]
 verify_jwt = true
 
-[functions.get-github-branches]
+[functions.get-gitlab-commits]
+verify_jwt = true
+
+[functions.get-gitlab-branches]
 verify_jwt = true
 
 [functions.verify-code-with-ai]
