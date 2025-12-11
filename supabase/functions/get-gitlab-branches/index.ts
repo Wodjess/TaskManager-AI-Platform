@@ -36,9 +36,9 @@ serve(async (req) => {
     // GitLab requires URL-encoded project path
     const encodedRepo = encodeURIComponent(repo);
 
-    // Fetch branches from GitLab API
+    // Fetch branches from GitLab API (per_page=100 to get all branches)
     const response = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches`,
+      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
       {
         headers: {
           'PRIVATE-TOKEN': GITLAB_TOKEN,

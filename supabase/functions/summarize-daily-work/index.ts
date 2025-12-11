@@ -81,9 +81,9 @@ serve(async (req) => {
 
     console.log(`Found ${profiles.length} users in profiles`);
 
-    // Fetch all projects from GitLab (using groups or all accessible projects)
+    // Fetch all accessible projects from GitLab (min_access_level=10 = Guest, gets all visible projects)
     const reposResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects?membership=true&per_page=100`,
+      `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
       {
         headers: {
           'PRIVATE-TOKEN': GITLAB_TOKEN,
@@ -100,6 +100,12 @@ serve(async (req) => {
 
     const repos = await reposResponse.json();
     console.log(`Found ${repos.length} repositories`);
+    
+    // Log profiles for debugging
+    console.log('=== PROFILES FOR MATCHING ===');
+    for (const profile of profiles) {
+      console.log(`Profile: username="${profile.username}", full_name="${profile.full_name}", github_username="${profile.github_username}"`);
+    }
 
     // Collect all commits from all repos and branches
     const allCommits: Commit[] = [];
@@ -210,40 +216,93 @@ serve(async (req) => {
     }
     console.log(`Loaded diffs for commits`);
 
-    // Group commits by user
+    // Group commits by user with improved matching
     const userCommitsMap = new Map<string, Commit[]>();
     const unmatchedCommits: Commit[] = [];
 
+    // Helper function to normalize strings for comparison
+    const normalize = (str: string) => str?.toLowerCase().trim() || '';
+    
+    // Helper function to check if strings match (exact or partial)
+    const matchesName = (commitAuthor: string, profileName: string | null) => {
+      if (!profileName) return false;
+      const a = normalize(commitAuthor);
+      const b = normalize(profileName);
+      if (!a || !b) return false;
+      // Exact match
+      if (a === b) return true;
+      // One contains the other (for full names vs short names)
+      if (a.includes(b) || b.includes(a)) return true;
+      // First word match (for "Влад Иванов" vs "Влад")
+      const aFirst = a.split(/\s+/)[0];
+      const bFirst = b.split(/\s+/)[0];
+      if (aFirst === bFirst && aFirst.length >= 3) return true;
+      return false;
+    };
+
+    console.log('=== COMMIT AUTHOR MATCHING ===');
+    
     for (const commit of allCommits) {
       let matched = false;
+      const authorName = commit.author_name || '';
+      const authorLogin = commit.author_login || '';
 
-      // Try to match by author name to username or github_username
-      if (commit.author_name) {
-        const profile = profiles.find(p => 
-          p.username === commit.author_name ||
-          p.github_username === commit.author_name ||
-          (p.full_name && (
-            commit.author_name.toLowerCase().includes(p.full_name.toLowerCase()) ||
-            p.full_name.toLowerCase().includes(commit.author_name.toLowerCase())
-          ))
-        );
-        if (profile) {
-          if (!userCommitsMap.has(profile.username)) {
-            userCommitsMap.set(profile.username, []);
-          }
-          userCommitsMap.get(profile.username)!.push(commit);
-          matched = true;
-          continue;
+      console.log(`Commit author: name="${authorName}", login="${authorLogin}", repo=${commit.repo}`);
+
+      // Try to match by multiple criteria
+      const profile = profiles.find(p => {
+        // 1. Exact username match
+        if (normalize(p.username) === normalize(authorName)) {
+          console.log(`  -> Matched by username: ${p.username}`);
+          return true;
         }
+        // 2. Exact github_username match
+        if (p.github_username && normalize(p.github_username) === normalize(authorName)) {
+          console.log(`  -> Matched by github_username: ${p.github_username}`);
+          return true;
+        }
+        // 3. Full name match (partial allowed)
+        if (matchesName(authorName, p.full_name)) {
+          console.log(`  -> Matched by full_name: ${p.full_name}`);
+          return true;
+        }
+        // 4. Author login matches username
+        if (authorLogin && normalize(p.username) === normalize(authorLogin)) {
+          console.log(`  -> Matched by login to username: ${p.username}`);
+          return true;
+        }
+        // 5. Author login matches github_username
+        if (authorLogin && p.github_username && normalize(p.github_username) === normalize(authorLogin)) {
+          console.log(`  -> Matched by login to github_username: ${p.github_username}`);
+          return true;
+        }
+        return false;
+      });
+
+      if (profile) {
+        if (!userCommitsMap.has(profile.username)) {
+          userCommitsMap.set(profile.username, []);
+        }
+        userCommitsMap.get(profile.username)!.push(commit);
+        matched = true;
       }
 
       if (!matched) {
+        console.log(`  -> NO MATCH for author: "${authorName}"`);
         unmatchedCommits.push(commit);
       }
     }
 
+    console.log('=== MATCHING RESULTS ===');
     console.log(`Matched commits for ${userCommitsMap.size} users`);
+    for (const [username, commits] of userCommitsMap.entries()) {
+      console.log(`  ${username}: ${commits.length} commits`);
+    }
     console.log(`Unmatched commits: ${unmatchedCommits.length}`);
+    if (unmatchedCommits.length > 0) {
+      const uniqueAuthors = [...new Set(unmatchedCommits.map(c => c.author_name))];
+      console.log(`  Unmatched authors: ${uniqueAuthors.join(', ')}`);
+    }
 
     // Generate AI summaries for each user
     const userSummaries: UserSummary[] = [];
