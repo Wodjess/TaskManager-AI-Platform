@@ -46,8 +46,8 @@ export const AuthBackground = () => {
           vx: (Math.random() - 0.5) * 0.5,
           vy: (Math.random() - 0.5) * 0.5,
           size: Math.random() * 20 + 10,
-          opacity: Math.random() * 0.3 + 0.1,
-          hue: Math.random() > 0.5 ? 142 : 280, // Green or Purple
+          opacity: Math.random() * 0.2 + 0.05,
+          hue: 240, // Dark gray-blue
           type: ['circle', 'square', 'triangle'][Math.floor(Math.random() * 3)] as Particle['type'],
           rotation: Math.random() * Math.PI * 2,
           rotationSpeed: (Math.random() - 0.5) * 0.02,
@@ -79,7 +79,7 @@ export const AuthBackground = () => {
 
           if (distance < 150) {
             const opacity = (1 - distance / 150) * 0.15;
-            ctx.strokeStyle = `hsla(142, 70%, 45%, ${opacity})`;
+            ctx.strokeStyle = `hsla(240, 5%, 40%, ${opacity})`;
             ctx.lineWidth = 1;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
@@ -95,7 +95,7 @@ export const AuthBackground = () => {
 
         if (mDistance < 200) {
           const opacity = (1 - mDistance / 200) * 0.4;
-          ctx.strokeStyle = `hsla(280, 70%, 60%, ${opacity})`;
+          ctx.strokeStyle = `hsla(240, 5%, 50%, ${opacity})`;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(p1.x, p1.y);
@@ -111,8 +111,8 @@ export const AuthBackground = () => {
         ctx.rotate(particle.rotation);
 
         const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, particle.size);
-        gradient.addColorStop(0, `hsla(${particle.hue}, 70%, 50%, ${particle.opacity})`);
-        gradient.addColorStop(1, `hsla(${particle.hue}, 70%, 50%, 0)`);
+        gradient.addColorStop(0, `hsla(${particle.hue}, 5%, 35%, ${particle.opacity})`);
+        gradient.addColorStop(1, `hsla(${particle.hue}, 5%, 35%, 0)`);
 
         ctx.fillStyle = gradient;
 
@@ -132,8 +132,8 @@ export const AuthBackground = () => {
         }
 
         // Glow effect
-        ctx.shadowColor = `hsla(${particle.hue}, 70%, 50%, 0.5)`;
-        ctx.shadowBlur = 20;
+        ctx.shadowColor = `hsla(${particle.hue}, 5%, 35%, 0.3)`;
+        ctx.shadowBlur = 15;
 
         ctx.restore();
 
@@ -171,13 +171,13 @@ export const AuthBackground = () => {
         const y = canvas.height * 0.5 + Math.cos(time * 0.7 + i * 2) * 100;
         const size = 80 + Math.sin(time * 0.5 + i) * 20;
 
-        ctx.strokeStyle = `hsla(${142 + i * 50}, 60%, 45%, 0.1)`;
+        ctx.strokeStyle = `hsla(240, 5%, 30%, 0.1)`;
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.arc(x, y, size, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `hsla(${142 + i * 50}, 60%, 45%, 0.05)`;
+        ctx.strokeStyle = `hsla(240, 5%, 30%, 0.05)`;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.arc(x, y, size * 1.3, 0, Math.PI * 2);
@@ -211,7 +211,7 @@ export const AuthBackground = () => {
         style={{ background: 'hsl(240, 10%, 4%)' }}
       />
       {/* Gradient overlay */}
-      <div className="fixed inset-0 -z-10 bg-gradient-to-br from-primary/5 via-transparent to-accent/5" />
+      <div className="fixed inset-0 -z-10 bg-gradient-to-br from-gray-900/20 via-transparent to-gray-800/20" />
       {/* Vignette effect */}
       <div className="fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,transparent_0%,hsl(240,10%,4%)_70%)]" />
     </>
