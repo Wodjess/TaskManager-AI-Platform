@@ -193,12 +193,33 @@ serve(async (req) => {
     const currentFilePaths = new Set(txtFiles.map((f: any) => f.path));
     const toDelete = Array.from(existingMap.keys()).filter(path => !currentFilePaths.has(path));
     
+    let actualDeleted = 0;
     if (toDelete.length > 0) {
-      await supabase.from('documentation_embeddings').delete().in('file_path', toDelete);
+      console.log(`Attempting to delete ${toDelete.length} obsolete embeddings...`);
+      console.log('Files to delete:', toDelete.slice(0, 10), toDelete.length > 10 ? `... and ${toDelete.length - 10} more` : '');
+      
+      // Delete in batches to avoid issues with large IN clauses
+      const deleteBatchSize = 50;
+      for (let i = 0; i < toDelete.length; i += deleteBatchSize) {
+        const batch = toDelete.slice(i, i + deleteBatchSize);
+        const { error, count } = await supabase
+          .from('documentation_embeddings')
+          .delete()
+          .in('file_path', batch);
+        
+        if (error) {
+          console.error(`Error deleting batch ${i}-${i + batch.length}:`, error);
+        } else {
+          actualDeleted += batch.length;
+          console.log(`Deleted batch ${i + 1}-${i + batch.length} of ${toDelete.length}`);
+        }
+      }
+      
+      console.log(`Total deleted: ${actualDeleted} of ${toDelete.length} targeted`);
     }
 
     return new Response(
-      JSON.stringify({ success: true, summary: { total: txtFiles.length, indexed, updated, deleted: toDelete.length, errors } }),
+      JSON.stringify({ success: true, summary: { total: txtFiles.length, indexed, updated, deleted: actualDeleted, errors } }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
