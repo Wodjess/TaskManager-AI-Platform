@@ -648,8 +648,14 @@ const AdminPanel = () => {
             <TabsTrigger value="kpi">KPI</TabsTrigger>
             <TabsTrigger value="daily-summary">Итоги дня</TabsTrigger>
             <TabsTrigger value="chat">Чат</TabsTrigger>
-            <TabsTrigger value="ai-writer">AI Писатель</TabsTrigger>
-            <TabsTrigger value="auto-time">Авто Время</TabsTrigger>
+            <TabsTrigger value="ai-writer">
+              <PenTool className="w-4 h-4 mr-1" />
+              AI Писатель
+            </TabsTrigger>
+            <TabsTrigger value="auto-time">
+              <Timer className="w-4 h-4 mr-1" />
+              Авто Время
+            </TabsTrigger>
           </TabsList>
 
           <div className="flex items-center gap-2 flex-shrink-0">
