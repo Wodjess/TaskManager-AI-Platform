@@ -37,12 +37,13 @@ serve(async (req) => {
     
     console.log(`Starting daily summary for date: ${targetDate}, force: ${force}`);
 
-    const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
+    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
     const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-    if (!GITHUB_TOKEN || !OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    if (!GITLAB_TOKEN || !OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
       throw new Error('Missing required environment variables');
     }
 
@@ -74,27 +75,26 @@ serve(async (req) => {
     // Get all users from profiles
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('username, full_name');
+      .select('username, full_name, github_username');
 
     if (profilesError) throw profilesError;
 
     console.log(`Found ${profiles.length} users in profiles`);
 
-    // Fetch all repos for the organization
+    // Fetch all projects from GitLab (using groups or all accessible projects)
     const reposResponse = await fetch(
-      'https://api.github.com/orgs/The-BM-AI/repos?per_page=100',
+      `${GITLAB_URL}/api/v4/projects?membership=true&per_page=100`,
       {
         headers: {
-          'Authorization': `Bearer ${GITHUB_TOKEN}`,
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'Lovable-Task-Manager',
+          'PRIVATE-TOKEN': GITLAB_TOKEN,
+          'Content-Type': 'application/json',
         },
       }
     );
 
     if (!reposResponse.ok) {
       const errorText = await reposResponse.text();
-      console.error('GitHub API error fetching repos:', reposResponse.status, errorText);
+      console.error('GitLab API error fetching repos:', reposResponse.status, errorText);
       throw new Error(`Failed to fetch repositories: ${reposResponse.status}`);
     }
 
@@ -111,14 +111,15 @@ serve(async (req) => {
     for (const repo of repos) {
       console.log(`Processing repo: ${repo.name}`);
       
+      const encodedRepo = encodeURIComponent(repo.path_with_namespace);
+      
       // Fetch all branches
       const branchesResponse = await fetch(
-        `https://api.github.com/repos/${repo.full_name}/branches?per_page=100`,
+        `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
         {
           headers: {
-            'Authorization': `Bearer ${GITHUB_TOKEN}`,
-            'Accept': 'application/vnd.github.v3+json',
-            'User-Agent': 'Lovable-Task-Manager',
+            'PRIVATE-TOKEN': GITLAB_TOKEN,
+            'Content-Type': 'application/json',
           },
         }
       );
@@ -134,12 +135,11 @@ serve(async (req) => {
       for (const branch of branches) {
         // Fetch commits for this branch since start of day
         const commitsResponse = await fetch(
-          `https://api.github.com/repos/${repo.full_name}/commits?sha=${branch.name}&since=${since}&per_page=100`,
+          `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
           {
             headers: {
-              'Authorization': `Bearer ${GITHUB_TOKEN}`,
-              'Accept': 'application/vnd.github.v3+json',
-              'User-Agent': 'Lovable-Task-Manager',
+              'PRIVATE-TOKEN': GITLAB_TOKEN,
+              'Content-Type': 'application/json',
             },
           }
         );
@@ -153,23 +153,23 @@ serve(async (req) => {
         
         for (const commit of commits) {
           // Avoid duplicates (same commit in multiple branches)
-          if (seenCommitShas.has(commit.sha)) continue;
-          seenCommitShas.add(commit.sha);
+          if (seenCommitShas.has(commit.id)) continue;
+          seenCommitShas.add(commit.id);
 
-          const commitDate = new Date(commit.commit.author.date);
+          const commitDate = new Date(commit.authored_date);
           const commitDateStr = commitDate.toISOString().split('T')[0];
           
           // Only include commits from target date
           if (commitDateStr !== targetDate) continue;
 
           allCommits.push({
-            sha: commit.sha.substring(0, 7),
-            message: commit.commit.message,
+            sha: commit.id.substring(0, 7),
+            message: commit.message,
             repo: repo.name,
             branch: branch.name,
-            date: commit.commit.author.date,
-            author_login: commit.author?.login || '',
-            author_name: commit.commit.author.name,
+            date: commit.authored_date,
+            author_login: commit.author_name || '',
+            author_name: commit.author_name,
           });
         }
       }
@@ -182,23 +182,24 @@ serve(async (req) => {
     for (const commit of allCommits) {
       try {
         // Find the repo for this commit
-        const repo = repos.find(r => r.name === commit.repo);
+        const repo = repos.find((r: any) => r.name === commit.repo);
         if (!repo) continue;
 
+        const encodedRepo = encodeURIComponent(repo.path_with_namespace);
         const diffResponse = await fetch(
-          `https://api.github.com/repos/${repo.full_name}/commits/${commit.sha}`,
+          `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commit.sha}/diff`,
           {
             headers: {
-              'Authorization': `Bearer ${GITHUB_TOKEN}`,
-              'Accept': 'application/vnd.github.diff',
-              'User-Agent': 'Lovable-Task-Manager',
+              'PRIVATE-TOKEN': GITLAB_TOKEN,
+              'Content-Type': 'application/json',
             },
           }
         );
 
         if (diffResponse.ok) {
-          const diffText = await diffResponse.text();
-          // Limit diff size to avoid token overflow (max 15000 chars per diff)
+          const diffs = await diffResponse.json();
+          const diffText = diffs.map((d: any) => d.diff).join('\n');
+          // Limit diff size to avoid token overflow (max 30000 chars per diff)
           commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
         } else {
           console.error(`Failed to fetch diff for commit ${commit.sha}`);
@@ -216,26 +217,15 @@ serve(async (req) => {
     for (const commit of allCommits) {
       let matched = false;
 
-      // Try to match by GitHub login first
-      if (commit.author_login) {
-        const profile = profiles.find(p => p.username === commit.author_login);
-        if (profile) {
-          if (!userCommitsMap.has(profile.username)) {
-            userCommitsMap.set(profile.username, []);
-          }
-          userCommitsMap.get(profile.username)!.push(commit);
-          matched = true;
-          continue;
-        }
-      }
-
-      // Try to match by author name
-      if (!matched && commit.author_name) {
+      // Try to match by author name to username or github_username
+      if (commit.author_name) {
         const profile = profiles.find(p => 
-          p.full_name && (
+          p.username === commit.author_name ||
+          p.github_username === commit.author_name ||
+          (p.full_name && (
             commit.author_name.toLowerCase().includes(p.full_name.toLowerCase()) ||
             p.full_name.toLowerCase().includes(commit.author_name.toLowerCase())
-          )
+          ))
         );
         if (profile) {
           if (!userCommitsMap.has(profile.username)) {

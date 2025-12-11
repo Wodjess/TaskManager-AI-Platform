@@ -8,7 +8,6 @@ const corsHeaders = {
 };
 
 const SUPPORTED_EXTENSIONS = ['.cs', '.py', '.js', '.sh'];
-const ORG_NAME = 'The-BM-AI';
 const MAX_RETRIES = 3;
 const RETRY_DELAY = 2000;
 
@@ -43,29 +42,29 @@ async function withRetry<T>(
   throw lastError;
 }
 
-// Verify GitHub token has required permissions
-async function verifyGitHubAccess(token: string): Promise<{ valid: boolean; error?: string }> {
-  console.log('Verifying GitHub token permissions...');
+// Verify GitLab token has required permissions
+async function verifyGitLabAccess(token: string, gitlabUrl: string): Promise<{ valid: boolean; error?: string }> {
+  console.log('Verifying GitLab token permissions...');
   
-  const orgResponse = await fetch(
-    `https://api.github.com/orgs/${ORG_NAME}/repos?per_page=1`,
+  const response = await fetch(
+    `${gitlabUrl}/api/v4/projects?membership=true&per_page=1`,
     {
       headers: {
-        'Authorization': `Bearer ${token}`,
-        'Accept': 'application/vnd.github.v3+json',
+        'PRIVATE-TOKEN': token,
+        'Content-Type': 'application/json',
       },
     }
   );
 
-  if (!orgResponse.ok) {
-    const errorText = await orgResponse.text();
+  if (!response.ok) {
+    const errorText = await response.text();
     return { 
       valid: false, 
-      error: `Cannot read organization repos (${orgResponse.status}): ${errorText}` 
+      error: `Cannot read projects (${response.status}): ${errorText}` 
     };
   }
 
-  console.log('GitHub token verification successful');
+  console.log('GitLab token verification successful');
   return { valid: true };
 }
 
@@ -74,12 +73,13 @@ serve(async (req) => {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+  const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
+  const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
   const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
   const missingVars: string[] = [];
-  if (!GITHUB_TOKEN) missingVars.push('GITHUB_TOKEN');
+  if (!GITLAB_TOKEN) missingVars.push('GITLAB_TOKEN');
   if (!SUPABASE_URL) missingVars.push('SUPABASE_URL');
   if (!SUPABASE_SERVICE_ROLE_KEY) missingVars.push('SUPABASE_SERVICE_ROLE_KEY');
 
@@ -91,9 +91,9 @@ serve(async (req) => {
     );
   }
 
-  const tokenCheck = await verifyGitHubAccess(GITHUB_TOKEN);
+  const tokenCheck = await verifyGitLabAccess(GITLAB_TOKEN, GITLAB_URL);
   if (!tokenCheck.valid) {
-    console.error('GitHub token verification failed:', tokenCheck.error);
+    console.error('GitLab token verification failed:', tokenCheck.error);
     return new Response(
       JSON.stringify({ error: tokenCheck.error }),
       { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -155,16 +155,16 @@ serve(async (req) => {
   console.log(`Created job record: ${jobId}`);
 
   try {
-    // Fetch all repositories
-    console.log('Fetching repositories from organization...');
+    // Fetch all projects from GitLab
+    console.log('Fetching repositories from GitLab...');
     
     const repos = await withRetry(async () => {
       const reposResponse = await fetch(
-        `https://api.github.com/orgs/${ORG_NAME}/repos?per_page=100`,
+        `${GITLAB_URL}/api/v4/projects?membership=true&per_page=100`,
         {
           headers: {
-            'Authorization': `Bearer ${GITHUB_TOKEN}`,
-            'Accept': 'application/vnd.github.v3+json',
+            'PRIVATE-TOKEN': GITLAB_TOKEN,
+            'Content-Type': 'application/json',
           },
         }
       );
@@ -178,21 +178,23 @@ serve(async (req) => {
 
     console.log(`Found ${repos.length} repositories`);
 
+    // Filter out Documentation repo
     const sourceRepos = repos.filter((repo: any) => repo.name !== 'Documentation');
     const changedFiles: ChangedFile[] = [];
 
     // Scan for changed files
     for (const repo of sourceRepos) {
-      console.log(`Scanning: ${repo.full_name}`);
+      const encodedRepo = encodeURIComponent(repo.path_with_namespace);
+      console.log(`Scanning: ${repo.path_with_namespace}`);
       
       try {
         const branches = await withRetry(async () => {
           const branchesResponse = await fetch(
-            `https://api.github.com/repos/${repo.full_name}/branches?per_page=100`,
+            `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
             {
               headers: {
-                'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                'Accept': 'application/vnd.github.v3+json',
+                'PRIVATE-TOKEN': GITLAB_TOKEN,
+                'Content-Type': 'application/json',
               },
             }
           );
@@ -207,11 +209,11 @@ serve(async (req) => {
         for (const branch of branches) {
           try {
             const commitsResponse = await fetch(
-              `https://api.github.com/repos/${repo.full_name}/commits?sha=${branch.name}&since=${sinceDate}&until=${untilDate}&per_page=100`,
+              `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${sinceDate}&until=${untilDate}&per_page=100`,
               {
                 headers: {
-                  'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                  'Accept': 'application/vnd.github.v3+json',
+                  'PRIVATE-TOKEN': GITLAB_TOKEN,
+                  'Content-Type': 'application/json',
                 },
               }
             );
@@ -225,37 +227,39 @@ serve(async (req) => {
 
             for (const commit of commits) {
               try {
-                const commitDetailsResponse = await fetch(
-                  `https://api.github.com/repos/${repo.full_name}/commits/${commit.sha}`,
+                // Get commit diff to see changed files
+                const diffResponse = await fetch(
+                  `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commit.id}/diff`,
                   {
                     headers: {
-                      'Authorization': `Bearer ${GITHUB_TOKEN}`,
-                      'Accept': 'application/vnd.github.v3+json',
+                      'PRIVATE-TOKEN': GITLAB_TOKEN,
+                      'Content-Type': 'application/json',
                     },
                   }
                 );
 
-                if (!commitDetailsResponse.ok) continue;
+                if (!diffResponse.ok) continue;
 
-                const commitDetails = await commitDetailsResponse.json();
+                const diffs = await diffResponse.json();
                 
-                for (const file of commitDetails.files || []) {
+                for (const file of diffs) {
+                  const filename = file.new_path || file.old_path;
                   const hasSupported = SUPPORTED_EXTENSIONS.some(ext => 
-                    file.filename.endsWith(ext)
+                    filename.endsWith(ext)
                   );
                   
-                  if (hasSupported && file.status !== 'removed') {
+                  if (hasSupported && !file.deleted_file) {
                     const exists = changedFiles.some(
-                      f => f.filename === file.filename && f.repo === repo.name && f.branch === branch.name
+                      f => f.filename === filename && f.repo === repo.name && f.branch === branch.name
                     );
                     
                     if (!exists) {
                       changedFiles.push({
-                        filename: file.filename,
+                        filename,
                         repo: repo.name,
                         branch: branch.name,
                       });
-                      console.log(`Found: ${repo.name}/${branch.name}/${file.filename}`);
+                      console.log(`Found: ${repo.name}/${branch.name}/${filename}`);
                     }
                   }
                 }
@@ -270,7 +274,7 @@ serve(async (req) => {
           }
         }
       } catch (e) {
-        console.error(`Failed to process repo ${repo.full_name}:`, e);
+        console.error(`Failed to process repo ${repo.path_with_namespace}:`, e);
       }
     }
 
