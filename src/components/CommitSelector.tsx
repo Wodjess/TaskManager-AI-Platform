@@ -1,14 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { GitCommit, Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
 import { format } from 'date-fns';
 
 interface Commit {
@@ -47,7 +45,7 @@ const CommitSelector = ({
   const [orgRepos, setOrgRepos] = useState<string[]>([]);
   const [isLoadingRepos, setIsLoadingRepos] = useState(false);
   
-  const [repo, setRepo] = useState('The-BM-AI/SalesPrediction_Enterprise');
+  const [repo, setRepo] = useState('');
   const [branch, setBranch] = useState('main');
   const [branches, setBranches] = useState<string[]>([]);
   const [commits, setCommits] = useState<Commit[]>([]);
@@ -83,8 +81,8 @@ const CommitSelector = ({
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
     try {
-      const { data, error } = await supabase.functions.invoke('get-github-repos', {
-        body: { org: 'The-BM-AI' }
+      const { data, error } = await supabase.functions.invoke('get-gitlab-repos', {
+        body: {}
       });
 
       if (error) throw error;
@@ -93,14 +91,17 @@ const CommitSelector = ({
       const repoNames = data.repos.map((r: any) => r.full_name);
       setOrgRepos(repoNames);
 
-      // Set default repo if SalesPrediction_Enterprise exists
-      if (repoNames.includes('The-BM-AI/SalesPrediction_Enterprise')) {
-        setRepo('The-BM-AI/SalesPrediction_Enterprise');
-      } else if (repoNames.length > 0) {
+      // Set first repo as default
+      if (repoNames.length > 0) {
         setRepo(repoNames[0]);
       }
     } catch (error) {
       console.error('Error fetching repos:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить репозитории из GitLab"
+      });
     } finally {
       setIsLoadingRepos(false);
     }
@@ -115,7 +116,7 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching branches for repo:', repo);
-      const { data, error } = await supabase.functions.invoke('get-github-branches', {
+      const { data, error } = await supabase.functions.invoke('get-gitlab-branches', {
         body: { repo: repo }
       });
 
@@ -125,7 +126,7 @@ const CommitSelector = ({
       }
 
       if (data.error) {
-        console.error('GitHub API error:', data.error);
+        console.error('GitLab API error:', data.error);
         throw new Error(data.error);
       }
 
@@ -137,6 +138,8 @@ const CommitSelector = ({
       // Set default branch to main if it exists, otherwise first branch
       if (branchNames.includes('main')) {
         setBranch('main');
+      } else if (branchNames.includes('master')) {
+        setBranch('master');
       } else if (branchNames.length > 0) {
         setBranch(branchNames[0]);
       }
@@ -159,7 +162,7 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching commits for:', repo, 'branch:', branch, 'author:', username);
-      const { data, error } = await supabase.functions.invoke('get-github-commits', {
+      const { data, error } = await supabase.functions.invoke('get-gitlab-commits', {
         body: { repo: repo, branch, author: username }
       });
 
@@ -178,7 +181,7 @@ const CommitSelector = ({
   };
 
   const pollVerificationStatus = async (jobId: string) => {
-    const maxAttempts = 180; // 3 minutes max (180 * 1 second)
+    const maxAttempts = 180;
     let attempts = 0;
 
     const poll = async (): Promise<void> => {
@@ -192,12 +195,10 @@ const CommitSelector = ({
         console.log('Polling status:', data.status);
 
         if (data.status === 'completed') {
-          // Verification completed successfully
           setVerificationResult(data.result);
           setIsVerifying(false);
 
           if (data.result.passed) {
-            // Update task with commit info and mark as code review passed
             const { error: updateError } = await supabase
               .from('tasks')
               .update({
@@ -225,7 +226,6 @@ const CommitSelector = ({
               setShowVerificationDialog(false);
             }, 2000);
           } else {
-            // Update last verification time even if check failed
             const { error: updateError } = await supabase
               .from('tasks')
               .update({
@@ -235,27 +235,22 @@ const CommitSelector = ({
               .eq('id', taskId);
 
             if (updateError) throw updateError;
-
-            // Reload task to get updated verification_history
-            onSuccess(); // This will trigger task reload in parent component
+            onSuccess();
           }
           return;
         }
 
         if (data.status === 'failed') {
-          // Verification failed
           setIsVerifying(false);
           throw new Error(data.errorMessage || 'Verification failed');
         }
 
-        // Status is 'pending' or 'processing', continue polling
         attempts++;
         if (attempts >= maxAttempts) {
           setIsVerifying(false);
-          throw new Error('Verification timeout - процесс занял слишком много времени');
+          throw new Error('Verification timeout');
         }
 
-        // Poll again after 1 second
         setTimeout(poll, 1000);
       } catch (error) {
         console.error('Polling error:', error);
@@ -263,12 +258,11 @@ const CommitSelector = ({
         toast({
           variant: "destructive",
           title: "Ошибка проверки",
-          description: error instanceof Error ? error.message : "Не удалось получить результат проверки"
+          description: error instanceof Error ? error.message : "Не удалось получить результат"
         });
       }
     };
 
-    // Start polling
     poll();
   };
 
@@ -279,12 +273,11 @@ const CommitSelector = ({
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Укажите корректное название репозитория"
+        description: "Укажите репозиторий"
       });
       return;
     }
 
-    // Check if 30 minutes have passed since last verification
     if (lastAiVerificationAt) {
       const lastVerification = new Date(lastAiVerificationAt);
       const now = new Date();
@@ -295,7 +288,7 @@ const CommitSelector = ({
         toast({
           variant: "destructive",
           title: "Ограничение на проверку",
-          description: `Подождите еще ${remainingMinutes} минут перед следующей AI-проверкой`
+          description: `Подождите еще ${remainingMinutes} минут`
         });
         return;
       }
@@ -325,19 +318,17 @@ const CommitSelector = ({
       console.log('Verification job started:', data.jobId);
       toast({
         title: "Проверка запущена",
-        description: "Ожидайте результатов анализа кода..."
+        description: "Ожидайте результатов..."
       });
 
-      // Start polling for results
       pollVerificationStatus(data.jobId);
-
     } catch (error) {
       console.error('Error starting verification:', error);
       setIsVerifying(false);
       toast({
         variant: "destructive",
-        title: "Ошибка запуска проверки",
-        description: error instanceof Error ? error.message : "Не удалось запустить проверку кода"
+        title: "Ошибка",
+        description: error instanceof Error ? error.message : "Не удалось запустить проверку"
       });
     }
   };
@@ -356,14 +347,14 @@ const CommitSelector = ({
           <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <Label htmlFor="repo">Репозиторий</Label>
+              <Label htmlFor="repo">Репозиторий (GitLab)</Label>
               <Select 
                 value={repo} 
                 onValueChange={setRepo} 
                 disabled={isLoadingCommits || isLoadingBranches || isLoadingRepos}
               >
                 <SelectTrigger id="repo" className="bg-background">
-                  <SelectValue placeholder="Выберите репозиторий" />
+                  <SelectValue placeholder={isLoadingRepos ? "Загрузка..." : "Выберите репозиторий"} />
                 </SelectTrigger>
                 <SelectContent className="bg-background border border-border z-50">
                   {orgRepos.map((r) => (
@@ -441,6 +432,12 @@ const CommitSelector = ({
               </div>
             </ScrollArea>
           )}
+
+          {!isLoadingCommits && commits.length === 0 && repo && branch && (
+            <div className="text-center py-8 text-muted-foreground">
+              Коммиты не найдены для автора {username}
+            </div>
+          )}
           </div>
         </ScrollArea>
 
@@ -455,7 +452,7 @@ const CommitSelector = ({
             {isVerifying ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Проверка кода...
+                Проверка...
               </>
             ) : (
               'Проверить код'
@@ -478,7 +475,7 @@ const CommitSelector = ({
               <div className="flex flex-col items-center justify-center gap-4">
                 <Loader2 className="h-12 w-12 animate-spin text-primary" />
                 <p className="text-muted-foreground text-center">
-                  Пожалуйста, подождите. Идет анализ вашего кода...
+                  Идет анализ кода...
                 </p>
               </div>
             ) : verificationResult && (
@@ -494,19 +491,19 @@ const CommitSelector = ({
                   <div className="flex-1">
                     <div className="flex items-center gap-3 mb-3">
                       <h4 className="font-semibold text-lg">
-                        {verificationResult.passed ? 'Код соответствует требованиям' : 'Обнаружены проблемы'}
+                        {verificationResult.passed ? 'Код соответствует требованиям' : 'Требуются доработки'}
                       </h4>
-                      <Badge variant="outline" className="text-sm">
+                      <span className="text-sm text-muted-foreground">
                         Уверенность: {verificationResult.confidence}%
-                      </Badge>
+                      </span>
                     </div>
-                    <p className="text-sm mb-4 leading-relaxed">{verificationResult.feedback}</p>
-                    {verificationResult.issues && verificationResult.issues.length > 0 && (
-                      <div className="mt-4">
-                        <p className="text-sm font-medium mb-2">Обнаруженные проблемы:</p>
-                        <ul className="list-disc list-inside text-sm space-y-2">
-                          {verificationResult.issues.map((issue: string, idx: number) => (
-                            <li key={idx} className="leading-relaxed">{issue}</li>
+                    <p className="text-sm mb-4">{verificationResult.feedback}</p>
+                    {verificationResult.issues?.length > 0 && (
+                      <div>
+                        <h5 className="font-medium mb-2">Замечания:</h5>
+                        <ul className="list-disc list-inside text-sm space-y-1">
+                          {verificationResult.issues.map((issue: string, i: number) => (
+                            <li key={i}>{issue}</li>
                           ))}
                         </ul>
                       </div>
@@ -517,13 +514,11 @@ const CommitSelector = ({
             )}
           </div>
 
-          {!isVerifying && (
-            <DialogFooter>
-              <Button onClick={() => setShowVerificationDialog(false)}>
-                Закрыть
-              </Button>
-            </DialogFooter>
-          )}
+          <DialogFooter>
+            <Button onClick={() => setShowVerificationDialog(false)}>
+              Закрыть
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </Dialog>

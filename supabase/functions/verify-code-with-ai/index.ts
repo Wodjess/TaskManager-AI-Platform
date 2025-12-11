@@ -21,10 +21,11 @@ serve(async (req) => {
       });
     }
 
-    const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
+    const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
+    const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
     const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
 
-    if (!GITHUB_TOKEN || !OPENAI_KEY) {
+    if (!GITLAB_TOKEN || !OPENAI_KEY) {
       console.error("Missing required environment variables");
       return new Response(JSON.stringify({ error: "Server configuration error" }), {
         status: 500,
@@ -33,6 +34,8 @@ serve(async (req) => {
     }
 
     console.log(`Verifying code for repo: ${repo}, commit: ${commitSha}`);
+
+    const encodedRepo = encodeURIComponent(repo);
 
     // Load existing verification history if taskId provided
     let verificationHistory = [];
@@ -56,18 +59,20 @@ serve(async (req) => {
       }
     }
 
-    // Fetch commit details from GitHub
-    const commitResponse = await fetch(`https://api.github.com/repos/${repo}/commits/${commitSha}`, {
-      headers: {
-        Authorization: `Bearer ${GITHUB_TOKEN}`,
-        Accept: "application/vnd.github.v3+json",
-        "User-Agent": "Lovable-Task-Manager",
-      },
-    });
+    // Fetch commit details from GitLab
+    const commitResponse = await fetch(
+      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
+      {
+        headers: {
+          "PRIVATE-TOKEN": GITLAB_TOKEN,
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
     if (!commitResponse.ok) {
-      console.error("GitHub API error:", commitResponse.status);
-      return new Response(JSON.stringify({ error: "Failed to fetch commit from GitHub" }), {
+      console.error("GitLab API error:", commitResponse.status);
+      return new Response(JSON.stringify({ error: "Failed to fetch commit from GitLab" }), {
         status: commitResponse.status,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -75,60 +80,60 @@ serve(async (req) => {
 
     const commitData = await commitResponse.json();
 
-    // Extract changed files and fetch their full content
-    const files = commitData.files || [];
+    // Fetch commit diff
+    const diffResponse = await fetch(
+      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+      {
+        headers: {
+          "PRIVATE-TOKEN": GITLAB_TOKEN,
+          "Content-Type": "application/json",
+        },
+      }
+    );
 
-    // Fetch full content of each changed file
+    if (!diffResponse.ok) {
+      return new Response(JSON.stringify({ error: "Failed to fetch diff from GitLab" }), {
+        status: diffResponse.status,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const diffs = await diffResponse.json();
+
+    // Fetch full content for each changed file
     const fileContents = await Promise.all(
-      files.map(async (file: any) => {
+      diffs.map(async (diff: any) => {
+        const filename = diff.new_path || diff.old_path;
         try {
-          // Skip deleted files
-          if (file.status === "removed") {
-            return `File: ${file.filename}\nStatus: deleted\n`;
+          if (diff.deleted_file) {
+            return `File: ${filename}\nStatus: deleted\n`;
           }
 
-          // Fetch full file content from GitHub
+          const encodedPath = encodeURIComponent(filename);
           const contentResponse = await fetch(
-            `https://api.github.com/repos/${repo}/contents/${file.filename}?ref=${commitSha}`,
+            `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
             {
               headers: {
-                Authorization: `Bearer ${GITHUB_TOKEN}`,
-                Accept: "application/vnd.github.v3+json",
-                "User-Agent": "Lovable-Task-Manager",
+                "PRIVATE-TOKEN": GITLAB_TOKEN,
+                "Content-Type": "application/json",
               },
-            },
+            }
           );
 
           if (!contentResponse.ok) {
-            console.error(`Failed to fetch content for ${file.filename}:`, contentResponse.status);
-            return `File: ${file.filename}\nStatus: ${file.status}\nError: Could not fetch full content\n`;
+            return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nError: Could not fetch content\n`;
           }
 
-          const contentData = await contentResponse.json();
+          const fileData = await contentResponse.json();
+          const content = atob(fileData.content);
+          const additions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0;
+          const deletions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0;
 
-          // Decode base64 content - GitHub returns base64 encoded content
-          const base64Content = contentData.content.replace(/\n/g, "");
-
-          try {
-            // Use standard base64 decoding
-            const binaryString = atob(base64Content);
-            const bytes = new Uint8Array(binaryString.length);
-            for (let i = 0; i < binaryString.length; i++) {
-              bytes[i] = binaryString.charCodeAt(i);
-            }
-            const content = new TextDecoder("utf-8").decode(bytes);
-
-            return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nFull file content:\n${content}`;
-          } catch (decodeError) {
-            console.error(`Failed to decode ${file.filename}:`, decodeError);
-            // Fallback to showing patch if decoding fails
-            return `File: ${file.filename}\nStatus: ${file.status}\nChanges: +${file.additions} -${file.deletions}\n\nPatch:\n${file.patch || "No patch available"}`;
-          }
+          return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nChanges: +${additions} -${deletions}\n\nFull file content:\n${content}`;
         } catch (error) {
-          console.error(`Error fetching content for ${file.filename}:`, error);
-          return `File: ${file.filename}\nStatus: ${file.status}\nError: ${error instanceof Error ? error.message : "Unknown error"}\n`;
+          return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nError: ${error instanceof Error ? error.message : "Unknown"}\n`;
         }
-      }),
+      })
     );
 
     const changesDescription = fileContents.join("\n\n---\n\n");
@@ -142,44 +147,42 @@ serve(async (req) => {
           .map((attempt: any, index: number) => {
             return `
 Attempt ${index + 1} (${new Date(attempt.timestamp).toLocaleString()}):
-Commit: ${attempt.commit_sha.substring(0, 7)} - ${attempt.commit_message}
-Result: ${attempt.result.passed ? "PASSED" : "FAILED"} (Confidence: ${attempt.result.confidence}%)
-Feedback: ${attempt.result.feedback}
-${attempt.result.issues.length > 0 ? "Issues: " + attempt.result.issues.join("; ") : ""}
+Commit: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}
+Result: ${attempt.result?.passed ? "PASSED" : "FAILED"} (Confidence: ${attempt.result?.confidence}%)
+Feedback: ${attempt.result?.feedback}
+${attempt.result?.issues?.length > 0 ? "Issues: " + attempt.result.issues.join("; ") : ""}
 `;
           })
           .join("\n---\n");
     }
 
-    // Use OpenAI to verify the code matches the task requirements
-    const prompt = `You are a code reviewer. You need to verify if the code changes match the task requirements.
+    const prompt = `You are a code reviewer. Verify if the code changes match the task requirements.
 
 Task Description:
 ${taskDescription}
 ${historyContext}
 
 Current commit being verified:
-Commit Message:
-${commitData.commit.message}
+Commit Message: ${commitData.message}
 
 Changed Files (Full Content):
 ${changesDescription}
 
-Please analyze if the code changes properly implement the task requirements. You have access to the complete file contents, not just the diffs. Consider:
+Analyze if the code properly implements the task. Consider:
 1. Does the code address the task requirements?
 2. Is the implementation correct and complete?
 3. Does the commit message relate to the task?
-4. IMPORTANT: Consider all previous verification attempts above. If previous commits had partial implementations, check if the current commit completes the task.
+4. IMPORTANT: Consider all previous verification attempts.
 
-Respond with a JSON object in this format:
+Respond with JSON:
 {
   "passed": true/false,
   "confidence": 0-100,
-  "feedback": "detailed explanation of your assessment",
-  "issues": ["list of any issues found, or empty array if none"]
+  "feedback": "detailed explanation",
+  "issues": ["list of issues or empty array"]
 }`;
 
-    console.log("Sending verification request to OpenAI using gpt-5.1-codex via Responses API...");
+    console.log("Sending verification request to OpenAI...");
 
     const openaiResponse = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
@@ -194,13 +197,9 @@ Respond with a JSON object in this format:
         input: [
           {
             role: "system",
-            content:
-              "You are a helpful code reviewer. Always respond with valid JSON in the exact format specified. Do not include any markdown formatting or code blocks - return only the raw JSON object. Be concise in your feedback.",
+            content: "You are a helpful code reviewer. Always respond with valid JSON. Be concise.",
           },
-          {
-            role: "user",
-            content: prompt,
-          },
+          { role: "user", content: prompt },
         ],
         text: { format: { type: "json_object" } },
       }),
@@ -216,13 +215,10 @@ Respond with a JSON object in this format:
     }
 
     const openaiData = await openaiResponse.json();
-    console.log("OpenAI Responses API output type:", openaiData.type || openaiData.output?.[0]?.type);
-    console.log("Token usage (if available):", JSON.stringify(openaiData.usage || openaiData.output_metadata || {}));
 
-    // Parse response from Responses API
+    // Parse response
     let aiResponse;
     try {
-      // Find the message output (not reasoning)
       const messageOutput = Array.isArray(openaiData.output)
         ? openaiData.output.find((item: any) => item.type === "message")
         : null;
@@ -230,58 +226,41 @@ Respond with a JSON object in this format:
       const messageContent = firstContent?.text ?? firstContent?.output_text ?? null;
 
       if (!messageContent) {
-        console.error("No message content in Responses API output:", JSON.stringify(openaiData));
         throw new Error("No content in OpenAI response");
       }
 
       aiResponse = typeof messageContent === "string" ? JSON.parse(messageContent) : messageContent;
 
-      // Validate required fields
-      if (typeof aiResponse.passed !== "boolean") {
-        throw new Error('Missing or invalid "passed" field');
-      }
-      if (typeof aiResponse.confidence !== "number") {
-        throw new Error('Missing or invalid "confidence" field');
-      }
-      if (typeof aiResponse.feedback !== "string") {
-        throw new Error('Missing or invalid "feedback" field');
-      }
-      if (!Array.isArray(aiResponse.issues)) {
-        aiResponse.issues = [];
-      }
+      if (typeof aiResponse.passed !== "boolean") throw new Error('Invalid "passed" field');
+      if (typeof aiResponse.confidence !== "number") throw new Error('Invalid "confidence" field');
+      if (typeof aiResponse.feedback !== "string") throw new Error('Invalid "feedback" field');
+      if (!Array.isArray(aiResponse.issues)) aiResponse.issues = [];
     } catch (parseError) {
       console.error("Error parsing OpenAI response:", parseError);
       return new Response(
-        JSON.stringify({
-          error: "Failed to parse AI response",
-          details: parseError instanceof Error ? parseError.message : "Unknown parse error",
-          rawResponse: openaiData,
-        }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        JSON.stringify({ error: "Failed to parse AI response", details: parseError instanceof Error ? parseError.message : "Unknown" }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    console.log("AI verification result:", aiResponse);
-
-    // Save reasoning and context to database if taskId provided
+    // Save to database if taskId provided
     if (taskId) {
       const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
       const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-      // Add current verification to history
       const newHistoryEntry = {
         timestamp: new Date().toISOString(),
         commit_sha: commitSha,
-        commit_message: commitData.commit.message,
-        commit_author: commitData.commit.author.name,
-        files_changed: files.length,
+        commit_message: commitData.message,
+        commit_author: commitData.author_name,
+        files_changed: diffs.length,
         changes_diff: changesDescription,
         result: aiResponse,
       };
 
       const updatedHistory = [...verificationHistory, newHistoryEntry];
 
-      const updateResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}`, {
+      await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
@@ -294,12 +273,6 @@ Respond with a JSON object in this format:
           verification_history: updatedHistory,
         }),
       });
-
-      if (!updateResponse.ok) {
-        console.error("Failed to update task with AI data:", await updateResponse.text());
-      } else {
-        console.log(`Updated verification history with ${updatedHistory.length} total attempts`);
-      }
     }
 
     return new Response(
@@ -309,13 +282,13 @@ Respond with a JSON object in this format:
         feedback: aiResponse.feedback,
         issues: aiResponse.issues || [],
         commitInfo: {
-          message: commitData.commit.message,
-          author: commitData.commit.author.name,
-          date: commitData.commit.author.date,
-          filesChanged: files.length,
+          message: commitData.message,
+          author: commitData.author_name,
+          date: commitData.authored_date,
+          filesChanged: diffs.length,
         },
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error) {
     console.error("Error in verify-code-with-ai:", error);

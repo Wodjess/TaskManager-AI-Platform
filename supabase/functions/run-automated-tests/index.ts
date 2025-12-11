@@ -43,7 +43,8 @@ serve(async (req) => {
     const SSH_PASSWORD = Deno.env.get("SSH_PASSWORD");
     const OPENAI_API_KEY = Deno.env.get("OPENAI_KEY");
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    const GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
+    const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
+    const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
 
@@ -318,14 +319,17 @@ serve(async (req) => {
           const repoPath = `${workspace}/repo`;
           await execSSHCommand(`mkdir -p ${repoPath}`);
 
-          // Clone repository
+          // Clone repository from GitLab
           sendMessage("chat", {
             role: "system",
-            content: `🔄 Клонирование репозитория ${repo}...`,
+            content: `🔄 Клонирование репозитория ${repo} из GitLab...`,
           });
-          const cloneUrl = GITHUB_TOKEN
-            ? `https://${GITHUB_TOKEN}@github.com/${repo}.git`
-            : `https://github.com/${repo}.git`;
+          
+          // Build GitLab clone URL with token
+          const gitlabHost = GITLAB_URL.replace('https://', '').replace('http://', '');
+          const cloneUrl = GITLAB_TOKEN
+            ? `https://oauth2:${GITLAB_TOKEN}@${gitlabHost}/${repo}.git`
+            : `${GITLAB_URL}/${repo}.git`;
 
           await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
 
@@ -337,21 +341,23 @@ serve(async (req) => {
           await execSSHCommand(`cd ${repoPath} && git fetch origin ${branch} 2>&1`);
           await execSSHCommand(`cd ${repoPath} && git checkout ${commitSha} 2>&1`);
 
-          // Fetch file contents from GitHub
+          // Fetch file contents from GitLab
           sendMessage("chat", {
             role: "system",
-            content: "📥 Загрузка содержимого файлов из GitHub...",
+            content: "📥 Загрузка содержимого файлов из GitLab...",
           });
-          await saveMessage("system", "📥 Загрузка содержимого файлов из GitHub...");
+          await saveMessage("system", "📥 Загрузка содержимого файлов из GitLab...");
 
+          const encodedRepo = encodeURIComponent(repo);
           const fileContents: Record<string, string> = {};
           for (const file of changedFiles) {
             try {
-              const url = `https://api.github.com/repos/${repo}/contents/${file}?ref=${branch}`;
+              const encodedPath = encodeURIComponent(file);
+              const url = `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${branch}`;
               const response = await fetch(url, {
                 headers: {
-                  Authorization: `token ${GITHUB_TOKEN}`,
-                  Accept: "application/vnd.github.v3+json",
+                  "PRIVATE-TOKEN": GITLAB_TOKEN!,
+                  "Content-Type": "application/json",
                 },
               });
 
