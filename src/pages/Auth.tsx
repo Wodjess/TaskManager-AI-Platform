@@ -43,9 +43,9 @@ const Auth = () => {
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
       <AuthBackground />
-      <Card className="w-full max-w-md backdrop-blur-sm bg-card/80 border-border/50 shadow-2xl shadow-primary/10 animate-fade-in">
+      <Card className="w-full max-w-md backdrop-blur-sm bg-card/80 border-border/50 shadow-2xl animate-fade-in">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
+          <CardTitle className="text-2xl text-foreground">
             Swift Task
           </CardTitle>
           <CardDescription>Войдите в свой аккаунт</CardDescription>
