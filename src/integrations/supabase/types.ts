@@ -369,7 +369,7 @@ export type Database = {
           bonus_percentage: number | null
           created_at: string
           full_name: string | null
-          github_username: string | null
+          gitlab_username: string | null
           id: string
           penalty_percentage: number | null
           safety_score: number | null
@@ -384,7 +384,7 @@ export type Database = {
           bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
-          github_username?: string | null
+          gitlab_username?: string | null
           id?: string
           penalty_percentage?: number | null
           safety_score?: number | null
@@ -399,7 +399,7 @@ export type Database = {
           bonus_percentage?: number | null
           created_at?: string
           full_name?: string | null
-          github_username?: string | null
+          gitlab_username?: string | null
           id?: string
           penalty_percentage?: number | null
           safety_score?: number | null

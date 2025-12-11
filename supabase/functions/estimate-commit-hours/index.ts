@@ -408,7 +408,7 @@ serve(async (req) => {
     // Get users with auto_time_enabled
     let query = supabase
       .from("profiles")
-      .select("user_id, username, full_name, github_username")
+      .select("user_id, username, full_name, gitlab_username")
       .eq("auto_time_enabled", true)
       .not("username", "is", null);
 
@@ -458,8 +458,12 @@ serve(async (req) => {
           continue;
         }
 
-        // Use github_username if available, otherwise use username
-        const gitlabUsername = user.github_username || user.username;
+        // Use gitlab_username if available, otherwise use username
+        // Remove @ prefix if present for API calls
+        let gitlabUsername = user.gitlab_username || user.username;
+        if (gitlabUsername && gitlabUsername.startsWith('@')) {
+          gitlabUsername = gitlabUsername.slice(1);
+        }
         
         // Collect commits
         const commits = await collectUserCommits(gitlabUsername, targetDate, GITLAB_TOKEN, GITLAB_URL);
