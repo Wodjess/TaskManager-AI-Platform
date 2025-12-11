@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { AuthBackground } from '@/components/AuthBackground';
+
 const Auth = () => {
   const {
     user,
@@ -38,10 +40,14 @@ const Auth = () => {
     await signUp(email, password, username, fullName);
     setIsLoading(false);
   };
-  return <div className="min-h-screen flex items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
+  return (
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+      <AuthBackground />
+      <Card className="w-full max-w-md backdrop-blur-sm bg-card/80 border-border/50 shadow-2xl shadow-primary/10 animate-fade-in">
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl">Swift Task</CardTitle>
+          <CardTitle className="text-2xl bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent">
+            Swift Task
+          </CardTitle>
           <CardDescription>Войдите в свой аккаунт</CardDescription>
         </CardHeader>
         <CardContent>
@@ -93,6 +99,7 @@ const Auth = () => {
           </Tabs>
         </CardContent>
       </Card>
-    </div>;
+    </div>
+  );
 };
 export default Auth;
