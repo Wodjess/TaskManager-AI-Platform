@@ -13,7 +13,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-
 interface Profile {
   user_id: string;
   username: string | null;
@@ -21,7 +20,6 @@ interface Profile {
   gitlab_username: string | null;
   auto_time_enabled: boolean;
 }
-
 interface EstimationResult {
   userId: string;
   username: string;
@@ -32,7 +30,6 @@ interface EstimationResult {
   error?: string;
   reason?: string;
 }
-
 export function AutoTimeTab() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,137 +38,123 @@ export function AutoTimeTab() {
   const [results, setResults] = useState<EstimationResult[]>([]);
   const [editingGitlab, setEditingGitlab] = useState<string | null>(null);
   const [gitlabValue, setGitlabValue] = useState("");
-  const { toast } = useToast();
-
+  const {
+    toast
+  } = useToast();
   useEffect(() => {
     fetchProfiles();
   }, []);
-
   const fetchProfiles = async () => {
     try {
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("user_id, username, full_name, gitlab_username, auto_time_enabled")
-        .order("full_name");
-
+      const {
+        data,
+        error
+      } = await supabase.from("profiles").select("user_id, username, full_name, gitlab_username, auto_time_enabled").order("full_name");
       if (error) throw error;
-      
+
       // Type assertion since the new columns might not be in generated types yet
-      setProfiles((data as unknown as Profile[]) || []);
+      setProfiles(data as unknown as Profile[] || []);
     } catch (error) {
       console.error("Error fetching profiles:", error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось загрузить список сотрудников",
+        description: "Не удалось загрузить список сотрудников"
       });
     } finally {
       setLoading(false);
     }
   };
-
   const toggleAutoTime = async (userId: string, enabled: boolean) => {
     try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ auto_time_enabled: enabled } as any)
-        .eq("user_id", userId);
-
+      const {
+        error
+      } = await supabase.from("profiles").update({
+        auto_time_enabled: enabled
+      } as any).eq("user_id", userId);
       if (error) throw error;
-
-      setProfiles(prev =>
-        prev.map(p =>
-          p.user_id === userId ? { ...p, auto_time_enabled: enabled } : p
-        )
-      );
-
+      setProfiles(prev => prev.map(p => p.user_id === userId ? {
+        ...p,
+        auto_time_enabled: enabled
+      } : p));
       toast({
-        title: enabled ? "Авто Время включено" : "Авто Время выключено",
+        title: enabled ? "Авто Время включено" : "Авто Время выключено"
       });
     } catch (error) {
       console.error("Error toggling auto time:", error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось изменить настройку",
+        description: "Не удалось изменить настройку"
       });
     }
   };
-
   const startEditingGitlab = (profile: Profile) => {
     setEditingGitlab(profile.user_id);
     setGitlabValue(profile.gitlab_username || "");
   };
-
   const saveGitlabUsername = async (userId: string) => {
     try {
       const formattedValue = gitlabValue.trim() || null;
-      
-      const { error } = await supabase
-        .from("profiles")
-        .update({ gitlab_username: formattedValue } as any)
-        .eq("user_id", userId);
-
+      const {
+        error
+      } = await supabase.from("profiles").update({
+        gitlab_username: formattedValue
+      } as any).eq("user_id", userId);
       if (error) throw error;
-
-      setProfiles(prev =>
-        prev.map(p =>
-          p.user_id === userId ? { ...p, gitlab_username: formattedValue } : p
-        )
-      );
-
+      setProfiles(prev => prev.map(p => p.user_id === userId ? {
+        ...p,
+        gitlab_username: formattedValue
+      } : p));
       toast({
-        title: "GitLab Username сохранён",
+        title: "GitLab Username сохранён"
       });
     } catch (error) {
       console.error("Error saving gitlab username:", error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось сохранить GitLab Username",
+        description: "Не удалось сохранить GitLab Username"
       });
     } finally {
       setEditingGitlab(null);
     }
   };
-
   const runEstimation = async (force = false) => {
     setRunning(true);
     setResults([]);
-
     try {
-      const { data, error } = await supabase.functions.invoke("estimate-commit-hours", {
-        body: { date: selectedDate, force },
+      const {
+        data,
+        error
+      } = await supabase.functions.invoke("estimate-commit-hours", {
+        body: {
+          date: selectedDate,
+          force
+        }
       });
-
       if (error) throw error;
-
       if (data.results) {
         setResults(data.results);
       }
-
       const successCount = data.results?.filter((r: EstimationResult) => r.status === "success").length || 0;
-      
       toast({
         title: "Оценка завершена",
-        description: `Обработано: ${successCount} сотрудников`,
+        description: `Обработано: ${successCount} сотрудников`
       });
     } catch (error) {
       console.error("Error running estimation:", error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: error instanceof Error ? error.message : "Не удалось запустить оценку",
+        description: error instanceof Error ? error.message : "Не удалось запустить оценку"
       });
     } finally {
       setRunning(false);
     }
   };
-
   const enabledCount = profiles.filter(p => p.auto_time_enabled && p.gitlab_username).length;
-
-  return (
-    <div className="space-y-6">
+  return <div className="space-y-6">
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -188,32 +171,23 @@ export function AutoTimeTab() {
               <PopoverTrigger asChild>
                 <Button variant="outline" className={cn("w-[240px] justify-start text-left font-normal", !selectedDate && "text-muted-foreground")}>
                   <CalendarIcon className="mr-2 h-4 w-4" />
-                  {selectedDate ? format(new Date(selectedDate), "dd MMMM yyyy", { locale: ru }) : <span>Выберите дату</span>}
+                  {selectedDate ? format(new Date(selectedDate), "dd MMMM yyyy", {
+                  locale: ru
+                }) : <span>Выберите дату</span>}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar
-                  mode="single"
-                  selected={new Date(selectedDate)}
-                  onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))}
-                  disabled={date => date > new Date()}
-                  initialFocus
-                  className="pointer-events-auto"
-                />
+                <Calendar mode="single" selected={new Date(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus className="pointer-events-auto" />
               </PopoverContent>
             </Popover>
             <Button onClick={() => runEstimation(false)} disabled={running || enabledCount === 0}>
-              {running ? (
-                <>
+              {running ? <>
                   <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
                   Анализ...
-                </>
-              ) : (
-                <>
+                </> : <>
                   <Play className="mr-2 h-4 w-4" />
                   Запустить
-                </>
-              )}
+                </>}
             </Button>
             <Button variant="outline" onClick={() => runEstimation(true)} disabled={running || enabledCount === 0}>
               <RefreshCw className="mr-2 h-4 w-4" />
@@ -225,9 +199,11 @@ export function AutoTimeTab() {
           </div>
 
           <div className="text-sm text-muted-foreground space-y-1">
-            <p>• Cron: Каждый день в 23:00</p>
-            <p>• Модель: GPT-5.1-Codex-Max</p>
-            <p>• Расширения: .sh, .py, .cs, .js, .jsx (без лимита) + .ts, .tsx, .json и др. (до 100 строк)</p>
+            <p>Эта функция анализирует все коммиты от пользователей, которые вы выбрали</p>
+            <p>
+          </p>
+            <p>
+          </p>
           </div>
         </CardContent>
       </Card>
@@ -240,12 +216,9 @@ export function AutoTimeTab() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {loading ? (
-            <div className="flex justify-center p-8">
+          {loading ? <div className="flex justify-center p-8">
               <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <Table>
+            </div> : <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Сотрудник</TableHead>
@@ -254,8 +227,7 @@ export function AutoTimeTab() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {profiles.map(profile => (
-                  <TableRow key={profile.user_id}>
+                {profiles.map(profile => <TableRow key={profile.user_id}>
                     <TableCell>
                       <div>
                         <div className="font-medium">{profile.full_name || "—"}</div>
@@ -263,55 +235,35 @@ export function AutoTimeTab() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      {editingGitlab === profile.user_id ? (
-                        <div className="flex items-center gap-2">
-                          <Input
-                            value={gitlabValue}
-                            onChange={e => setGitlabValue(e.target.value)}
-                            placeholder="@Username"
-                            className="w-32 h-8"
-                            onKeyDown={e => {
-                              if (e.key === "Enter") saveGitlabUsername(profile.user_id);
-                              if (e.key === "Escape") setEditingGitlab(null);
-                            }}
-                            autoFocus
-                          />
+                      {editingGitlab === profile.user_id ? <div className="flex items-center gap-2">
+                          <Input value={gitlabValue} onChange={e => setGitlabValue(e.target.value)} placeholder="@Username" className="w-32 h-8" onKeyDown={e => {
+                    if (e.key === "Enter") saveGitlabUsername(profile.user_id);
+                    if (e.key === "Escape") setEditingGitlab(null);
+                  }} autoFocus />
                           <Button size="sm" variant="ghost" onClick={() => saveGitlabUsername(profile.user_id)}>
                             ✓
                           </Button>
                           <Button size="sm" variant="ghost" onClick={() => setEditingGitlab(null)}>
                             ✕
                           </Button>
-                        </div>
-                      ) : (
-                        <span
-                          className="text-muted-foreground cursor-pointer hover:text-foreground"
-                          onClick={() => startEditingGitlab(profile)}
-                          title="Нажмите для редактирования"
-                        >
+                        </div> : <span className="text-muted-foreground cursor-pointer hover:text-foreground" onClick={() => startEditingGitlab(profile)} title="Нажмите для редактирования">
                           {profile.gitlab_username || "— (нажмите для ввода)"}
-                        </span>
-                      )}
+                        </span>}
                     </TableCell>
                     <TableCell className="text-center">
-                      <Switch
-                        checked={profile.auto_time_enabled}
-                        onCheckedChange={checked => toggleAutoTime(profile.user_id, checked)}
-                        disabled={!profile.gitlab_username}
-                      />
+                      <Switch checked={profile.auto_time_enabled} onCheckedChange={checked => toggleAutoTime(profile.user_id, checked)} disabled={!profile.gitlab_username} />
                     </TableCell>
-                  </TableRow>
-                ))}
+                  </TableRow>)}
               </TableBody>
-            </Table>
-          )}
+            </Table>}
         </CardContent>
       </Card>
 
-      {results.length > 0 && (
-        <Card>
+      {results.length > 0 && <Card>
           <CardHeader>
-            <CardTitle>Результаты оценки за {format(new Date(selectedDate), "dd MMMM yyyy", { locale: ru })}</CardTitle>
+            <CardTitle>Результаты оценки за {format(new Date(selectedDate), "dd MMMM yyyy", {
+            locale: ru
+          })}</CardTitle>
           </CardHeader>
           <CardContent>
             <Table>
@@ -325,19 +277,10 @@ export function AutoTimeTab() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {results.map(result => (
-                  <TableRow key={result.userId}>
+                {results.map(result => <TableRow key={result.userId}>
                     <TableCell className="font-medium">{result.username}</TableCell>
                     <TableCell>
-                      <span
-                        className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
-                          result.status === "success"
-                            ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400"
-                            : result.status === "skipped"
-                            ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400"
-                            : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"
-                        }`}
-                      >
+                      <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${result.status === "success" ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400" : result.status === "skipped" ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400" : "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400"}`}>
                         {result.status === "success" ? "Успешно" : result.status === "skipped" ? "Пропущен" : "Ошибка"}
                       </span>
                     </TableCell>
@@ -346,13 +289,10 @@ export function AutoTimeTab() {
                     <TableCell className="max-w-xs truncate">
                       {result.reasoning || result.reason || result.error || "—"}
                     </TableCell>
-                  </TableRow>
-                ))}
+                  </TableRow>)}
               </TableBody>
             </Table>
           </CardContent>
-        </Card>
-      )}
-    </div>
-  );
+        </Card>}
+    </div>;
 }
