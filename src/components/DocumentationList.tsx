@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Search, FileText, Folder, ChevronRight, ChevronDown } from 'lucide-react';
@@ -21,7 +21,12 @@ interface DocumentationListProps {
   onFileSelect?: (file: DocumentFile) => void;
 }
 
-export function DocumentationList({ onFileSelect }: DocumentationListProps) {
+export interface DocumentationListRef {
+  refresh: () => Promise<void>;
+}
+
+export const DocumentationList = forwardRef<DocumentationListRef, DocumentationListProps>(
+  ({ onFileSelect }, ref) => {
   const [documents, setDocuments] = useState<DocumentFile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -30,6 +35,10 @@ export function DocumentationList({ onFileSelect }: DocumentationListProps) {
   useEffect(() => {
     fetchDocuments();
   }, []);
+
+  useImperativeHandle(ref, () => ({
+    refresh: fetchDocuments
+  }));
 
   const fetchDocuments = async () => {
     try {
@@ -197,4 +206,6 @@ export function DocumentationList({ onFileSelect }: DocumentationListProps) {
       </ScrollArea>
     </div>
   );
-}
+});
+
+DocumentationList.displayName = 'DocumentationList';
