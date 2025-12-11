@@ -75,7 +75,7 @@ serve(async (req) => {
     // Get all users from profiles
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('username, full_name, github_username');
+      .select('username, full_name, gitlab_username');
 
     if (profilesError) throw profilesError;
 
@@ -104,7 +104,7 @@ serve(async (req) => {
     // Log profiles for debugging
     console.log('=== PROFILES FOR MATCHING ===');
     for (const profile of profiles) {
-      console.log(`Profile: username="${profile.username}", full_name="${profile.full_name}", github_username="${profile.github_username}"`);
+      console.log(`Profile: username="${profile.username}", full_name="${profile.full_name}", gitlab_username="${profile.gitlab_username}"`);
     }
 
     // Collect all commits from all repos and branches
@@ -256,10 +256,13 @@ serve(async (req) => {
           console.log(`  -> Matched by username: ${p.username}`);
           return true;
         }
-        // 2. Exact github_username match
-        if (p.github_username && normalize(p.github_username) === normalize(authorName)) {
-          console.log(`  -> Matched by github_username: ${p.github_username}`);
-          return true;
+        // 2. Exact gitlab_username match (format: @Username)
+        if (p.gitlab_username) {
+          const gitlabUser = p.gitlab_username.startsWith('@') ? p.gitlab_username.slice(1) : p.gitlab_username;
+          if (normalize(gitlabUser) === normalize(authorName)) {
+            console.log(`  -> Matched by gitlab_username: ${p.gitlab_username}`);
+            return true;
+          }
         }
         // 3. Full name match (partial allowed)
         if (matchesName(authorName, p.full_name)) {
@@ -271,10 +274,13 @@ serve(async (req) => {
           console.log(`  -> Matched by login to username: ${p.username}`);
           return true;
         }
-        // 5. Author login matches github_username
-        if (authorLogin && p.github_username && normalize(p.github_username) === normalize(authorLogin)) {
-          console.log(`  -> Matched by login to github_username: ${p.github_username}`);
-          return true;
+        // 5. Author login matches gitlab_username
+        if (authorLogin && p.gitlab_username) {
+          const gitlabUser = p.gitlab_username.startsWith('@') ? p.gitlab_username.slice(1) : p.gitlab_username;
+          if (normalize(gitlabUser) === normalize(authorLogin)) {
+            console.log(`  -> Matched by login to gitlab_username: ${p.gitlab_username}`);
+            return true;
+          }
         }
         return false;
       });
