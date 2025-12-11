@@ -73,6 +73,7 @@ export const AIWriterTab = () => {
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isLoading, setIsLoading] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
+  const [isFullScanRunning, setIsFullScanRunning] = useState(false);
   const [jobStatus, setJobStatus] = useState<JobStatus>({ isRunning: false });
   const [selectedLog, setSelectedLog] = useState<DocumentationUpdate | null>(null);
   const [currentJobId, setCurrentJobId] = useState<string | null>(null);
@@ -356,6 +357,54 @@ export const AIWriterTab = () => {
       setIsCancelling(false);
     }
   };
+
+  const handleFullProjectScan = async () => {
+    setIsFullScanRunning(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Не авторизован");
+
+      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/full-project-documentation`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({})
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to start full project scan");
+      }
+
+      const result = await response.json();
+      if (result.job_id) {
+        setCurrentJobId(result.job_id);
+        fetchQueueItems(result.job_id);
+      }
+
+      toast({
+        title: "Полное сканирование запущено",
+        description: "Анализируются все файлы всех репозиториев. Это может занять несколько часов."
+      });
+
+      setTimeout(() => {
+        checkJobStatus();
+        fetchUpdates();
+      }, 1000);
+    } catch (error) {
+      console.error("Error starting full scan:", error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error instanceof Error ? error.message : "Не удалось запустить полное сканирование"
+      });
+    } finally {
+      setIsFullScanRunning(false);
+    }
+  };
+
   const progressPercent = jobStatus.total && jobStatus.progress !== undefined ? Math.round(jobStatus.progress / jobStatus.total * 100) : 0;
   const pendingInQueue = queueItems.filter(q => q.status === "pending").length;
   const processingInQueue = queueItems.filter(q => q.status === "processing").length;
@@ -584,9 +633,19 @@ export const AIWriterTab = () => {
               </SelectContent>
             </Select>
 
-            <Button onClick={handleRunUpdate} disabled={isRunning || jobStatus.isRunning}>
+            <Button onClick={handleRunUpdate} disabled={isRunning || jobStatus.isRunning || isFullScanRunning}>
               {isRunning || jobStatus.isRunning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
               Запустить
+            </Button>
+
+            <Button 
+              variant="destructive" 
+              onClick={handleFullProjectScan} 
+              disabled={isRunning || jobStatus.isRunning || isFullScanRunning}
+              className="bg-red-600 hover:bg-red-700"
+            >
+              {isFullScanRunning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Zap className="w-4 h-4 mr-2" />}
+              Сделать документацию всего проекта
             </Button>
 
             {jobStatus.isRunning && <Button variant="destructive" onClick={handleCancelJob} disabled={isCancelling}>

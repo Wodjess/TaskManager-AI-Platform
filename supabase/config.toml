@@ -63,3 +63,6 @@ verify_jwt = false
 
 [functions.estimate-commit-hours]
 verify_jwt = false
+
+[functions.full-project-documentation]
+verify_jwt = true
