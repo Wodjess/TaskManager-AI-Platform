@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState, useRef } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
-import { LogOut, User, ListTodo, TrendingUp, MessageSquare } from 'lucide-react';
+import { LogOut, User, ListTodo, TrendingUp, MessageSquare, GitBranch } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import VoiceCall from '@/components/VoiceCall';
@@ -158,6 +158,15 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
                   <MessageSquare className="w-4 h-4" />
                   Методичка
                 </NavLink>
+                <a
+                  href="https://git.swifttask.ru/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 px-4 py-2 rounded-md transition-all border-2 border-transparent text-muted-foreground hover:border-muted hover:text-foreground"
+                >
+                  <GitBranch className="w-4 h-4" />
+                  Git
+                </a>
               </nav>
             </div>
 
