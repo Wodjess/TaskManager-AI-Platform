@@ -100,7 +100,8 @@ async function getProjects(gitlabToken: string, gitlabUrl: string): Promise<any[
   let page = 1;
 
   while (true) {
-    const response = await fetchWithRetry(`${gitlabUrl}/api/v4/projects?membership=true&per_page=100&page=${page}`, {
+    // min_access_level=10 = Guest level, gets all accessible projects
+    const response = await fetchWithRetry(`${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=100&page=${page}`, {
       headers: {
         "PRIVATE-TOKEN": gitlabToken,
         "Content-Type": "application/json",
@@ -119,6 +120,7 @@ async function getProjects(gitlabToken: string, gitlabUrl: string): Promise<any[
     page++;
   }
 
+  console.log(`Fetched ${projects.length} projects from GitLab`);
   return projects;
 }
 
@@ -176,7 +178,10 @@ async function collectUserCommits(gitlabUsername: string, date: string, gitlabTo
   const projects = await getProjects(gitlabToken, gitlabUrl);
   const seenShas = new Set<string>();
 
-  console.log(`Collecting commits for ${gitlabUsername} on ${date} from ${projects.length} projects`);
+  console.log(`Collecting commits for GitLab user "${gitlabUsername}" on ${date} from ${projects.length} projects`);
+
+  // Normalize for comparison
+  const normalizedTarget = gitlabUsername.toLowerCase().trim();
 
   for (const project of projects) {
     const branches = await getProjectBranches(project.id, gitlabToken, gitlabUrl);
@@ -185,13 +190,24 @@ async function collectUserCommits(gitlabUsername: string, date: string, gitlabTo
       const branchCommits = await getCommitsForDate(project.id, branch, date, gitlabToken, gitlabUrl);
 
       for (const commit of branchCommits) {
-        // Filter by author
-        const authorName = commit.author_name || "";
-        if (authorName.toLowerCase() !== gitlabUsername.toLowerCase()) continue;
+        // Filter by author with flexible matching
+        const authorName = (commit.author_name || "").toLowerCase().trim();
+        const authorEmail = (commit.author_email || "").toLowerCase().trim();
+        
+        // Match by author_name or email prefix (before @)
+        const emailPrefix = authorEmail.split('@')[0];
+        const isMatch = authorName === normalizedTarget || 
+                       emailPrefix === normalizedTarget ||
+                       authorName.includes(normalizedTarget) ||
+                       normalizedTarget.includes(authorName);
+        
+        if (!isMatch) continue;
 
         // Skip duplicates
         if (seenShas.has(commit.id)) continue;
         seenShas.add(commit.id);
+        
+        console.log(`Found commit by ${commit.author_name} (${commit.author_email}) in ${project.name}/${branch}`);
 
         // Get commit diff
         const diffs = await getCommitDiff(project.id, commit.id, gitlabToken, gitlabUrl);

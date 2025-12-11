@@ -24,9 +24,9 @@ serve(async (req) => {
 
     console.log('Fetching projects from GitLab...');
 
-    // Fetch all projects accessible to the user
+    // Fetch all accessible projects (min_access_level=10 = Guest level)
     const response = await fetch(
-      `${GITLAB_URL}/api/v4/projects?membership=true&per_page=100&order_by=last_activity_at`,
+      `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
       {
         headers: {
           'PRIVATE-TOKEN': GITLAB_TOKEN,
