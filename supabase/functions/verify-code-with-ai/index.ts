@@ -60,15 +60,12 @@ serve(async (req) => {
     }
 
     // Fetch commit details from GitLab
-    const commitResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
-      {
-        headers: {
-          "PRIVATE-TOKEN": GITLAB_TOKEN,
-          "Content-Type": "application/json",
-        },
-      }
-    );
+    const commitResponse = await fetch(`${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`, {
+      headers: {
+        "PRIVATE-TOKEN": GITLAB_TOKEN,
+        "Content-Type": "application/json",
+      },
+    });
 
     if (!commitResponse.ok) {
       console.error("GitLab API error:", commitResponse.status);
@@ -88,7 +85,7 @@ serve(async (req) => {
           "PRIVATE-TOKEN": GITLAB_TOKEN,
           "Content-Type": "application/json",
         },
-      }
+      },
     );
 
     if (!diffResponse.ok) {
@@ -117,7 +114,7 @@ serve(async (req) => {
                 "PRIVATE-TOKEN": GITLAB_TOKEN,
                 "Content-Type": "application/json",
               },
-            }
+            },
           );
 
           if (!contentResponse.ok) {
@@ -126,26 +123,26 @@ serve(async (req) => {
 
           const fileData = await contentResponse.json();
           // UTF-8 safe base64 decoding
-          let content = '';
+          let content = "";
           try {
-            const binary = atob(fileData.content.replace(/\n/g, ''));
+            const binary = atob(fileData.content.replace(/\n/g, ""));
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) {
               bytes[i] = binary.charCodeAt(i);
             }
-            content = new TextDecoder('utf-8').decode(bytes);
+            content = new TextDecoder("utf-8").decode(bytes);
           } catch (e) {
             console.error(`Base64 decode error for ${filename}:`, e);
-            content = '';
+            content = "";
           }
-          const additions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0;
-          const deletions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0;
+          const additions = diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("+")).length : 0;
+          const deletions = diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("-")).length : 0;
 
           return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nChanges: +${additions} -${deletions}\n\nFull file content:\n${content}`;
         } catch (error) {
           return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nError: ${error instanceof Error ? error.message : "Unknown"}\n`;
         }
-      })
+      }),
     );
 
     const changesDescription = fileContents.join("\n\n---\n\n");
@@ -182,16 +179,15 @@ ${changesDescription}
 
 Analyze if the code properly implements the task. Consider:
 1. Does the code address the task requirements?
-2. Is the implementation correct and complete?
-3. Does the commit message relate to the task?
-4. IMPORTANT: Consider all previous verification attempts.
+2. Is the implementation complete?
+3. IMPORTANT: Consider all previous verification attempts.
 
 Respond with JSON:
 {
   "passed": true/false,
   "confidence": 0-100,
-  "feedback": "detailed explanation",
-  "issues": ["list of issues or empty array"]
+  "feedback": "short explanation",
+  "issues": ["list of the most important issues or empty array"]
 }`;
 
     console.log("Sending verification request to OpenAI...");
@@ -204,8 +200,8 @@ Respond with JSON:
       },
       body: JSON.stringify({
         model: "gpt-5.1-codex-max",
-        max_output_tokens: 80000,
-        reasoning: { effort: "high" },
+        max_output_tokens: 10100,
+        reasoning: { effort: "low" },
         input: [
           {
             role: "system",
@@ -250,8 +246,11 @@ Respond with JSON:
     } catch (parseError) {
       console.error("Error parsing OpenAI response:", parseError);
       return new Response(
-        JSON.stringify({ error: "Failed to parse AI response", details: parseError instanceof Error ? parseError.message : "Unknown" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({
+          error: "Failed to parse AI response",
+          details: parseError instanceof Error ? parseError.message : "Unknown",
+        }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
@@ -300,7 +299,7 @@ Respond with JSON:
           filesChanged: diffs.length,
         },
       }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (error) {
     console.error("Error in verify-code-with-ai:", error);
