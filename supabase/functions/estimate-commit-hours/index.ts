@@ -7,12 +7,20 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const ACTION_KEY = "commit_hours_estimation";
+
 // Primary extensions - no line limit
 const PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx"];
 // Secondary extensions - 100 line limit
 const SECONDARY_EXTENSIONS = [".ts", ".tsx", ".json", ".yaml", ".yml", ".md", ".sql", ".html", ".css", ".scss"];
 const ALL_EXTENSIONS = [...PRIMARY_EXTENSIONS, ...SECONDARY_EXTENSIONS];
 const MAX_LINES_SECONDARY = 100;
+
+interface ModelSettings {
+  model_name: string;
+  api_provider: string;
+  api_endpoint: string;
+}
 
 interface CommitFile {
   filename: string;
@@ -51,6 +59,39 @@ interface UserCommits {
     firstCommit: string | null;
     lastCommit: string | null;
   };
+}
+
+async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
+  try {
+    const { data, error } = await supabase
+      .from("ai_model_settings")
+      .select("model_name, api_provider, api_endpoint")
+      .eq("action_key", ACTION_KEY)
+      .single();
+    if (error || !data) return null;
+    return data;
+  } catch (e) {
+    console.error("Failed to fetch model settings:", e);
+    return null;
+  }
+}
+
+async function logTokenUsage(
+  supabase: any,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+) {
+  try {
+    await supabase.from("token_usage_logs").insert({
+      action_key: ACTION_KEY,
+      model_name: modelName,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    });
+  } catch (e) {
+    console.error("Failed to log token usage:", e);
+  }
 }
 
 function truncatePatch(patch: string | undefined, filename: string): string {
@@ -264,7 +305,11 @@ async function collectUserCommits(gitlabUsername: string, date: string, gitlabTo
 
 async function estimateHoursWithAI(
   userCommits: UserCommits,
+  apiProvider: string,
+  modelName: string,
   openaiKey: string,
+  deepseekKey: string,
+  supabase: any,
 ): Promise<{ hours: number; reasoning: string }> {
   if (userCommits.commits.length === 0) {
     return { hours: 0, reasoning: "Нет коммитов за этот день" };
@@ -317,51 +362,149 @@ ${c.files
   "reasoning": "<краткое объяснение оценки на русском>"
 }`;
 
-  console.log(`Sending to GPT-5.1-Codex-Max for ${userCommits.gitlabUsername}`);
+  const systemPrompt = "Ты эксперт по оценке времени разработки программного обеспечения. Анализируй код и коммиты, чтобы точно оценить затраченное время. Всегда отвечай валидным JSON.";
 
-  const response = await fetch("https://api.openai.com/v1/responses", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openaiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "gpt-5.1-codex-max",
-      input: [
-        {
-          role: "system",
-          content:
-            "Ты эксперт по оценке времени разработки программного обеспечения. Анализируй код и коммиты, чтобы точно оценить затраченное время. Всегда отвечай валидным JSON.",
-        },
-        { role: "user", content: prompt },
-      ],
-      reasoning: { effort: "high" },
-      max_output_tokens: 22500,
-      text: { format: { type: "json_object" } },
-    }),
-  });
+  console.log(`Sending to ${apiProvider}/${modelName} for ${userCommits.gitlabUsername}`);
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error(`OpenAI API error: ${response.status} - ${errorText}`);
-    throw new Error(`OpenAI API error: ${response.status}`);
-  }
-
-  const data = await response.json();
-  console.log("OpenAI response:", JSON.stringify(data));
-
-  // Extract message from output array
-  const messageOutput = data.output?.find((o: any) => o.type === "message");
-  const content = messageOutput?.content?.[0]?.text || "{}";
+  let hours = 0;
+  let reasoning = "Не удалось получить объяснение";
+  let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
   try {
-    const parsed = JSON.parse(content);
-    return {
-      hours: parsed.estimated_hours || 0,
-      reasoning: parsed.reasoning || "Не удалось получить объяснение",
-    };
+    if (apiProvider === "deepseek") {
+      // DeepSeek API
+      const response = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${deepseekKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: modelName,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0,
+          response_format: { type: "json_object" },
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`DeepSeek API error: ${response.status} - ${errorText}`);
+        throw new Error(`DeepSeek API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      const content = data.choices?.[0]?.message?.content || "{}";
+
+      const parsed = JSON.parse(content);
+      hours = parsed.estimated_hours || 0;
+      reasoning = parsed.reasoning || "Не удалось получить объяснение";
+
+      if (data.usage) {
+        tokenUsage = {
+          prompt_tokens: data.usage.prompt_tokens || 0,
+          completion_tokens: data.usage.completion_tokens || 0,
+          total_tokens: data.usage.total_tokens || 0,
+        };
+      }
+    } else {
+      // OpenAI API
+      if (modelName === "gpt-5.1-codex-max") {
+        // Use Responses API for codex
+        const response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openaiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "gpt-5.1-codex-max",
+            input: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+            reasoning: { effort: "high" },
+            max_output_tokens: 22500,
+            text: { format: { type: "json_object" } },
+          }),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error(`OpenAI API error: ${response.status} - ${errorText}`);
+          throw new Error(`OpenAI API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        console.log("OpenAI response:", JSON.stringify(data));
+
+        // Extract message from output array
+        const messageOutput = data.output?.find((o: any) => o.type === "message");
+        const content = messageOutput?.content?.[0]?.text || "{}";
+
+        const parsed = JSON.parse(content);
+        hours = parsed.estimated_hours || 0;
+        reasoning = parsed.reasoning || "Не удалось получить объяснение";
+
+        if (data.usage) {
+          tokenUsage = {
+            prompt_tokens: data.usage.input_tokens || 0,
+            completion_tokens: data.usage.output_tokens || 0,
+            total_tokens: (data.usage.input_tokens || 0) + (data.usage.output_tokens || 0),
+          };
+        }
+      } else {
+        // Use Chat Completions API for gpt-5-mini
+        const response = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${openaiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: modelName,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+            max_completion_tokens: 22500,
+            response_format: { type: "json_object" },
+          }),
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error(`OpenAI API error: ${response.status} - ${errorText}`);
+          throw new Error(`OpenAI API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        console.log("OpenAI response:", JSON.stringify(data));
+
+        const content = data.choices?.[0]?.message?.content || "{}";
+        const parsed = JSON.parse(content);
+        hours = parsed.estimated_hours || 0;
+        reasoning = parsed.reasoning || "Не удалось получить объяснение";
+
+        if (data.usage) {
+          tokenUsage = {
+            prompt_tokens: data.usage.prompt_tokens || 0,
+            completion_tokens: data.usage.completion_tokens || 0,
+            total_tokens: data.usage.total_tokens || 0,
+          };
+        }
+      }
+    }
+
+    // Log token usage
+    await logTokenUsage(supabase, modelName, tokenUsage);
+
+    return { hours, reasoning };
   } catch (e) {
-    console.error("Failed to parse AI response:", content);
+    console.error("Failed to parse AI response:", e);
     return { hours: 0, reasoning: "Ошибка парсинга ответа AI" };
   }
 }
@@ -391,14 +534,25 @@ serve(async (req) => {
     const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
     const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
     const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
+    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
     if (!GITLAB_TOKEN) throw new Error("GITLAB_TOKEN not configured");
-    if (!OPENAI_KEY) throw new Error("OPENAI_KEY not configured");
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error("Supabase credentials not configured");
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get model settings
+    const modelSettings = await getModelSettings(supabase);
+    const apiProvider = modelSettings?.api_provider || "openai";
+    const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
+
+    console.log(`Using provider: ${apiProvider}, model: ${modelName}`);
+
+    // Check for required API key
+    if (apiProvider === "openai" && !OPENAI_KEY) throw new Error("OPENAI_KEY not configured");
+    if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) throw new Error("DEEPSEEK_API_KEY not configured");
 
     const { date, userId, force } = await req.json();
     const targetDate = date || new Date().toISOString().split("T")[0];
@@ -500,7 +654,14 @@ serve(async (req) => {
         };
 
         // Estimate hours with AI
-        const { hours, reasoning } = await estimateHoursWithAI(userCommits, OPENAI_KEY);
+        const { hours, reasoning } = await estimateHoursWithAI(
+          userCommits,
+          apiProvider,
+          modelName,
+          OPENAI_KEY || "",
+          DEEPSEEK_API_KEY || "",
+          supabase,
+        );
 
         console.log(`Estimated ${hours} hours for ${user.username}: ${reasoning}`);
 
