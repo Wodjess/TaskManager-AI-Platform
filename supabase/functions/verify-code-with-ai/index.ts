@@ -6,6 +6,61 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const ACTION_KEY = "code_verification";
+
+interface ModelSettings {
+  model_name: string;
+  api_provider: string;
+  api_endpoint: string;
+}
+
+async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+  try {
+    const response = await fetch(
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
+      {
+        headers: {
+          Authorization: `Bearer ${supabaseKey}`,
+          apikey: supabaseKey,
+        },
+      }
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data[0] || null;
+  } catch (e) {
+    console.error("Failed to fetch model settings:", e);
+    return null;
+  }
+}
+
+async function logTokenUsage(
+  supabaseUrl: string,
+  supabaseKey: string,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+) {
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${supabaseKey}`,
+        apikey: supabaseKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action_key: ACTION_KEY,
+        model_name: modelName,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+      }),
+    });
+  } catch (e) {
+    console.error("Failed to log token usage:", e);
+  }
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -24,10 +79,34 @@ serve(async (req) => {
     const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
     const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
     const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
+    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
+    const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
-    if (!GITLAB_TOKEN || !OPENAI_KEY) {
-      console.error("Missing required environment variables");
+    if (!GITLAB_TOKEN) {
+      console.error("Missing GITLAB_TOKEN");
       return new Response(JSON.stringify({ error: "Server configuration error" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Get model settings from database
+    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const apiProvider = modelSettings?.api_provider || "openai";
+    const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
+
+    console.log(`Using provider: ${apiProvider}, model: ${modelName}`);
+
+    // Check for required API key
+    if (apiProvider === "openai" && !OPENAI_KEY) {
+      return new Response(JSON.stringify({ error: "OPENAI_KEY not configured" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) {
+      return new Response(JSON.stringify({ error: "DEEPSEEK_API_KEY not configured" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -40,9 +119,6 @@ serve(async (req) => {
     // Load existing verification history if taskId provided
     let verificationHistory = [];
     if (taskId) {
-      const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
       const taskResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}&select=verification_history`, {
         headers: {
           Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
@@ -190,75 +266,171 @@ Respond with JSON:
   "issues": ["list of the most important issues or empty array"]
 }`;
 
-    console.log("Sending verification request to OpenAI...");
+    const systemPrompt = "You are a helpful code reviewer. Always respond with valid JSON. Be concise.";
 
-    const openaiResponse = await fetch("https://api.openai.com/v1/responses", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${OPENAI_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-5.1-codex-max",
-        max_output_tokens: 10100,
-        reasoning: { effort: "low" },
-        input: [
-          {
-            role: "system",
-            content: "You are a helpful code reviewer. Always respond with valid JSON. Be concise.",
-          },
-          { role: "user", content: prompt },
-        ],
-        text: { format: { type: "json_object" } },
-      }),
-    });
+    let aiResponse: any;
+    let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    let openaiData: any;
 
-    if (!openaiResponse.ok) {
-      const errorText = await openaiResponse.text();
-      console.error("OpenAI API error:", openaiResponse.status, errorText);
-      return new Response(JSON.stringify({ error: "AI verification failed" }), {
-        status: 500,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+    if (apiProvider === "deepseek") {
+      // DeepSeek API (Chat Completions)
+      console.log("Sending verification request to DeepSeek...");
+      
+      const deepseekResponse = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: modelName, // deepseek-chat or deepseek-reasoner
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0,
+          response_format: { type: "json_object" },
+        }),
       });
-    }
 
-    const openaiData = await openaiResponse.json();
-
-    // Parse response
-    let aiResponse;
-    try {
-      const messageOutput = Array.isArray(openaiData.output)
-        ? openaiData.output.find((item: any) => item.type === "message")
-        : null;
-      const firstContent = messageOutput?.content?.[0];
-      const messageContent = firstContent?.text ?? firstContent?.output_text ?? null;
-
-      if (!messageContent) {
-        throw new Error("No content in OpenAI response");
+      if (!deepseekResponse.ok) {
+        const errorText = await deepseekResponse.text();
+        console.error("DeepSeek API error:", deepseekResponse.status, errorText);
+        return new Response(JSON.stringify({ error: "AI verification failed" }), {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
       }
 
-      aiResponse = typeof messageContent === "string" ? JSON.parse(messageContent) : messageContent;
+      openaiData = await deepseekResponse.json();
+      const messageContent = openaiData.choices?.[0]?.message?.content;
+      
+      if (!messageContent) {
+        throw new Error("No content in DeepSeek response");
+      }
 
-      if (typeof aiResponse.passed !== "boolean") throw new Error('Invalid "passed" field');
-      if (typeof aiResponse.confidence !== "number") throw new Error('Invalid "confidence" field');
-      if (typeof aiResponse.feedback !== "string") throw new Error('Invalid "feedback" field');
-      if (!Array.isArray(aiResponse.issues)) aiResponse.issues = [];
-    } catch (parseError) {
-      console.error("Error parsing OpenAI response:", parseError);
-      return new Response(
-        JSON.stringify({
-          error: "Failed to parse AI response",
-          details: parseError instanceof Error ? parseError.message : "Unknown",
-        }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
+      aiResponse = JSON.parse(messageContent);
+      
+      if (openaiData.usage) {
+        tokenUsage = {
+          prompt_tokens: openaiData.usage.prompt_tokens || 0,
+          completion_tokens: openaiData.usage.completion_tokens || 0,
+          total_tokens: openaiData.usage.total_tokens || 0,
+        };
+      }
+    } else {
+      // OpenAI API
+      console.log("Sending verification request to OpenAI...");
+
+      if (modelName === "gpt-5.1-codex-max") {
+        // Use Responses API for codex
+        const openaiResponse = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${OPENAI_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: "gpt-5.1-codex-max",
+            max_output_tokens: 10100,
+            reasoning: { effort: "low" },
+            input: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+            text: { format: { type: "json_object" } },
+          }),
+        });
+
+        if (!openaiResponse.ok) {
+          const errorText = await openaiResponse.text();
+          console.error("OpenAI API error:", openaiResponse.status, errorText);
+          return new Response(JSON.stringify({ error: "AI verification failed" }), {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        openaiData = await openaiResponse.json();
+
+        // Parse response from Responses API
+        const messageOutput = Array.isArray(openaiData.output)
+          ? openaiData.output.find((item: any) => item.type === "message")
+          : null;
+        const firstContent = messageOutput?.content?.[0];
+        const messageContent = firstContent?.text ?? firstContent?.output_text ?? null;
+
+        if (!messageContent) {
+          throw new Error("No content in OpenAI response");
+        }
+
+        aiResponse = typeof messageContent === "string" ? JSON.parse(messageContent) : messageContent;
+
+        if (openaiData.usage) {
+          tokenUsage = {
+            prompt_tokens: openaiData.usage.input_tokens || 0,
+            completion_tokens: openaiData.usage.output_tokens || 0,
+            total_tokens: (openaiData.usage.input_tokens || 0) + (openaiData.usage.output_tokens || 0),
+          };
+        }
+      } else {
+        // Use Chat Completions API for gpt-5-mini
+        const openaiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${OPENAI_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: modelName,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: prompt },
+            ],
+            max_completion_tokens: 10000,
+            response_format: { type: "json_object" },
+          }),
+        });
+
+        if (!openaiResponse.ok) {
+          const errorText = await openaiResponse.text();
+          console.error("OpenAI API error:", openaiResponse.status, errorText);
+          return new Response(JSON.stringify({ error: "AI verification failed" }), {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        openaiData = await openaiResponse.json();
+        const messageContent = openaiData.choices?.[0]?.message?.content;
+
+        if (!messageContent) {
+          throw new Error("No content in OpenAI response");
+        }
+
+        aiResponse = JSON.parse(messageContent);
+
+        if (openaiData.usage) {
+          tokenUsage = {
+            prompt_tokens: openaiData.usage.prompt_tokens || 0,
+            completion_tokens: openaiData.usage.completion_tokens || 0,
+            total_tokens: openaiData.usage.total_tokens || 0,
+          };
+        }
+      }
     }
+
+    // Validate response
+    if (typeof aiResponse.passed !== "boolean") throw new Error('Invalid "passed" field');
+    if (typeof aiResponse.confidence !== "number") throw new Error('Invalid "confidence" field');
+    if (typeof aiResponse.feedback !== "string") throw new Error('Invalid "feedback" field');
+    if (!Array.isArray(aiResponse.issues)) aiResponse.issues = [];
+
+    // Log token usage
+    await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, modelName, tokenUsage);
 
     // Save to database if taskId provided
     if (taskId) {
-      const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-      const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-
       const newHistoryEntry = {
         timestamp: new Date().toISOString(),
         commit_sha: commitSha,
