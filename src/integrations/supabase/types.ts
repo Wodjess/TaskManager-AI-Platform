@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      ai_model_settings: {
+        Row: {
+          action_key: string
+          action_name: string
+          api_endpoint: string
+          created_at: string
+          id: string
+          model_name: string
+          updated_at: string
+        }
+        Insert: {
+          action_key: string
+          action_name: string
+          api_endpoint?: string
+          created_at?: string
+          id?: string
+          model_name: string
+          updated_at?: string
+        }
+        Update: {
+          action_key?: string
+          action_name?: string
+          api_endpoint?: string
+          created_at?: string
+          id?: string
+          model_name?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       ai_writer_settings: {
         Row: {
           created_at: string | null
@@ -621,6 +651,36 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      token_usage_logs: {
+        Row: {
+          action_key: string
+          completion_tokens: number | null
+          created_at: string
+          id: string
+          model_name: string
+          prompt_tokens: number | null
+          total_tokens: number | null
+        }
+        Insert: {
+          action_key: string
+          completion_tokens?: number | null
+          created_at?: string
+          id?: string
+          model_name: string
+          prompt_tokens?: number | null
+          total_tokens?: number | null
+        }
+        Update: {
+          action_key?: string
+          completion_tokens?: number | null
+          created_at?: string
+          id?: string
+          model_name?: string
+          prompt_tokens?: number | null
+          total_tokens?: number | null
+        }
+        Relationships: []
       }
       user_roles: {
         Row: {

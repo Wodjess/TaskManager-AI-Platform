@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer, Cpu } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -24,6 +24,7 @@ import Chat from '@/pages/Chat';
 import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
 import { AutoTimeTab } from './AutoTimeTab';
+import { ModelsTab } from './ModelsTab';
 
 interface User {
   id: string;
@@ -641,7 +642,7 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-4 lg:grid-cols-8 w-full lg:w-auto lg:max-w-7xl">
+          <TabsList className="grid grid-cols-4 lg:grid-cols-9 w-full lg:w-auto lg:max-w-7xl">
             <TabsTrigger value="management">Задачи</TabsTrigger>
             <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
@@ -650,6 +651,7 @@ const AdminPanel = () => {
             <TabsTrigger value="chat">Чат</TabsTrigger>
             <TabsTrigger value="ai-writer">AI Писатель</TabsTrigger>
             <TabsTrigger value="auto-time">Авто Время</TabsTrigger>
+            <TabsTrigger value="models">Модели</TabsTrigger>
           </TabsList>
 
           <div className="flex items-center gap-2 flex-shrink-0">
@@ -1485,6 +1487,10 @@ const AdminPanel = () => {
 
         <TabsContent value="auto-time" className="mt-6">
           <AutoTimeTab />
+        </TabsContent>
+
+        <TabsContent value="models" className="mt-6">
+          <ModelsTab />
         </TabsContent>
       </Tabs>
     </div>
