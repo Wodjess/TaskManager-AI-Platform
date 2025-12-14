@@ -19,6 +19,7 @@ export type Database = {
           action_key: string
           action_name: string
           api_endpoint: string
+          api_provider: string
           created_at: string
           id: string
           model_name: string
@@ -28,6 +29,7 @@ export type Database = {
           action_key: string
           action_name: string
           api_endpoint?: string
+          api_provider?: string
           created_at?: string
           id?: string
           model_name: string
@@ -37,6 +39,7 @@ export type Database = {
           action_key?: string
           action_name?: string
           api_endpoint?: string
+          api_provider?: string
           created_at?: string
           id?: string
           model_name?: string

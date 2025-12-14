@@ -4,6 +4,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { Save, RefreshCw, Cpu, Coins } from 'lucide-react';
@@ -14,6 +15,7 @@ interface ModelSetting {
   action_name: string;
   model_name: string;
   api_endpoint: string;
+  api_provider: string;
   updated_at: string;
 }
 
@@ -26,9 +28,27 @@ interface TokenUsageSummary {
   request_count: number;
 }
 
+// Available models by provider
+const OPENAI_MODELS = [
+  'gpt-4o-mini',
+  'gpt-4o',
+  'gpt-5-mini',
+  'gpt-5-mini-2025-08-07',
+  'gpt-5-2025-08-07',
+  'gpt-5.1-codex-max',
+  'gpt-4.1-mini-2025-04-14',
+  'o3-2025-04-16',
+  'o4-mini-2025-04-16',
+];
+
+const DEEPSEEK_MODELS = [
+  'deepseek-chat',      // DeepSeek-V3
+  'deepseek-reasoner',  // DeepSeek-R1
+];
+
 export const ModelsTab = () => {
   const [models, setModels] = useState<ModelSetting[]>([]);
-  const [editedModels, setEditedModels] = useState<Record<string, string>>({});
+  const [editedModels, setEditedModels] = useState<Record<string, { model_name?: string; api_provider?: string }>>({});
   const [tokenUsage, setTokenUsage] = useState<TokenUsageSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState<string | null>(null);
@@ -101,31 +121,49 @@ export const ModelsTab = () => {
     }
   };
 
-  const handleModelChange = (actionKey: string, newModel: string) => {
+  const handleModelChange = (actionKey: string, field: 'model_name' | 'api_provider', value: string) => {
     setEditedModels((prev) => ({
       ...prev,
-      [actionKey]: newModel,
+      [actionKey]: {
+        ...prev[actionKey],
+        [field]: value,
+      },
     }));
   };
 
   const saveModel = async (model: ModelSetting) => {
-    const newModelName = editedModels[model.action_key];
-    if (!newModelName || newModelName === model.model_name) {
+    const edits = editedModels[model.action_key];
+    if (!edits) return;
+
+    const newModelName = edits.model_name ?? model.model_name;
+    const newProvider = edits.api_provider ?? model.api_provider;
+
+    if (newModelName === model.model_name && newProvider === model.api_provider) {
       return;
     }
 
     setIsSaving(model.action_key);
     try {
+      const updateData: any = {};
+      if (edits.model_name) updateData.model_name = edits.model_name;
+      if (edits.api_provider) {
+        updateData.api_provider = edits.api_provider;
+        // Update endpoint based on provider
+        updateData.api_endpoint = edits.api_provider === 'deepseek' 
+          ? 'https://api.deepseek.com/v1/chat/completions'
+          : 'https://api.openai.com/v1/chat/completions';
+      }
+
       const { error } = await supabase
         .from('ai_model_settings')
-        .update({ model_name: newModelName })
+        .update(updateData)
         .eq('id', model.id);
 
       if (error) throw error;
 
       toast({
         title: 'Сохранено',
-        description: `Модель для "${model.action_name}" обновлена на ${newModelName}`,
+        description: `Настройки для "${model.action_name}" обновлены`,
       });
 
       // Clear edited state and refresh
@@ -159,11 +197,21 @@ export const ModelsTab = () => {
     return new Intl.NumberFormat('ru-RU').format(num);
   };
 
-  const getModelBadgeColor = (model: string) => {
+  const getModelBadgeColor = (model: string, provider: string) => {
+    if (provider === 'deepseek') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
     if (model.includes('codex')) return 'bg-purple-500/20 text-purple-400 border-purple-500/30';
     if (model.includes('gpt-5')) return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
     if (model.includes('gpt-4')) return 'bg-green-500/20 text-green-400 border-green-500/30';
     return 'bg-muted text-muted-foreground';
+  };
+
+  const getProviderBadgeColor = (provider: string) => {
+    if (provider === 'deepseek') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
+    return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
+  };
+
+  const getAvailableModels = (provider: string) => {
+    return provider === 'deepseek' ? DEEPSEEK_MODELS : OPENAI_MODELS;
   };
 
   if (isLoading) {
@@ -236,7 +284,7 @@ export const ModelsTab = () => {
             Настройки моделей
           </CardTitle>
           <CardDescription>
-            Управление моделями OpenAI для различных действий в системе. Изменения применятся при следующем вызове.
+            Управление моделями OpenAI и DeepSeek для различных действий в системе. Изменения применятся при следующем вызове.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -244,52 +292,88 @@ export const ModelsTab = () => {
             <TableHeader>
               <TableRow>
                 <TableHead>Действие</TableHead>
+                <TableHead>Провайдер</TableHead>
                 <TableHead>Текущая модель</TableHead>
+                <TableHead>Новый провайдер</TableHead>
                 <TableHead>Новая модель</TableHead>
-                <TableHead>Endpoint</TableHead>
-                <TableHead className="w-24">Действие</TableHead>
+                <TableHead className="w-24">Сохранить</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {models.map((model) => (
-                <TableRow key={model.id}>
-                  <TableCell className="font-medium">{model.action_name}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className={getModelBadgeColor(model.model_name)}>
-                      {model.model_name}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Input
-                      value={editedModels[model.action_key] ?? model.model_name}
-                      onChange={(e) => handleModelChange(model.action_key, e.target.value)}
-                      className="max-w-[250px]"
-                      placeholder="Введите имя модели"
-                    />
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
-                    {model.api_endpoint.replace('https://api.openai.com', '')}
-                  </TableCell>
-                  <TableCell>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => saveModel(model)}
-                      disabled={
-                        isSaving === model.action_key ||
-                        !editedModels[model.action_key] ||
-                        editedModels[model.action_key] === model.model_name
-                      }
-                    >
-                      {isSaving === model.action_key ? (
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Save className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {models.map((model) => {
+                const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || 'openai';
+                const availableModels = getAvailableModels(currentProvider);
+                
+                return (
+                  <TableRow key={model.id}>
+                    <TableCell className="font-medium">{model.action_name}</TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || 'openai')}>
+                        {model.api_provider === 'deepseek' ? 'DeepSeek' : 'OpenAI'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className={getModelBadgeColor(model.model_name, model.api_provider || 'openai')}>
+                        {model.model_name}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <Select
+                        value={currentProvider}
+                        onValueChange={(value) => handleModelChange(model.action_key, 'api_provider', value)}
+                      >
+                        <SelectTrigger className="w-[130px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="openai">OpenAI</SelectItem>
+                          <SelectItem value="deepseek">DeepSeek</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Select
+                        value={editedModels[model.action_key]?.model_name || model.model_name}
+                        onValueChange={(value) => handleModelChange(model.action_key, 'model_name', value)}
+                      >
+                        <SelectTrigger className="w-[200px]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {availableModels.map((m) => (
+                            <SelectItem key={m} value={m}>{m}</SelectItem>
+                          ))}
+                          {/* Allow custom model names too */}
+                          {!availableModels.includes(editedModels[model.action_key]?.model_name || model.model_name) && (
+                            <SelectItem value={editedModels[model.action_key]?.model_name || model.model_name}>
+                              {editedModels[model.action_key]?.model_name || model.model_name} (custom)
+                            </SelectItem>
+                          )}
+                        </SelectContent>
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => saveModel(model)}
+                        disabled={
+                          isSaving === model.action_key ||
+                          !editedModels[model.action_key] ||
+                          (editedModels[model.action_key]?.model_name === model.model_name &&
+                           editedModels[model.action_key]?.api_provider === model.api_provider)
+                        }
+                      >
+                        {isSaving === model.action_key ? (
+                          <RefreshCw className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Save className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </CardContent>
@@ -322,11 +406,12 @@ export const ModelsTab = () => {
               <TableBody>
                 {tokenUsage.sort((a, b) => b.total_tokens - a.total_tokens).map((usage) => {
                   const actionName = models.find(m => m.action_key === usage.action_key)?.action_name || usage.action_key;
+                  const provider = models.find(m => m.action_key === usage.action_key)?.api_provider || 'openai';
                   return (
                     <TableRow key={usage.action_key}>
                       <TableCell className="font-medium">{actionName}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={getModelBadgeColor(usage.model_name)}>
+                        <Badge variant="outline" className={getModelBadgeColor(usage.model_name, provider)}>
                           {usage.model_name}
                         </Badge>
                       </TableCell>
