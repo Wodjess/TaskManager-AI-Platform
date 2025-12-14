@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Save, RefreshCw, Cpu, Coins } from 'lucide-react';
+import { Save, RefreshCw, Cpu, Coins, AlertTriangle } from 'lucide-react';
 
 interface ModelSetting {
   id: string;
@@ -28,23 +28,19 @@ interface TokenUsageSummary {
   request_count: number;
 }
 
-// Available models by provider
+// Only 4 models available
 const OPENAI_MODELS = [
-  'gpt-4o-mini',
-  'gpt-4o',
-  'gpt-5-mini',
-  'gpt-5-mini-2025-08-07',
-  'gpt-5-2025-08-07',
-  'gpt-5.1-codex-max',
-  'gpt-4.1-mini-2025-04-14',
-  'o3-2025-04-16',
-  'o4-mini-2025-04-16',
+  { value: 'gpt-5.1-codex-max', label: 'gpt-5.1-codex-max', description: 'Responses API, высокий reasoning' },
+  { value: 'gpt-5-mini', label: 'gpt-5-mini', description: 'Chat API, быстрый' },
 ];
 
 const DEEPSEEK_MODELS = [
-  'deepseek-chat',      // DeepSeek-V3
-  'deepseek-reasoner',  // DeepSeek-R1
+  { value: 'deepseek-chat', label: 'deepseek-chat', description: 'V3.2 Non-thinking Mode' },
+  { value: 'deepseek-reasoner', label: 'deepseek-reasoner', description: 'V3.2 Thinking Mode' },
 ];
+
+// Models that require Responses API (only work with OpenAI)
+const CODEX_MODELS = ['gpt-5.1-codex-max'];
 
 export const ModelsTab = () => {
   const [models, setModels] = useState<ModelSetting[]>([]);
@@ -82,7 +78,6 @@ export const ModelsTab = () => {
 
   const fetchTokenUsage = async () => {
     try {
-      // Get current month's first and last day
       const now = new Date();
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
       const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString();
@@ -95,7 +90,6 @@ export const ModelsTab = () => {
 
       if (error) throw error;
 
-      // Aggregate by action_key
       const aggregated: Record<string, TokenUsageSummary> = {};
       (data || []).forEach((log) => {
         const key = log.action_key;
@@ -121,12 +115,35 @@ export const ModelsTab = () => {
     }
   };
 
-  const handleModelChange = (actionKey: string, field: 'model_name' | 'api_provider', value: string) => {
+  const handleProviderChange = (actionKey: string, value: string) => {
+    const currentModel = editedModels[actionKey]?.model_name || models.find(m => m.action_key === actionKey)?.model_name;
+    const isCodexModel = CODEX_MODELS.includes(currentModel || '');
+    
+    // If switching to DeepSeek and current model is codex, auto-switch to deepseek-chat
+    let newModel = editedModels[actionKey]?.model_name;
+    if (value === 'deepseek' && isCodexModel) {
+      newModel = 'deepseek-chat';
+    } else if (value === 'openai' && !newModel) {
+      // Keep current or set default
+      newModel = currentModel;
+    }
+
     setEditedModels((prev) => ({
       ...prev,
       [actionKey]: {
         ...prev[actionKey],
-        [field]: value,
+        api_provider: value,
+        ...(newModel ? { model_name: newModel } : {}),
+      },
+    }));
+  };
+
+  const handleModelChange = (actionKey: string, value: string) => {
+    setEditedModels((prev) => ({
+      ...prev,
+      [actionKey]: {
+        ...prev[actionKey],
+        model_name: value,
       },
     }));
   };
@@ -138,17 +155,26 @@ export const ModelsTab = () => {
     const newModelName = edits.model_name ?? model.model_name;
     const newProvider = edits.api_provider ?? model.api_provider;
 
+    // Validate: codex models only work with OpenAI
+    if (newProvider === 'deepseek' && CODEX_MODELS.includes(newModelName)) {
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка',
+        description: 'Модели codex работают только с OpenAI',
+      });
+      return;
+    }
+
     if (newModelName === model.model_name && newProvider === model.api_provider) {
       return;
     }
 
     setIsSaving(model.action_key);
     try {
-      const updateData: any = {};
+      const updateData: any = { updated_at: new Date().toISOString() };
       if (edits.model_name) updateData.model_name = edits.model_name;
       if (edits.api_provider) {
         updateData.api_provider = edits.api_provider;
-        // Update endpoint based on provider
         updateData.api_endpoint = edits.api_provider === 'deepseek' 
           ? 'https://api.deepseek.com/v1/chat/completions'
           : 'https://api.openai.com/v1/chat/completions';
@@ -166,7 +192,6 @@ export const ModelsTab = () => {
         description: `Настройки для "${model.action_name}" обновлены`,
       });
 
-      // Clear edited state and refresh
       setEditedModels((prev) => {
         const updated = { ...prev };
         delete updated[model.action_key];
@@ -185,24 +210,14 @@ export const ModelsTab = () => {
     }
   };
 
-  const getTotalTokens = () => {
-    return tokenUsage.reduce((sum, u) => sum + u.total_tokens, 0);
-  };
-
-  const getTotalRequests = () => {
-    return tokenUsage.reduce((sum, u) => sum + u.request_count, 0);
-  };
-
-  const formatNumber = (num: number) => {
-    return new Intl.NumberFormat('ru-RU').format(num);
-  };
+  const getTotalTokens = () => tokenUsage.reduce((sum, u) => sum + u.total_tokens, 0);
+  const getTotalRequests = () => tokenUsage.reduce((sum, u) => sum + u.request_count, 0);
+  const formatNumber = (num: number) => new Intl.NumberFormat('ru-RU').format(num);
 
   const getModelBadgeColor = (model: string, provider: string) => {
     if (provider === 'deepseek') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
     if (model.includes('codex')) return 'bg-purple-500/20 text-purple-400 border-purple-500/30';
-    if (model.includes('gpt-5')) return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
-    if (model.includes('gpt-4')) return 'bg-green-500/20 text-green-400 border-green-500/30';
-    return 'bg-muted text-muted-foreground';
+    return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
   };
 
   const getProviderBadgeColor = (provider: string) => {
@@ -212,6 +227,12 @@ export const ModelsTab = () => {
 
   const getAvailableModels = (provider: string) => {
     return provider === 'deepseek' ? DEEPSEEK_MODELS : OPENAI_MODELS;
+  };
+
+  const hasIncompatibleSelection = (actionKey: string, currentProvider: string, currentModel: string) => {
+    const editedProvider = editedModels[actionKey]?.api_provider || currentProvider;
+    const editedModel = editedModels[actionKey]?.model_name || currentModel;
+    return editedProvider === 'deepseek' && CODEX_MODELS.includes(editedModel);
   };
 
   if (isLoading) {
@@ -227,6 +248,15 @@ export const ModelsTab = () => {
 
   return (
     <div className="space-y-6">
+      {/* Info about available models */}
+      <Alert>
+        <Cpu className="h-4 w-4" />
+        <AlertDescription>
+          Доступные модели: <strong>OpenAI</strong> (gpt-5.1-codex-max, gpt-5-mini) и <strong>DeepSeek</strong> (deepseek-chat, deepseek-reasoner). 
+          Модели codex используют Responses API и работают только с OpenAI.
+        </AlertDescription>
+      </Alert>
+
       {/* Token Usage Summary */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card>
@@ -270,7 +300,7 @@ export const ModelsTab = () => {
           <CardContent>
             <div className="text-2xl font-bold">{models.length}</div>
             <p className="text-xs text-muted-foreground">
-              Уникальных: {new Set(models.map(m => m.model_name)).size}
+              OpenAI: {models.filter(m => m.api_provider !== 'deepseek').length} | DeepSeek: {models.filter(m => m.api_provider === 'deepseek').length}
             </p>
           </CardContent>
         </Card>
@@ -284,7 +314,7 @@ export const ModelsTab = () => {
             Настройки моделей
           </CardTitle>
           <CardDescription>
-            Управление моделями OpenAI и DeepSeek для различных действий в системе. Изменения применятся при следующем вызове.
+            Управление моделями для различных действий в системе
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -292,7 +322,7 @@ export const ModelsTab = () => {
             <TableHeader>
               <TableRow>
                 <TableHead>Действие</TableHead>
-                <TableHead>Провайдер</TableHead>
+                <TableHead>Текущий провайдер</TableHead>
                 <TableHead>Текущая модель</TableHead>
                 <TableHead>Новый провайдер</TableHead>
                 <TableHead>Новая модель</TableHead>
@@ -302,11 +332,21 @@ export const ModelsTab = () => {
             <TableBody>
               {models.map((model) => {
                 const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || 'openai';
+                const currentModel = editedModels[model.action_key]?.model_name || model.model_name;
                 const availableModels = getAvailableModels(currentProvider);
+                const isIncompatible = hasIncompatibleSelection(model.action_key, model.api_provider || 'openai', model.model_name);
                 
                 return (
-                  <TableRow key={model.id}>
-                    <TableCell className="font-medium">{model.action_name}</TableCell>
+                  <TableRow key={model.id} className={isIncompatible ? 'bg-destructive/10' : ''}>
+                    <TableCell className="font-medium">
+                      {model.action_name}
+                      {isIncompatible && (
+                        <div className="flex items-center gap-1 text-destructive text-xs mt-1">
+                          <AlertTriangle className="h-3 w-3" />
+                          Codex не поддерживается DeepSeek
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || 'openai')}>
                         {model.api_provider === 'deepseek' ? 'DeepSeek' : 'OpenAI'}
@@ -320,7 +360,7 @@ export const ModelsTab = () => {
                     <TableCell>
                       <Select
                         value={currentProvider}
-                        onValueChange={(value) => handleModelChange(model.action_key, 'api_provider', value)}
+                        onValueChange={(value) => handleProviderChange(model.action_key, value)}
                       >
                         <SelectTrigger className="w-[130px]">
                           <SelectValue />
@@ -333,22 +373,21 @@ export const ModelsTab = () => {
                     </TableCell>
                     <TableCell>
                       <Select
-                        value={editedModels[model.action_key]?.model_name || model.model_name}
-                        onValueChange={(value) => handleModelChange(model.action_key, 'model_name', value)}
+                        value={currentModel}
+                        onValueChange={(value) => handleModelChange(model.action_key, value)}
                       >
                         <SelectTrigger className="w-[200px]">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           {availableModels.map((m) => (
-                            <SelectItem key={m} value={m}>{m}</SelectItem>
-                          ))}
-                          {/* Allow custom model names too */}
-                          {!availableModels.includes(editedModels[model.action_key]?.model_name || model.model_name) && (
-                            <SelectItem value={editedModels[model.action_key]?.model_name || model.model_name}>
-                              {editedModels[model.action_key]?.model_name || model.model_name} (custom)
+                            <SelectItem key={m.value} value={m.value}>
+                              <div className="flex flex-col">
+                                <span>{m.label}</span>
+                                <span className="text-xs text-muted-foreground">{m.description}</span>
+                              </div>
                             </SelectItem>
-                          )}
+                          ))}
                         </SelectContent>
                       </Select>
                     </TableCell>
@@ -360,6 +399,7 @@ export const ModelsTab = () => {
                         disabled={
                           isSaving === model.action_key ||
                           !editedModels[model.action_key] ||
+                          isIncompatible ||
                           (editedModels[model.action_key]?.model_name === model.model_name &&
                            editedModels[model.action_key]?.api_provider === model.api_provider)
                         }
