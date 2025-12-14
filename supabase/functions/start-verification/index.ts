@@ -7,6 +7,63 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const ACTION_KEY = 'task_verification';
+
+interface ModelSettings {
+  model_name: string;
+  api_provider: string;
+  api_endpoint: string;
+}
+
+async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+  try {
+    const response = await fetch(
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
+      {
+        headers: {
+          'apikey': supabaseKey,
+          'Authorization': `Bearer ${supabaseKey}`,
+        },
+      }
+    );
+    
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data[0] || null;
+  } catch (error) {
+    console.error('Error fetching model settings:', error);
+    return null;
+  }
+}
+
+async function logTokenUsage(
+  supabaseUrl: string,
+  supabaseKey: string,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+): Promise<void> {
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
+      method: 'POST',
+      headers: {
+        'apikey': supabaseKey,
+        'Authorization': `Bearer ${supabaseKey}`,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=minimal',
+      },
+      body: JSON.stringify({
+        action_key: ACTION_KEY,
+        model_name: modelName,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+      }),
+    });
+  } catch (error) {
+    console.error('Error logging token usage:', error);
+  }
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
@@ -23,6 +80,12 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Get model settings from database
+    const settings = await getModelSettings(supabaseUrl, supabaseServiceKey);
+    const modelName = settings?.model_name || 'gpt-5.1-codex-max';
+    const apiProvider = settings?.api_provider || 'openai';
+    
+    console.log(`[start-verification] Using model: ${modelName}, provider: ${apiProvider}`);
     console.log("[start-verification] Creating verification job for task:", taskId);
 
     // Create verification job
@@ -246,69 +309,180 @@ Be thorough but fair. Consider:
 4. Are edge cases handled?
 5. Is the code maintainable and readable?`;
 
-        console.log("[background] Calling OpenAI API...");
-
+        // Get the appropriate API key
         const openaiKey = Deno.env.get("OPENAI_KEY");
-        if (!openaiKey) {
+        const deepseekKey = Deno.env.get("DEEPSEEK_API_KEY");
+
+        if (apiProvider === 'openai' && !openaiKey) {
           throw new Error("OPENAI_KEY is not configured");
         }
+        if (apiProvider === 'deepseek' && !deepseekKey) {
+          throw new Error("DEEPSEEK_API_KEY is not configured");
+        }
 
-        const aiResponse = await fetch("https://api.openai.com/v1/responses", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${openaiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "gpt-5.1-codex-max",
-            max_output_tokens: 16000,
-            reasoning: { effort: "high" },
-            input: prompt,
-            text: {
-              format: {
-                type: "json_object",
-              },
+        let verificationResult: any;
+        let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+
+        if (apiProvider === 'deepseek') {
+          // DeepSeek API call
+          console.log(`[background] Calling DeepSeek API with model: ${modelName}...`);
+          
+          const messages = [
+            { role: 'system', content: 'You are a senior code reviewer. Respond only with valid JSON.' },
+            { role: 'user', content: prompt }
+          ];
+
+          const deepseekResponse = await fetch('https://api.deepseek.com/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${deepseekKey}`,
+              'Content-Type': 'application/json',
             },
-          }),
-        });
-
-        if (!aiResponse.ok) {
-          const errorText = await aiResponse.text();
-          console.error("[background] OpenAI API error:", errorText);
-          throw new Error(`OpenAI API error: ${aiResponse.statusText}`);
-        }
-
-        const aiData = await aiResponse.json();
-        console.log("[background] AI response received");
-
-        // Check for incomplete response
-        if (aiData.status === "incomplete") {
-          console.error("[background] Response incomplete:", {
-            reason: aiData.incomplete_details?.reason,
+            body: JSON.stringify({
+              model: modelName,
+              messages: messages,
+              temperature: 0,
+              max_tokens: 8000,
+              response_format: { type: 'json_object' },
+            }),
           });
-          throw new Error(`AI response incomplete: ${aiData.incomplete_details?.reason || "unknown reason"}`);
-        }
 
-        // Extract text from Responses API format
-        let aiMessage = "";
-        if (aiData.output && Array.isArray(aiData.output)) {
-          const messageOutput = aiData.output.find((item: any) => item.type === "message");
-          if (messageOutput && messageOutput.content) {
-            const firstContent = messageOutput.content[0];
-            aiMessage = firstContent?.text || firstContent?.output_text || "";
+          if (!deepseekResponse.ok) {
+            const errorText = await deepseekResponse.text();
+            console.error("[background] DeepSeek API error:", errorText);
+            throw new Error(`DeepSeek API error: ${deepseekResponse.statusText}`);
           }
-        }
 
-        if (!aiMessage) {
-          throw new Error("No content in OpenAI response");
-        }
+          const deepseekData = await deepseekResponse.json();
+          const responseText = deepseekData.choices?.[0]?.message?.content?.trim() || '';
+          
+          try {
+            verificationResult = JSON.parse(responseText);
+          } catch (parseError) {
+            console.error("[background] Failed to parse DeepSeek response:", responseText);
+            throw new Error("DeepSeek response is not valid JSON");
+          }
 
-        let verificationResult;
-        try {
-          verificationResult = JSON.parse(aiMessage);
-        } catch (parseError) {
-          console.error("[background] Failed to parse AI response:", aiMessage);
-          throw new Error("AI response is not valid JSON");
+          if (deepseekData.usage) {
+            tokenUsage = {
+              prompt_tokens: deepseekData.usage.prompt_tokens || 0,
+              completion_tokens: deepseekData.usage.completion_tokens || 0,
+              total_tokens: deepseekData.usage.total_tokens || 0,
+            };
+          }
+        } else if (modelName === 'gpt-5.1-codex-max') {
+          // OpenAI Responses API for codex model
+          console.log("[background] Calling OpenAI Responses API with gpt-5.1-codex-max...");
+
+          const aiResponse = await fetch("https://api.openai.com/v1/responses", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openaiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: "gpt-5.1-codex-max",
+              max_output_tokens: 16000,
+              reasoning: { effort: "high" },
+              input: prompt,
+              text: {
+                format: {
+                  type: "json_object",
+                },
+              },
+            }),
+          });
+
+          if (!aiResponse.ok) {
+            const errorText = await aiResponse.text();
+            console.error("[background] OpenAI API error:", errorText);
+            throw new Error(`OpenAI API error: ${aiResponse.statusText}`);
+          }
+
+          const aiData = await aiResponse.json();
+
+          // Check for incomplete response
+          if (aiData.status === "incomplete") {
+            console.error("[background] Response incomplete:", {
+              reason: aiData.incomplete_details?.reason,
+            });
+            throw new Error(`AI response incomplete: ${aiData.incomplete_details?.reason || "unknown reason"}`);
+          }
+
+          // Extract text from Responses API format
+          let aiMessage = "";
+          if (aiData.output && Array.isArray(aiData.output)) {
+            const messageOutput = aiData.output.find((item: any) => item.type === "message");
+            if (messageOutput && messageOutput.content) {
+              const firstContent = messageOutput.content[0];
+              aiMessage = firstContent?.text || firstContent?.output_text || "";
+            }
+          }
+
+          if (!aiMessage) {
+            throw new Error("No content in OpenAI response");
+          }
+
+          try {
+            verificationResult = JSON.parse(aiMessage);
+          } catch (parseError) {
+            console.error("[background] Failed to parse AI response:", aiMessage);
+            throw new Error("AI response is not valid JSON");
+          }
+
+          if (aiData.usage) {
+            tokenUsage = {
+              prompt_tokens: aiData.usage.input_tokens || 0,
+              completion_tokens: aiData.usage.output_tokens || 0,
+              total_tokens: aiData.usage.total_tokens || 0,
+            };
+          }
+        } else {
+          // OpenAI Chat Completions API for gpt-5-mini
+          console.log(`[background] Calling OpenAI Chat Completions API with ${modelName}...`);
+
+          const messages = [
+            { role: 'system', content: 'You are a senior code reviewer. Respond only with valid JSON.' },
+            { role: 'user', content: prompt }
+          ];
+
+          const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${openaiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              model: modelName,
+              messages: messages,
+              max_completion_tokens: 8000,
+              response_format: { type: 'json_object' },
+            }),
+          });
+
+          if (!aiResponse.ok) {
+            const errorText = await aiResponse.text();
+            console.error("[background] OpenAI API error:", errorText);
+            throw new Error(`OpenAI API error: ${aiResponse.statusText}`);
+          }
+
+          const aiData = await aiResponse.json();
+          const responseText = aiData.choices?.[0]?.message?.content?.trim() || '';
+
+          try {
+            verificationResult = JSON.parse(responseText);
+          } catch (parseError) {
+            console.error("[background] Failed to parse AI response:", responseText);
+            throw new Error("AI response is not valid JSON");
+          }
+
+          if (aiData.usage) {
+            tokenUsage = {
+              prompt_tokens: aiData.usage.prompt_tokens || 0,
+              completion_tokens: aiData.usage.completion_tokens || 0,
+              total_tokens: aiData.usage.total_tokens || 0,
+            };
+          }
         }
 
         // Validate response structure
@@ -324,6 +498,10 @@ Be thorough but fair. Consider:
           passed: verificationResult.passed,
           confidence: verificationResult.confidence,
         });
+
+        // Log token usage
+        await logTokenUsage(supabaseUrl, supabaseServiceKey, modelName, tokenUsage);
+        console.log("[background] Token usage:", tokenUsage);
 
         // Update task if taskId provided
         if (taskId) {
@@ -351,7 +529,7 @@ Be thorough but fair. Consider:
               commit_sha: commitSha,
               verification_history: updatedHistory,
               ai_verification_context: prompt,
-              ai_full_response: aiData,
+              ai_full_response: { model: modelName, provider: apiProvider },
               ai_reasoning_summary: verificationResult,
               last_ai_verification_at: new Date().toISOString(),
               updated_at: new Date().toISOString(),
