@@ -6,6 +6,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const ACTION_KEY = 'commits_chat';
+
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -19,6 +21,60 @@ interface Commit {
   repository: string;
   branch: string;
   diff?: string;
+}
+
+interface ModelSettings {
+  model_name: string;
+  api_provider: string;
+  api_endpoint: string;
+}
+
+async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+  try {
+    const response = await fetch(
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
+      {
+        headers: {
+          Authorization: `Bearer ${supabaseKey}`,
+          apikey: supabaseKey,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function logTokenUsage(
+  supabaseUrl: string,
+  supabaseKey: string,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+): Promise<void> {
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${supabaseKey}`,
+        apikey: supabaseKey,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        action_key: ACTION_KEY,
+        model_name: modelName,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+      }),
+    });
+  } catch (error) {
+    console.error('Error logging token usage:', error);
+  }
 }
 
 serve(async (req) => {
@@ -37,7 +93,26 @@ serve(async (req) => {
     }
 
     const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
-    if (!OPENAI_KEY) {
+    const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+
+    // Get model settings from database
+    let modelSettings: ModelSettings | null = null;
+    if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+      modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    }
+
+    const provider = modelSettings?.api_provider || 'openai';
+    const model = modelSettings?.model_name || 'gpt-5-mini';
+
+    console.log(`Using provider: ${provider}, model: ${model}`);
+
+    // Validate API key for selected provider
+    if (provider === 'deepseek' && !DEEPSEEK_API_KEY) {
+      throw new Error('DEEPSEEK_API_KEY not configured');
+    }
+    if (provider === 'openai' && !OPENAI_KEY) {
       throw new Error('OPENAI_KEY not configured');
     }
 
@@ -71,48 +146,92 @@ ${commitsContext}`;
       { role: 'user' as const, content: question }
     ];
 
-    console.log('Sending request to OpenAI with', messages.length, 'messages');
+    console.log('Sending request with', messages.length, 'messages');
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${OPENAI_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'gpt-5-mini',
-        messages,
-        max_completion_tokens: 6000,
-      }),
-    });
+    let answer = '';
+    let usage: any = null;
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('OpenAI API error:', response.status, errorText);
-      throw new Error(`OpenAI API error: ${response.status}`);
+    if (provider === 'deepseek') {
+      // Call DeepSeek API
+      const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${DEEPSEEK_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: 6000,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('DeepSeek API error:', response.status, errorText);
+        throw new Error(`DeepSeek API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      answer = data.choices?.[0]?.message?.content || '';
+      usage = data.usage;
+      
+      console.log('DeepSeek response received, tokens:', usage?.total_tokens);
+    } else {
+      // Call OpenAI API
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${OPENAI_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_completion_tokens: 6000,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('OpenAI API error:', response.status, errorText);
+        throw new Error(`OpenAI API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      console.log('OpenAI response data:', JSON.stringify(data, null, 2));
+      
+      // Log usage
+      console.log('Token usage:', {
+        prompt: data.usage?.prompt_tokens,
+        completion: data.usage?.completion_tokens,
+        reasoning: data.usage?.completion_tokens_details?.reasoning_tokens,
+        finishReason: data.choices?.[0]?.finish_reason
+      });
+      
+      answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || '';
+      usage = data.usage;
+      const finishReason = data.choices?.[0]?.finish_reason;
+
+      // Handle finish_reason: "length"
+      if (finishReason === 'length' && (!answer || answer.trim() === '')) {
+        console.warn('Response truncated due to token limit, reasoning exhausted all tokens');
+        answer = 'Вопрос слишком сложный для текущего лимита. Попробуй разбить его на несколько более простых вопросов.';
+      }
     }
 
-    const data = await response.json();
-    console.log('OpenAI response data:', JSON.stringify(data, null, 2));
-    
-    // Логируем usage для мониторинга
-    console.log('Token usage:', {
-      prompt: data.usage?.prompt_tokens,
-      completion: data.usage?.completion_tokens,
-      reasoning: data.usage?.completion_tokens_details?.reasoning_tokens,
-      finishReason: data.choices?.[0]?.finish_reason
-    });
-    
-    let answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.text || '';
-    const finishReason = data.choices?.[0]?.finish_reason;
-
-    // Обработка finish_reason: "length"
-    if (finishReason === 'length' && (!answer || answer.trim() === '')) {
-      console.warn('Response truncated due to token limit, reasoning exhausted all tokens');
-      answer = 'Вопрос слишком сложный для текущего лимита. Попробуй разбить его на несколько более простых вопросов.';
-    } else if (!answer || answer.trim() === '') {
-      console.warn('OpenAI returned empty content, using fallback message');
+    if (!answer || answer.trim() === '') {
+      console.warn('AI returned empty content, using fallback message');
       answer = 'Извини, я не смог сформировать содержательный ответ по этим коммитам. Попробуй переформулировать вопрос или уточнить, что именно нужно проанализировать.';
+    }
+
+    // Log token usage to database
+    if (usage && SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+      await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
+        prompt_tokens: usage.prompt_tokens || 0,
+        completion_tokens: usage.completion_tokens || 0,
+        total_tokens: usage.total_tokens || 0,
+      });
     }
 
     return new Response(
