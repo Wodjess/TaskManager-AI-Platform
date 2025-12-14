@@ -6,6 +6,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+const ACTION_KEY = 'daily_summary';
+
 interface Commit {
   sha: string;
   message: string;
@@ -26,6 +28,122 @@ interface UserSummary {
   summary: string;
 }
 
+interface ModelSettings {
+  model_name: string;
+  api_provider: string;
+}
+
+async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+  try {
+    const response = await fetch(
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider`,
+      {
+        headers: {
+          Authorization: `Bearer ${supabaseKey}`,
+          apikey: supabaseKey,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function logTokenUsage(
+  supabaseUrl: string,
+  supabaseKey: string,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+): Promise<void> {
+  try {
+    await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${supabaseKey}`,
+        apikey: supabaseKey,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        action_key: ACTION_KEY,
+        model_name: modelName,
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        total_tokens: usage.total_tokens,
+      }),
+    });
+  } catch (error) {
+    console.error('Error logging token usage:', error);
+  }
+}
+
+async function callAI(
+  messages: { role: string; content: string }[],
+  provider: string,
+  model: string,
+  openaiKey: string,
+  deepseekKey: string | undefined,
+  maxTokens: number = 500
+): Promise<{ content: string; usage?: any }> {
+  if (provider === 'deepseek') {
+    if (!deepseekKey) throw new Error('DEEPSEEK_API_KEY not configured');
+    
+    const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${deepseekKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+      }),
+    });
+
+    if (!response.ok) {
+      console.error('DeepSeek API error:', await response.text());
+      throw new Error(`DeepSeek API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    return {
+      content: data.choices?.[0]?.message?.content || '',
+      usage: data.usage,
+    };
+  } else {
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${openaiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+      }),
+    });
+
+    if (!response.ok) {
+      console.error('OpenAI API error:', await response.text());
+      throw new Error(`OpenAI API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    return {
+      content: data.choices?.[0]?.message?.content || '',
+      usage: data.usage,
+    };
+  }
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { headers: corsHeaders });
@@ -40,6 +158,7 @@ serve(async (req) => {
     const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
     const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
     const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
+    const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
@@ -48,6 +167,13 @@ serve(async (req) => {
     }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get model settings
+    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    const provider = modelSettings?.api_provider || 'openai';
+    const model = modelSettings?.model_name || 'gpt-4o-mini';
+    
+    console.log(`Using provider: ${provider}, model: ${model}`);
 
     // Check if we have cached data and force is false
     if (!force) {
@@ -81,7 +207,7 @@ serve(async (req) => {
 
     console.log(`Found ${profiles.length} users in profiles`);
 
-    // Fetch all accessible projects from GitLab (min_access_level=10 = Guest, gets all visible projects)
+    // Fetch all accessible projects from GitLab
     const reposResponse = await fetch(
       `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
       {
@@ -100,12 +226,6 @@ serve(async (req) => {
 
     const repos = await reposResponse.json();
     console.log(`Found ${repos.length} repositories`);
-    
-    // Log profiles for debugging
-    console.log('=== PROFILES FOR MATCHING ===');
-    for (const profile of profiles) {
-      console.log(`Profile: username="${profile.username}", full_name="${profile.full_name}", gitlab_username="${profile.gitlab_username}"`);
-    }
 
     // Collect all commits from all repos and branches
     const allCommits: Commit[] = [];
@@ -115,8 +235,6 @@ serve(async (req) => {
     const since = startOfDay.toISOString();
 
     for (const repo of repos) {
-      console.log(`Processing repo: ${repo.name}`);
-      
       const encodedRepo = encodeURIComponent(repo.path_with_namespace);
       
       // Fetch all branches
@@ -130,16 +248,11 @@ serve(async (req) => {
         }
       );
 
-      if (!branchesResponse.ok) {
-        console.error(`Failed to fetch branches for ${repo.name}`);
-        continue;
-      }
+      if (!branchesResponse.ok) continue;
 
       const branches = await branchesResponse.json();
-      console.log(`Found ${branches.length} branches in ${repo.name}`);
 
       for (const branch of branches) {
-        // Fetch commits for this branch since start of day
         const commitsResponse = await fetch(
           `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
           {
@@ -150,26 +263,21 @@ serve(async (req) => {
           }
         );
 
-        if (!commitsResponse.ok) {
-          console.error(`Failed to fetch commits for ${repo.name}/${branch.name}`);
-          continue;
-        }
+        if (!commitsResponse.ok) continue;
 
         const commits = await commitsResponse.json();
         
         for (const commit of commits) {
-          // Avoid duplicates (same commit in multiple branches)
           if (seenCommitShas.has(commit.id)) continue;
           seenCommitShas.add(commit.id);
 
           const commitDate = new Date(commit.authored_date);
           const commitDateStr = commitDate.toISOString().split('T')[0];
           
-          // Only include commits from target date
           if (commitDateStr !== targetDate) continue;
 
           allCommits.push({
-            sha: commit.id, // Use full SHA for API requests
+            sha: commit.id,
             message: commit.message,
             repo: repo.name,
             branch: branch.name,
@@ -184,10 +292,8 @@ serve(async (req) => {
     console.log(`Collected ${allCommits.length} commits for ${targetDate}`);
 
     // Load diffs for all commits
-    console.log(`Loading diffs for ${allCommits.length} commits...`);
     for (const commit of allCommits) {
       try {
-        // Find the repo for this commit
         const repo = repos.find((r: any) => r.name === commit.repo);
         if (!repo) continue;
 
@@ -205,82 +311,46 @@ serve(async (req) => {
         if (diffResponse.ok) {
           const diffs = await diffResponse.json();
           const diffText = diffs.map((d: any) => d.diff).join('\n');
-          // Limit diff size to avoid token overflow (max 30000 chars per diff)
           commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
-        } else {
-          console.error(`Failed to fetch diff for commit ${commit.sha}`);
         }
       } catch (error) {
         console.error(`Error loading diff for commit ${commit.sha}:`, error);
       }
     }
-    console.log(`Loaded diffs for commits`);
 
-    // Group commits by user with improved matching
+    // Group commits by user
     const userCommitsMap = new Map<string, Commit[]>();
     const unmatchedCommits: Commit[] = [];
-
-    // Helper function to normalize strings for comparison
     const normalize = (str: string) => str?.toLowerCase().trim() || '';
     
-    // Helper function to check if strings match (exact or partial)
     const matchesName = (commitAuthor: string, profileName: string | null) => {
       if (!profileName) return false;
       const a = normalize(commitAuthor);
       const b = normalize(profileName);
       if (!a || !b) return false;
-      // Exact match
       if (a === b) return true;
-      // One contains the other (for full names vs short names)
       if (a.includes(b) || b.includes(a)) return true;
-      // First word match (for "Влад Иванов" vs "Влад")
       const aFirst = a.split(/\s+/)[0];
       const bFirst = b.split(/\s+/)[0];
       if (aFirst === bFirst && aFirst.length >= 3) return true;
       return false;
     };
 
-    console.log('=== COMMIT AUTHOR MATCHING ===');
-    
     for (const commit of allCommits) {
-      let matched = false;
       const authorName = commit.author_name || '';
       const authorLogin = commit.author_login || '';
 
-      console.log(`Commit author: name="${authorName}", login="${authorLogin}", repo=${commit.repo}`);
-
-      // Try to match by multiple criteria
       const profile = profiles.find(p => {
-        // 1. Exact username match
-        if (normalize(p.username) === normalize(authorName)) {
-          console.log(`  -> Matched by username: ${p.username}`);
-          return true;
-        }
-        // 2. Exact gitlab_username match (format: @Username)
+        if (normalize(p.username) === normalize(authorName)) return true;
         if (p.gitlab_username) {
           const gitlabUser = p.gitlab_username.startsWith('@') ? p.gitlab_username.slice(1) : p.gitlab_username;
-          if (normalize(gitlabUser) === normalize(authorName)) {
-            console.log(`  -> Matched by gitlab_username: ${p.gitlab_username}`);
-            return true;
-          }
+          if (normalize(gitlabUser) === normalize(authorName)) return true;
         }
-        // 3. Full name match (partial allowed)
-        if (matchesName(authorName, p.full_name)) {
-          console.log(`  -> Matched by full_name: ${p.full_name}`);
-          return true;
-        }
-        // 4. Author login matches username
-        if (authorLogin && normalize(p.username) === normalize(authorLogin)) {
-          console.log(`  -> Matched by login to username: ${p.username}`);
-          return true;
-        }
-        // 5. Author login matches gitlab_username
+        if (matchesName(authorName, p.full_name)) return true;
+        if (authorLogin && normalize(p.username) === normalize(authorLogin)) return true;
         if (authorLogin && p.gitlab_username) {
           const gitlabUser = p.gitlab_username.startsWith('@') ? p.gitlab_username.slice(1) : p.gitlab_username;
-          if (normalize(gitlabUser) === normalize(authorLogin)) {
-            console.log(`  -> Matched by login to gitlab_username: ${p.gitlab_username}`);
-            return true;
-          }
+          if (normalize(gitlabUser) === normalize(authorLogin)) return true;
         }
         return false;
       });
@@ -290,25 +360,12 @@ serve(async (req) => {
           userCommitsMap.set(profile.username, []);
         }
         userCommitsMap.get(profile.username)!.push(commit);
-        matched = true;
-      }
-
-      if (!matched) {
-        console.log(`  -> NO MATCH for author: "${authorName}"`);
+      } else {
         unmatchedCommits.push(commit);
       }
     }
 
-    console.log('=== MATCHING RESULTS ===');
     console.log(`Matched commits for ${userCommitsMap.size} users`);
-    for (const [username, commits] of userCommitsMap.entries()) {
-      console.log(`  ${username}: ${commits.length} commits`);
-    }
-    console.log(`Unmatched commits: ${unmatchedCommits.length}`);
-    if (unmatchedCommits.length > 0) {
-      const uniqueAuthors = [...new Set(unmatchedCommits.map(c => c.author_name))];
-      console.log(`  Unmatched authors: ${uniqueAuthors.join(', ')}`);
-    }
 
     // Generate AI summaries for each user
     const userSummaries: UserSummary[] = [];
@@ -319,7 +376,6 @@ serve(async (req) => {
       
       console.log(`Generating summary for ${username} (${commits.length} commits)`);
 
-      // Prepare commits text for AI with diffs
       const commitsText = commits.map(c => {
         let text = `[${c.repo}/${c.branch}] ${c.message}`;
         if (c.diff) {
@@ -328,16 +384,11 @@ serve(async (req) => {
         return text;
       }).join('\n\n---\n\n');
 
-      // Call OpenAI for summarization
-      const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${OPENAI_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'gpt-4o-mini',
-          messages: [
+      let summary = 'Не удалось сгенерировать суммаризацию';
+
+      try {
+        const result = await callAI(
+          [
             {
               role: 'system',
               content: 'Ты помощник менеджера проектов. Проанализируй список коммитов разработчика за день, включая изменения в коде (diff), и создай краткую суммаризацию (2-4 предложения) на русском языке: что сделал разработчик, над какими функциями/задачами работал, какие изменения внес в код. Будь конкретным и информативным, упоминай технические детали.'
@@ -347,18 +398,25 @@ serve(async (req) => {
               content: `Коммиты разработчика ${profile?.full_name || username} за ${targetDate}:\n\n${commitsText}`
             }
           ],
-          max_tokens: 500,
-          temperature: 0.7,
-        }),
-      });
+          provider,
+          model,
+          OPENAI_KEY,
+          DEEPSEEK_API_KEY,
+          500
+        );
 
-      let summary = 'Не удалось сгенерировать суммаризацию';
-      
-      if (openaiResponse.ok) {
-        const openaiData = await openaiResponse.json();
-        summary = openaiData.choices[0]?.message?.content || summary;
-      } else {
-        console.error(`OpenAI error for ${username}:`, await openaiResponse.text());
+        summary = result.content || summary;
+
+        // Log token usage
+        if (result.usage) {
+          await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
+            prompt_tokens: result.usage.prompt_tokens || 0,
+            completion_tokens: result.usage.completion_tokens || 0,
+            total_tokens: result.usage.total_tokens || 0,
+          });
+        }
+      } catch (error) {
+        console.error(`AI error for ${username}:`, error);
       }
 
       userSummaries.push({
@@ -371,17 +429,12 @@ serve(async (req) => {
       });
     }
 
-    // Sort by commits count descending
     userSummaries.sort((a, b) => b.commits_count - a.commits_count);
 
-    // Find users without commits
     const usersWithoutCommits = profiles
       .filter(p => !userCommitsMap.has(p.username))
       .map(p => p.username);
 
-    console.log(`Generated summaries for ${userSummaries.length} users`);
-
-    // Prepare response data
     const responseData = {
       date: targetDate,
       users: userSummaries,
@@ -389,8 +442,8 @@ serve(async (req) => {
       unmatched_commits: unmatchedCommits,
     };
 
-    // Save to database (upsert)
-    const { error: upsertError } = await supabase
+    // Save to database
+    await supabase
       .from('daily_summaries')
       .upsert(
         {
@@ -398,16 +451,8 @@ serve(async (req) => {
           summary_data: responseData,
           updated_at: new Date().toISOString(),
         },
-        {
-          onConflict: 'date',
-        }
+        { onConflict: 'date' }
       );
-
-    if (upsertError) {
-      console.error('Error saving to database:', upsertError);
-    } else {
-      console.log(`Saved summary for ${targetDate} to database`);
-    }
 
     return new Response(
       JSON.stringify({
