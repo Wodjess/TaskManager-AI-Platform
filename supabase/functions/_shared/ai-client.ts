@@ -1,6 +1,8 @@
 /**
  * Unified AI Client for OpenAI and DeepSeek APIs
- * Supports dynamic model/provider switching via ai_model_settings table
+ * Supports only 4 models:
+ * - OpenAI: gpt-5.1-codex-max, gpt-5-mini
+ * - DeepSeek: deepseek-chat (V3.2 Non-thinking), deepseek-reasoner (V3.2 Thinking)
  */
 
 export interface AIModelSettings {
@@ -19,7 +21,6 @@ export interface ChatMessage {
 export interface AIRequestOptions {
   messages: ChatMessage[];
   maxTokens?: number;
-  temperature?: number;
   jsonMode?: boolean;
   reasoning?: { effort: 'low' | 'medium' | 'high' };
 }
@@ -115,7 +116,8 @@ function requiresResponsesAPI(modelName: string): boolean {
 }
 
 /**
- * Call OpenAI Chat Completions API
+ * Call OpenAI Chat Completions API (for gpt-5-mini)
+ * Note: gpt-5-mini uses max_completion_tokens and does NOT support temperature
  */
 async function callOpenAIChatCompletions(
   apiKey: string,
@@ -125,22 +127,15 @@ async function callOpenAIChatCompletions(
   const body: any = {
     model,
     messages: options.messages,
+    max_completion_tokens: options.maxTokens || 4096,
+    // Note: temperature is NOT supported for gpt-5-mini
   };
-
-  // Handle max tokens based on model
-  if (model.includes('gpt-5') || model.includes('o3') || model.includes('o4')) {
-    body.max_completion_tokens = options.maxTokens || 4096;
-    // Temperature not supported for newer models
-  } else {
-    body.max_tokens = options.maxTokens || 4096;
-    if (options.temperature !== undefined) {
-      body.temperature = options.temperature;
-    }
-  }
 
   if (options.jsonMode) {
     body.response_format = { type: 'json_object' };
   }
+
+  console.log(`Calling OpenAI Chat Completions API with model: ${model}`);
 
   const response = await fetch(OPENAI_CHAT_URL, {
     method: 'POST',
@@ -154,7 +149,7 @@ async function callOpenAIChatCompletions(
   if (!response.ok) {
     const errorText = await response.text();
     console.error('OpenAI Chat API error:', response.status, errorText);
-    throw new Error(`OpenAI API error: ${response.status}`);
+    throw new Error(`OpenAI API error: ${response.status} - ${errorText}`);
   }
 
   const data = await response.json();
@@ -168,7 +163,7 @@ async function callOpenAIChatCompletions(
 }
 
 /**
- * Call OpenAI Responses API (for codex models)
+ * Call OpenAI Responses API (for gpt-5.1-codex-max)
  */
 async function callOpenAIResponses(
   apiKey: string,
@@ -189,6 +184,8 @@ async function callOpenAIResponses(
     body.text = { format: { type: 'json_object' } };
   }
 
+  console.log(`Calling OpenAI Responses API with model: ${model}`);
+
   const response = await fetch(OPENAI_RESPONSES_URL, {
     method: 'POST',
     headers: {
@@ -201,7 +198,7 @@ async function callOpenAIResponses(
   if (!response.ok) {
     const errorText = await response.text();
     console.error('OpenAI Responses API error:', response.status, errorText);
-    throw new Error(`OpenAI Responses API error: ${response.status}`);
+    throw new Error(`OpenAI Responses API error: ${response.status} - ${errorText}`);
   }
 
   const data = await response.json();
@@ -230,7 +227,7 @@ async function callOpenAIResponses(
 
 /**
  * Call DeepSeek API
- * DeepSeek API is compatible with OpenAI Chat Completions format
+ * Both deepseek-chat and deepseek-reasoner use temperature: 0
  */
 async function callDeepSeek(
   apiKey: string,
@@ -241,11 +238,8 @@ async function callDeepSeek(
     model,
     messages: options.messages,
     max_tokens: options.maxTokens || 4096,
+    temperature: 0, // Always use temperature 0 for DeepSeek
   };
-
-  if (options.temperature !== undefined) {
-    body.temperature = options.temperature;
-  }
 
   if (options.jsonMode) {
     body.response_format = { type: 'json_object' };
@@ -265,7 +259,7 @@ async function callDeepSeek(
   if (!response.ok) {
     const errorText = await response.text();
     console.error('DeepSeek API error:', response.status, errorText);
-    throw new Error(`DeepSeek API error: ${response.status}`);
+    throw new Error(`DeepSeek API error: ${response.status} - ${errorText}`);
   }
 
   const data = await response.json();
@@ -300,10 +294,15 @@ export async function callAI(
     actionKey
   );
 
-  const model = settings?.model_name || fallbackModel || 'gpt-4o-mini';
+  const model = settings?.model_name || fallbackModel || 'gpt-5-mini';
   const provider = settings?.api_provider || fallbackProvider || 'openai';
 
   console.log(`AI Request - Action: ${actionKey}, Provider: ${provider}, Model: ${model}`);
+
+  // Validate model-provider compatibility
+  if (provider === 'deepseek' && model.includes('codex')) {
+    throw new Error(`Model ${model} is not supported with DeepSeek provider. Codex models require OpenAI.`);
+  }
 
   let result: AIResponse;
 
@@ -342,23 +341,17 @@ export async function callAI(
 }
 
 /**
- * Available DeepSeek models
+ * Available DeepSeek models (V3.2)
  */
 export const DEEPSEEK_MODELS = [
-  'deepseek-chat',           // DeepSeek-V3, general purpose
-  'deepseek-reasoner',       // DeepSeek-R1, reasoning model
+  'deepseek-chat',     // DeepSeek-V3.2 Non-thinking Mode
+  'deepseek-reasoner', // DeepSeek-V3.2 Thinking Mode
 ] as const;
 
 /**
  * Available OpenAI models
  */
 export const OPENAI_MODELS = [
-  'gpt-4o-mini',
-  'gpt-4o',
-  'gpt-5-mini',
-  'gpt-5-2025-08-07',
-  'gpt-5.1-codex-max',
-  'gpt-4.1-mini-2025-04-14',
-  'o3-2025-04-16',
-  'o4-mini-2025-04-16',
+  'gpt-5.1-codex-max', // Responses API, high reasoning
+  'gpt-5-mini',        // Chat Completions API, fast
 ] as const;

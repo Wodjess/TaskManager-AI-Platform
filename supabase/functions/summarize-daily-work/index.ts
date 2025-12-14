@@ -89,6 +89,8 @@ async function callAI(
   deepseekKey: string | undefined,
   maxTokens: number = 500
 ): Promise<{ content: string; usage?: any }> {
+  console.log(`Calling AI - Provider: ${provider}, Model: ${model}`);
+
   if (provider === 'deepseek') {
     if (!deepseekKey) throw new Error('DEEPSEEK_API_KEY not configured');
     
@@ -102,12 +104,13 @@ async function callAI(
         model,
         messages,
         max_tokens: maxTokens,
-        temperature: 0.7,
+        temperature: 0, // DeepSeek V3.2 uses temperature 0
       }),
     });
 
     if (!response.ok) {
-      console.error('DeepSeek API error:', await response.text());
+      const errorText = await response.text();
+      console.error('DeepSeek API error:', response.status, errorText);
       throw new Error(`DeepSeek API error: ${response.status}`);
     }
 
@@ -117,30 +120,72 @@ async function callAI(
       usage: data.usage,
     };
   } else {
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${openaiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        max_tokens: maxTokens,
-        temperature: 0.7,
-      }),
-    });
+    // OpenAI - gpt-5-mini or gpt-5.1-codex-max
+    const isCodexModel = model.includes('codex');
+    
+    if (isCodexModel) {
+      // Use Responses API for codex models
+      const response = await fetch('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openaiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          input: messages,
+          max_output_tokens: maxTokens,
+          reasoning: { effort: 'low' },
+        }),
+      });
 
-    if (!response.ok) {
-      console.error('OpenAI API error:', await response.text());
-      throw new Error(`OpenAI API error: ${response.status}`);
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('OpenAI Responses API error:', response.status, errorText);
+        throw new Error(`OpenAI API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      const messageOutput = data.output?.find((o: any) => o.type === 'message');
+      const content = messageOutput?.content?.[0]?.text || '';
+      
+      return {
+        content,
+        usage: data.usage ? {
+          prompt_tokens: data.usage.input_tokens || 0,
+          completion_tokens: data.usage.output_tokens || 0,
+          total_tokens: data.usage.total_tokens || 0,
+        } : undefined,
+      };
+    } else {
+      // Use Chat Completions API for gpt-5-mini
+      // Note: gpt-5-mini uses max_completion_tokens, NOT max_tokens, and does NOT support temperature
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openaiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_completion_tokens: maxTokens,
+          // Note: temperature is NOT supported for gpt-5-mini
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('OpenAI Chat API error:', response.status, errorText);
+        throw new Error(`OpenAI API error: ${response.status}`);
+      }
+
+      const data = await response.json();
+      return {
+        content: data.choices?.[0]?.message?.content || '',
+        usage: data.usage,
+      };
     }
-
-    const data = await response.json();
-    return {
-      content: data.choices?.[0]?.message?.content || '',
-      usage: data.usage,
-    };
   }
 }
 
@@ -171,7 +216,7 @@ serve(async (req) => {
     // Get model settings
     const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const provider = modelSettings?.api_provider || 'openai';
-    const model = modelSettings?.model_name || 'gpt-4o-mini';
+    const model = modelSettings?.model_name || 'gpt-5-mini';
     
     console.log(`Using provider: ${provider}, model: ${model}`);
 
