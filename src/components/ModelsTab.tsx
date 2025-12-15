@@ -1,13 +1,13 @@
-import { useState, useEffect } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { supabase } from '@/integrations/supabase/client';
-import { useToast } from '@/hooks/use-toast';
-import { Save, RefreshCw, Cpu, Coins, AlertTriangle } from 'lucide-react';
+import { useState, useEffect } from "react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { supabase } from "@/integrations/supabase/client";
+import { useToast } from "@/hooks/use-toast";
+import { Save, RefreshCw, Cpu, Coins, AlertTriangle } from "lucide-react";
 
 interface ModelSetting {
   id: string;
@@ -30,17 +30,17 @@ interface TokenUsageSummary {
 
 // Only 4 models available
 const OPENAI_MODELS = [
-  { value: 'gpt-5.1-codex-max', label: 'gpt-5.1-codex-max', description: 'Responses API },
-  { value: 'gpt-5-mini', label: 'gpt-5-mini', description: 'Chat API' },
+  { value: "gpt-5.1-codex-max", label: "gpt-5.1-codex-max", description: "Responses API" },
+  { value: "gpt-5-mini", label: "gpt-5-mini", description: "Chat API" },
 ];
 
 const DEEPSEEK_MODELS = [
-  { value: 'deepseek-chat', label: 'deepseek-chat', description: 'Non-thinking' },
-  { value: 'deepseek-reasoner', label: 'deepseek-reasoner', description: 'Thinking' },
+  { value: "deepseek-chat", label: "deepseek-chat", description: "Non-thinking" },
+  { value: "deepseek-reasoner", label: "deepseek-reasoner", description: "Thinking" },
 ];
 
 // Models that require Responses API (only work with OpenAI)
-const CODEX_MODELS = ['gpt-5.1-codex-max'];
+const CODEX_MODELS = ["gpt-5.1-codex-max"];
 
 export const ModelsTab = () => {
   const [models, setModels] = useState<ModelSetting[]>([]);
@@ -57,19 +57,16 @@ export const ModelsTab = () => {
 
   const fetchModels = async () => {
     try {
-      const { data, error } = await supabase
-        .from('ai_model_settings')
-        .select('*')
-        .order('action_name');
+      const { data, error } = await supabase.from("ai_model_settings").select("*").order("action_name");
 
       if (error) throw error;
       setModels(data || []);
     } catch (error) {
-      console.error('Error fetching models:', error);
+      console.error("Error fetching models:", error);
       toast({
-        variant: 'destructive',
-        title: 'Ошибка',
-        description: 'Не удалось загрузить настройки моделей',
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось загрузить настройки моделей",
       });
     } finally {
       setIsLoading(false);
@@ -83,10 +80,10 @@ export const ModelsTab = () => {
       const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString();
 
       const { data, error } = await supabase
-        .from('token_usage_logs')
-        .select('action_key, model_name, prompt_tokens, completion_tokens, total_tokens')
-        .gte('created_at', firstDay)
-        .lte('created_at', lastDay);
+        .from("token_usage_logs")
+        .select("action_key, model_name, prompt_tokens, completion_tokens, total_tokens")
+        .gte("created_at", firstDay)
+        .lte("created_at", lastDay);
 
       if (error) throw error;
 
@@ -111,19 +108,20 @@ export const ModelsTab = () => {
 
       setTokenUsage(Object.values(aggregated));
     } catch (error) {
-      console.error('Error fetching token usage:', error);
+      console.error("Error fetching token usage:", error);
     }
   };
 
   const handleProviderChange = (actionKey: string, value: string) => {
-    const currentModel = editedModels[actionKey]?.model_name || models.find(m => m.action_key === actionKey)?.model_name;
-    const isCodexModel = CODEX_MODELS.includes(currentModel || '');
-    
+    const currentModel =
+      editedModels[actionKey]?.model_name || models.find((m) => m.action_key === actionKey)?.model_name;
+    const isCodexModel = CODEX_MODELS.includes(currentModel || "");
+
     // If switching to DeepSeek and current model is codex, auto-switch to deepseek-chat
     let newModel = editedModels[actionKey]?.model_name;
-    if (value === 'deepseek' && isCodexModel) {
-      newModel = 'deepseek-chat';
-    } else if (value === 'openai' && !newModel) {
+    if (value === "deepseek" && isCodexModel) {
+      newModel = "deepseek-chat";
+    } else if (value === "openai" && !newModel) {
       // Keep current or set default
       newModel = currentModel;
     }
@@ -156,11 +154,11 @@ export const ModelsTab = () => {
     const newProvider = edits.api_provider ?? model.api_provider;
 
     // Validate: codex models only work with OpenAI
-    if (newProvider === 'deepseek' && CODEX_MODELS.includes(newModelName)) {
+    if (newProvider === "deepseek" && CODEX_MODELS.includes(newModelName)) {
       toast({
-        variant: 'destructive',
-        title: 'Ошибка',
-        description: 'Модели codex работают только с OpenAI',
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Модели codex работают только с OpenAI",
       });
       return;
     }
@@ -175,20 +173,18 @@ export const ModelsTab = () => {
       if (edits.model_name) updateData.model_name = edits.model_name;
       if (edits.api_provider) {
         updateData.api_provider = edits.api_provider;
-        updateData.api_endpoint = edits.api_provider === 'deepseek' 
-          ? 'https://api.deepseek.com/v1/chat/completions'
-          : 'https://api.openai.com/v1/chat/completions';
+        updateData.api_endpoint =
+          edits.api_provider === "deepseek"
+            ? "https://api.deepseek.com/v1/chat/completions"
+            : "https://api.openai.com/v1/chat/completions";
       }
 
-      const { error } = await supabase
-        .from('ai_model_settings')
-        .update(updateData)
-        .eq('id', model.id);
+      const { error } = await supabase.from("ai_model_settings").update(updateData).eq("id", model.id);
 
       if (error) throw error;
 
       toast({
-        title: 'Сохранено',
+        title: "Сохранено",
         description: `Настройки для "${model.action_name}" обновлены`,
       });
 
@@ -199,11 +195,11 @@ export const ModelsTab = () => {
       });
       fetchModels();
     } catch (error) {
-      console.error('Error saving model:', error);
+      console.error("Error saving model:", error);
       toast({
-        variant: 'destructive',
-        title: 'Ошибка',
-        description: 'Не удалось сохранить настройки модели',
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось сохранить настройки модели",
       });
     } finally {
       setIsSaving(null);
@@ -212,27 +208,27 @@ export const ModelsTab = () => {
 
   const getTotalTokens = () => tokenUsage.reduce((sum, u) => sum + u.total_tokens, 0);
   const getTotalRequests = () => tokenUsage.reduce((sum, u) => sum + u.request_count, 0);
-  const formatNumber = (num: number) => new Intl.NumberFormat('ru-RU').format(num);
+  const formatNumber = (num: number) => new Intl.NumberFormat("ru-RU").format(num);
 
   const getModelBadgeColor = (model: string, provider: string) => {
-    if (provider === 'deepseek') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
-    if (model.includes('codex')) return 'bg-purple-500/20 text-purple-400 border-purple-500/30';
-    return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
+    if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+    if (model.includes("codex")) return "bg-purple-500/20 text-purple-400 border-purple-500/30";
+    return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
 
   const getProviderBadgeColor = (provider: string) => {
-    if (provider === 'deepseek') return 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30';
-    return 'bg-blue-500/20 text-blue-400 border-blue-500/30';
+    if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+    return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
 
   const getAvailableModels = (provider: string) => {
-    return provider === 'deepseek' ? DEEPSEEK_MODELS : OPENAI_MODELS;
+    return provider === "deepseek" ? DEEPSEEK_MODELS : OPENAI_MODELS;
   };
 
   const hasIncompatibleSelection = (actionKey: string, currentProvider: string, currentModel: string) => {
     const editedProvider = editedModels[actionKey]?.api_provider || currentProvider;
     const editedModel = editedModels[actionKey]?.model_name || currentModel;
-    return editedProvider === 'deepseek' && CODEX_MODELS.includes(editedModel);
+    return editedProvider === "deepseek" && CODEX_MODELS.includes(editedModel);
   };
 
   if (isLoading) {
@@ -252,8 +248,8 @@ export const ModelsTab = () => {
       <Alert>
         <Cpu className="h-4 w-4" />
         <AlertDescription>
-          Доступные модели: <strong>OpenAI</strong> (gpt-5.1-codex-max, gpt-5-mini) и <strong>DeepSeek</strong> (deepseek-chat, deepseek-reasoner). 
-          Модели codex используют Responses API и работают только с OpenAI.
+          Доступные модели: <strong>OpenAI</strong> (gpt-5.1-codex-max, gpt-5-mini) и <strong>DeepSeek</strong>{" "}
+          (deepseek-chat, deepseek-reasoner). Модели codex используют Responses API и работают только с OpenAI.
         </AlertDescription>
       </Alert>
 
@@ -269,8 +265,8 @@ export const ModelsTab = () => {
           <CardContent>
             <div className="text-2xl font-bold">{formatNumber(getTotalTokens())}</div>
             <p className="text-xs text-muted-foreground">
-              Prompt: {formatNumber(tokenUsage.reduce((s, u) => s + u.total_prompt_tokens, 0))} | 
-              Completion: {formatNumber(tokenUsage.reduce((s, u) => s + u.total_completion_tokens, 0))}
+              Prompt: {formatNumber(tokenUsage.reduce((s, u) => s + u.total_prompt_tokens, 0))} | Completion:{" "}
+              {formatNumber(tokenUsage.reduce((s, u) => s + u.total_completion_tokens, 0))}
             </p>
           </CardContent>
         </Card>
@@ -285,7 +281,8 @@ export const ModelsTab = () => {
           <CardContent>
             <div className="text-2xl font-bold">{formatNumber(getTotalRequests())}</div>
             <p className="text-xs text-muted-foreground">
-              Среднее: {getTotalRequests() > 0 ? formatNumber(Math.round(getTotalTokens() / getTotalRequests())) : 0} токенов/запрос
+              Среднее: {getTotalRequests() > 0 ? formatNumber(Math.round(getTotalTokens() / getTotalRequests())) : 0}{" "}
+              токенов/запрос
             </p>
           </CardContent>
         </Card>
@@ -300,7 +297,8 @@ export const ModelsTab = () => {
           <CardContent>
             <div className="text-2xl font-bold">{models.length}</div>
             <p className="text-xs text-muted-foreground">
-              OpenAI: {models.filter(m => m.api_provider !== 'deepseek').length} | DeepSeek: {models.filter(m => m.api_provider === 'deepseek').length}
+              OpenAI: {models.filter((m) => m.api_provider !== "deepseek").length} | DeepSeek:{" "}
+              {models.filter((m) => m.api_provider === "deepseek").length}
             </p>
           </CardContent>
         </Card>
@@ -313,9 +311,7 @@ export const ModelsTab = () => {
             <Cpu className="h-5 w-5" />
             Настройки моделей
           </CardTitle>
-          <CardDescription>
-            Управление моделями для различных действий в системе
-          </CardDescription>
+          <CardDescription>Управление моделями для различных действий в системе</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>
@@ -331,13 +327,17 @@ export const ModelsTab = () => {
             </TableHeader>
             <TableBody>
               {models.map((model) => {
-                const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || 'openai';
+                const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || "openai";
                 const currentModel = editedModels[model.action_key]?.model_name || model.model_name;
                 const availableModels = getAvailableModels(currentProvider);
-                const isIncompatible = hasIncompatibleSelection(model.action_key, model.api_provider || 'openai', model.model_name);
-                
+                const isIncompatible = hasIncompatibleSelection(
+                  model.action_key,
+                  model.api_provider || "openai",
+                  model.model_name,
+                );
+
                 return (
-                  <TableRow key={model.id} className={isIncompatible ? 'bg-destructive/10' : ''}>
+                  <TableRow key={model.id} className={isIncompatible ? "bg-destructive/10" : ""}>
                     <TableCell className="font-medium">
                       {model.action_name}
                       {isIncompatible && (
@@ -348,12 +348,15 @@ export const ModelsTab = () => {
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || 'openai')}>
-                        {model.api_provider === 'deepseek' ? 'DeepSeek' : 'OpenAI'}
+                      <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || "openai")}>
+                        {model.api_provider === "deepseek" ? "DeepSeek" : "OpenAI"}
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline" className={getModelBadgeColor(model.model_name, model.api_provider || 'openai')}>
+                      <Badge
+                        variant="outline"
+                        className={getModelBadgeColor(model.model_name, model.api_provider || "openai")}
+                      >
                         {model.model_name}
                       </Badge>
                     </TableCell>
@@ -401,7 +404,7 @@ export const ModelsTab = () => {
                           !editedModels[model.action_key] ||
                           isIncompatible ||
                           (editedModels[model.action_key]?.model_name === model.model_name &&
-                           editedModels[model.action_key]?.api_provider === model.api_provider)
+                            editedModels[model.action_key]?.api_provider === model.api_provider)
                         }
                       >
                         {isSaving === model.action_key ? (
@@ -427,9 +430,7 @@ export const ModelsTab = () => {
               <Coins className="h-5 w-5" />
               Использование токенов по действиям
             </CardTitle>
-            <CardDescription>
-              Статистика за текущий месяц
-            </CardDescription>
+            <CardDescription>Статистика за текущий месяц</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
@@ -444,24 +445,27 @@ export const ModelsTab = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {tokenUsage.sort((a, b) => b.total_tokens - a.total_tokens).map((usage) => {
-                  const actionName = models.find(m => m.action_key === usage.action_key)?.action_name || usage.action_key;
-                  const provider = models.find(m => m.action_key === usage.action_key)?.api_provider || 'openai';
-                  return (
-                    <TableRow key={usage.action_key}>
-                      <TableCell className="font-medium">{actionName}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className={getModelBadgeColor(usage.model_name, provider)}>
-                          {usage.model_name}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">{formatNumber(usage.request_count)}</TableCell>
-                      <TableCell className="text-right">{formatNumber(usage.total_prompt_tokens)}</TableCell>
-                      <TableCell className="text-right">{formatNumber(usage.total_completion_tokens)}</TableCell>
-                      <TableCell className="text-right font-medium">{formatNumber(usage.total_tokens)}</TableCell>
-                    </TableRow>
-                  );
-                })}
+                {tokenUsage
+                  .sort((a, b) => b.total_tokens - a.total_tokens)
+                  .map((usage) => {
+                    const actionName =
+                      models.find((m) => m.action_key === usage.action_key)?.action_name || usage.action_key;
+                    const provider = models.find((m) => m.action_key === usage.action_key)?.api_provider || "openai";
+                    return (
+                      <TableRow key={usage.action_key}>
+                        <TableCell className="font-medium">{actionName}</TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className={getModelBadgeColor(usage.model_name, provider)}>
+                            {usage.model_name}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right">{formatNumber(usage.request_count)}</TableCell>
+                        <TableCell className="text-right">{formatNumber(usage.total_prompt_tokens)}</TableCell>
+                        <TableCell className="text-right">{formatNumber(usage.total_completion_tokens)}</TableCell>
+                        <TableCell className="text-right font-medium">{formatNumber(usage.total_tokens)}</TableCell>
+                      </TableRow>
+                    );
+                  })}
               </TableBody>
             </Table>
           </CardContent>
