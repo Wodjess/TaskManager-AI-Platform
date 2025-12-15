@@ -37,7 +37,7 @@ export interface AIResponse {
 }
 
 // DeepSeek API base URL
-const DEEPSEEK_API_URL = 'https://api.deepseek.com/v1/chat/completions';
+const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 
 // OpenAI API URLs
 const OPENAI_CHAT_URL = 'https://api.openai.com/v1/chat/completions';
