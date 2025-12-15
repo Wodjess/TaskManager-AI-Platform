@@ -200,16 +200,22 @@ serve(async (req) => {
     
     console.log(`Starting daily summary for date: ${targetDate}, force: ${force}`);
 
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-    const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
-    const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
-    const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-
-    if (!GITLAB_TOKEN || !OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      throw new Error('Missing required environment variables');
-    }
+  const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
+  const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
+  const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
+  const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
+  const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  
+  // Check base required variables
+  if (!GITLAB_TOKEN || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('Missing required environment variables: GITLAB_TOKEN, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
+  }
+  
+  // Check that at least one LLM API key is available
+  if (!OPENAI_KEY && !DEEPSEEK_API_KEY) {
+    throw new Error('Either OPENAI_KEY or DEEPSEEK_API_KEY must be configured');
+  }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
@@ -217,6 +223,16 @@ serve(async (req) => {
     const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
     const provider = modelSettings?.api_provider || 'openai';
     const model = modelSettings?.model_name || 'gpt-5-mini';
+    
+    // Validate that the correct API key is available for the selected provider
+    if (provider === 'openai' && !OPENAI_KEY) {
+      throw new Error('OPENAI_KEY not configured but OpenAI provider selected in ai_model_settings');
+    }
+    if (provider === 'deepseek' && !DEEPSEEK_API_KEY) {
+      throw new Error('DEEPSEEK_API_KEY not configured but DeepSeek provider selected in ai_model_settings');
+    }
+    
+    console.log(`Using LLM provider: ${provider}, model: ${model}`);
     
     console.log(`Using provider: ${provider}, model: ${model}`);
 
