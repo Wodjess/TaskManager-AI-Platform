@@ -30,13 +30,13 @@ interface TokenUsageSummary {
 
 // Only 4 models available
 const OPENAI_MODELS = [
-  { value: 'gpt-5.1-codex-max', label: 'gpt-5.1-codex-max', description: 'Responses API, высокий reasoning' },
-  { value: 'gpt-5-mini', label: 'gpt-5-mini', description: 'Chat API, быстрый' },
+  { value: 'gpt-5.1-codex-max', label: 'gpt-5.1-codex-max', description: 'Responses API },
+  { value: 'gpt-5-mini', label: 'gpt-5-mini', description: 'Chat API' },
 ];
 
 const DEEPSEEK_MODELS = [
-  { value: 'deepseek-chat', label: 'deepseek-chat', description: 'V3.2 Non-thinking Mode' },
-  { value: 'deepseek-reasoner', label: 'deepseek-reasoner', description: 'V3.2 Thinking Mode' },
+  { value: 'deepseek-chat', label: 'deepseek-chat', description: 'Non-thinking' },
+  { value: 'deepseek-reasoner', label: 'deepseek-reasoner', description: 'Thinking' },
 ];
 
 // Models that require Responses API (only work with OpenAI)
