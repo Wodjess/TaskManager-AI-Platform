@@ -10,7 +10,7 @@ const corsHeaders = {
 const ACTION_KEY = "commit_hours_estimation";
 
 // Primary extensions - no line limit
-const PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx"];
+const PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx", ".bsl"];
 // Secondary extensions - 100 line limit
 const SECONDARY_EXTENSIONS = [".ts", ".tsx", ".json", ".yaml", ".yml", ".md", ".sql", ".html", ".css", ".scss"];
 const ALL_EXTENSIONS = [...PRIMARY_EXTENSIONS, ...SECONDARY_EXTENSIONS];
@@ -79,7 +79,7 @@ async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
 async function logTokenUsage(
   supabase: any,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
 ) {
   try {
     await supabase.from("token_usage_logs").insert({
@@ -142,12 +142,15 @@ async function getProjects(gitlabToken: string, gitlabUrl: string): Promise<any[
 
   while (true) {
     // min_access_level=10 = Guest level, gets all accessible projects
-    const response = await fetchWithRetry(`${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=100&page=${page}`, {
-      headers: {
-        "PRIVATE-TOKEN": gitlabToken,
-        "Content-Type": "application/json",
+    const response = await fetchWithRetry(
+      `${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=100&page=${page}`,
+      {
+        headers: {
+          "PRIVATE-TOKEN": gitlabToken,
+          "Content-Type": "application/json",
+        },
       },
-    });
+    );
 
     if (!response.ok) {
       console.error(`Failed to fetch projects: ${response.status}`);
@@ -179,7 +182,13 @@ async function getProjectBranches(projectId: number, gitlabToken: string, gitlab
   return data.map((b: any) => b.name);
 }
 
-async function getCommitsForDate(projectId: number, branch: string, date: string, gitlabToken: string, gitlabUrl: string): Promise<any[]> {
+async function getCommitsForDate(
+  projectId: number,
+  branch: string,
+  date: string,
+  gitlabToken: string,
+  gitlabUrl: string,
+): Promise<any[]> {
   const startDate = new Date(date);
   startDate.setHours(0, 0, 0, 0);
 
@@ -214,7 +223,12 @@ async function getCommitDiff(projectId: number, sha: string, gitlabToken: string
   return await response.json();
 }
 
-async function collectUserCommits(gitlabUsername: string, date: string, gitlabToken: string, gitlabUrl: string): Promise<CommitData[]> {
+async function collectUserCommits(
+  gitlabUsername: string,
+  date: string,
+  gitlabToken: string,
+  gitlabUrl: string,
+): Promise<CommitData[]> {
   const commits: CommitData[] = [];
   const projects = await getProjects(gitlabToken, gitlabUrl);
   const seenShas = new Set<string>();
@@ -234,20 +248,21 @@ async function collectUserCommits(gitlabUsername: string, date: string, gitlabTo
         // Filter by author with flexible matching
         const authorName = (commit.author_name || "").toLowerCase().trim();
         const authorEmail = (commit.author_email || "").toLowerCase().trim();
-        
+
         // Match by author_name or email prefix (before @)
-        const emailPrefix = authorEmail.split('@')[0];
-        const isMatch = authorName === normalizedTarget || 
-                       emailPrefix === normalizedTarget ||
-                       authorName.includes(normalizedTarget) ||
-                       normalizedTarget.includes(authorName);
-        
+        const emailPrefix = authorEmail.split("@")[0];
+        const isMatch =
+          authorName === normalizedTarget ||
+          emailPrefix === normalizedTarget ||
+          authorName.includes(normalizedTarget) ||
+          normalizedTarget.includes(authorName);
+
         if (!isMatch) continue;
 
         // Skip duplicates
         if (seenShas.has(commit.id)) continue;
         seenShas.add(commit.id);
-        
+
         console.log(`Found commit by ${commit.author_name} (${commit.author_email}) in ${project.name}/${branch}`);
 
         // Get commit diff
@@ -362,7 +377,8 @@ ${c.files
   "reasoning": "<краткое объяснение оценки на русском>"
 }`;
 
-  const systemPrompt = "Ты эксперт по оценке времени разработки программного обеспечения. Анализируй код и коммиты, чтобы точно оценить затраченное время. Всегда отвечай валидным JSON.";
+  const systemPrompt =
+    "Ты эксперт по оценке времени разработки программного обеспечения. Анализируй код и коммиты, чтобы точно оценить затраченное время. Всегда отвечай валидным JSON.";
 
   console.log(`Sending to ${apiProvider}/${modelName} for ${userCommits.gitlabUsername}`);
 
@@ -615,10 +631,10 @@ serve(async (req) => {
         // Use gitlab_username if available, otherwise use username
         // Remove @ prefix if present for API calls
         let gitlabUsername = user.gitlab_username || user.username;
-        if (gitlabUsername && gitlabUsername.startsWith('@')) {
+        if (gitlabUsername && gitlabUsername.startsWith("@")) {
           gitlabUsername = gitlabUsername.slice(1);
         }
-        
+
         // Collect commits
         const commits = await collectUserCommits(gitlabUsername, targetDate, GITLAB_TOKEN, GITLAB_URL);
 
