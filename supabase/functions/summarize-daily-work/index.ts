@@ -94,7 +94,7 @@ async function callAI(
   if (provider === 'deepseek') {
     if (!deepseekKey) throw new Error('DEEPSEEK_API_KEY not configured');
     
-    const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+    const response = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${deepseekKey}`,
