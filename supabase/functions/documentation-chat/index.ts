@@ -15,9 +15,13 @@ interface ModelSettings {
 }
 
 async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+  return getModelSettingsForAction(supabaseUrl, supabaseKey, ACTION_KEY);
+}
+
+async function getModelSettingsForAction(supabaseUrl: string, supabaseKey: string, actionKey: string): Promise<ModelSettings | null> {
   try {
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider`,
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${actionKey}&select=model_name,api_provider`,
       {
         headers: {
           Authorization: `Bearer ${supabaseKey}`,
@@ -40,6 +44,16 @@ async function logTokenUsage(
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
 ): Promise<void> {
+  return logTokenUsageForAction(supabaseUrl, supabaseKey, ACTION_KEY, modelName, usage);
+}
+
+async function logTokenUsageForAction(
+  supabaseUrl: string,
+  supabaseKey: string,
+  actionKey: string,
+  modelName: string,
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
       method: 'POST',
@@ -50,7 +64,7 @@ async function logTokenUsage(
         Prefer: 'return=minimal',
       },
       body: JSON.stringify({
-        action_key: ACTION_KEY,
+        action_key: actionKey,
         model_name: modelName,
         prompt_tokens: usage.prompt_tokens,
         completion_tokens: usage.completion_tokens,
@@ -101,34 +115,82 @@ serve(async (req) => {
     
     console.log(`Using provider: ${provider}, model: ${model}`);
 
+    // Get query expansion model settings
+    const expansionSettings = await getModelSettingsForAction(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, 'documentation_query_expansion');
+    const expansionProvider = expansionSettings?.api_provider || 'openai';
+    const expansionModel = expansionSettings?.model_name || 'gpt-5-mini';
+    
+    console.log(`Query expansion using: ${expansionProvider}/${expansionModel}`);
+
     // Expand query with synonyms
     console.log("Expanding query with synonyms...");
-    const expansionResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${OPENAI_KEY}`,
-        "Content-Type": "application/json",
+    
+    const expansionMessages = [
+      {
+        role: "system",
+        content:
+          "Ты помогаешь улучшить поиск по документации. Перефразируй запрос пользователя 3-5 разными способами, используя синонимы и альтернативные формулировки. Верни только переформулировки, каждую с новой строки, без нумерации и дополнительных комментариев.",
       },
-      body: JSON.stringify({
-        model: "gpt-5-mini",
-        messages: [
-          {
-            role: "system",
-            content:
-              "Ты помогаешь улучшить поиск по документации. Перефразируй запрос пользователя 3-5 разными способами, используя синонимы и альтернативные формулировки. Верни только переформулировки, каждую с новой строки, без нумерации и дополнительных комментариев.",
-          },
-          { role: "user", content: question },
-        ],
-        max_completion_tokens: 300,
-      }),
-    });
+      { role: "user", content: question },
+    ];
 
     let expandedQuery = question;
-    if (expansionResponse.ok) {
-      const expansionData = await expansionResponse.json();
-      const synonyms = expansionData?.choices?.[0]?.message?.content || "";
-      expandedQuery = `${question}\n${synonyms}`;
-      console.log("Query expanded with synonyms");
+    let expansionUsage: any = null;
+
+    if (expansionProvider === 'deepseek') {
+      if (DEEPSEEK_API_KEY) {
+        const expansionResponse = await fetch("https://api.deepseek.com/chat/completions", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: expansionModel,
+            messages: expansionMessages,
+            max_tokens: 300,
+            temperature: 0,
+          }),
+        });
+
+        if (expansionResponse.ok) {
+          const expansionData = await expansionResponse.json();
+          const synonyms = expansionData?.choices?.[0]?.message?.content || "";
+          expandedQuery = `${question}\n${synonyms}`;
+          expansionUsage = expansionData.usage;
+          console.log("Query expanded with synonyms (DeepSeek)");
+        }
+      }
+    } else {
+      const expansionResponse = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${OPENAI_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: expansionModel,
+          messages: expansionMessages,
+          max_completion_tokens: 300,
+        }),
+      });
+
+      if (expansionResponse.ok) {
+        const expansionData = await expansionResponse.json();
+        const synonyms = expansionData?.choices?.[0]?.message?.content || "";
+        expandedQuery = `${question}\n${synonyms}`;
+        expansionUsage = expansionData.usage;
+        console.log("Query expanded with synonyms (OpenAI)");
+      }
+    }
+
+    // Log query expansion token usage
+    if (expansionUsage) {
+      await logTokenUsageForAction(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, 'documentation_query_expansion', expansionModel, {
+        prompt_tokens: expansionUsage.prompt_tokens || 0,
+        completion_tokens: expansionUsage.completion_tokens || 0,
+        total_tokens: expansionUsage.total_tokens || 0,
+      });
     }
 
     // Create embedding
@@ -257,7 +319,7 @@ ${docsContext}
         throw new Error('DEEPSEEK_API_KEY not configured');
       }
 
-      const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
+      const response = await fetch("https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${DEEPSEEK_API_KEY}`,
