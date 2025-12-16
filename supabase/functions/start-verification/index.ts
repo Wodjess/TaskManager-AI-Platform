@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const ACTION_KEY = 'task_verification';
+const ACTION_KEY = "task_verification";
 
 interface ModelSettings {
   model_name: string;
@@ -21,17 +21,17 @@ async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promi
       `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
       {
         headers: {
-          'apikey': supabaseKey,
-          'Authorization': `Bearer ${supabaseKey}`,
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`,
         },
-      }
+      },
     );
-    
+
     if (!response.ok) return null;
     const data = await response.json();
     return data[0] || null;
   } catch (error) {
-    console.error('Error fetching model settings:', error);
+    console.error("Error fetching model settings:", error);
     return null;
   }
 }
@@ -40,16 +40,16 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
 ): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
-      method: 'POST',
+      method: "POST",
       headers: {
-        'apikey': supabaseKey,
-        'Authorization': `Bearer ${supabaseKey}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=minimal',
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
       },
       body: JSON.stringify({
         action_key: ACTION_KEY,
@@ -60,7 +60,7 @@ async function logTokenUsage(
       }),
     });
   } catch (error) {
-    console.error('Error logging token usage:', error);
+    console.error("Error logging token usage:", error);
   }
 }
 
@@ -82,9 +82,9 @@ serve(async (req) => {
 
     // Get model settings from database
     const settings = await getModelSettings(supabaseUrl, supabaseServiceKey);
-    const modelName = settings?.model_name || 'gpt-5.1-codex-max';
-    const apiProvider = settings?.api_provider || 'openai';
-    
+    const modelName = settings?.model_name || "gpt-5.1-codex-max";
+    const apiProvider = settings?.api_provider || "openai";
+
     console.log(`[start-verification] Using model: ${modelName}, provider: ${apiProvider}`);
     console.log("[start-verification] Creating verification job for task:", taskId);
 
@@ -122,7 +122,7 @@ serve(async (req) => {
         // Get GitLab token
         const gitlabToken = Deno.env.get("GITLAB_TOKEN");
         const gitlabUrl = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-        
+
         if (!gitlabToken) {
           throw new Error("GITLAB_TOKEN is not configured");
         }
@@ -138,7 +138,7 @@ serve(async (req) => {
               "PRIVATE-TOKEN": gitlabToken,
               "Content-Type": "application/json",
             },
-          }
+          },
         );
 
         if (!commitResponse.ok) {
@@ -155,7 +155,7 @@ serve(async (req) => {
               "PRIVATE-TOKEN": gitlabToken,
               "Content-Type": "application/json",
             },
-          }
+          },
         );
 
         if (!diffResponse.ok) {
@@ -186,7 +186,7 @@ serve(async (req) => {
                     "PRIVATE-TOKEN": gitlabToken,
                     "Content-Type": "application/json",
                   },
-                }
+                },
               );
 
               if (!contentResponse.ok) {
@@ -200,24 +200,24 @@ serve(async (req) => {
 
               const fileData = await contentResponse.json();
               // UTF-8 safe base64 decoding
-              let content = '';
+              let content = "";
               try {
-                const binary = atob(fileData.content.replace(/\n/g, ''));
+                const binary = atob(fileData.content.replace(/\n/g, ""));
                 const bytes = new Uint8Array(binary.length);
                 for (let i = 0; i < binary.length; i++) {
                   bytes[i] = binary.charCodeAt(i);
                 }
-                content = new TextDecoder('utf-8').decode(bytes);
+                content = new TextDecoder("utf-8").decode(bytes);
               } catch (e) {
                 console.error(`[background] Base64 decode error for ${filename}:`, e);
-                content = '';
+                content = "";
               }
 
               return {
                 filename,
                 status: diff.new_file ? "added" : "modified",
-                additions: diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0,
-                deletions: diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0,
+                additions: diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("+")).length : 0,
+                deletions: diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("-")).length : 0,
                 content,
               };
             } catch (error) {
@@ -228,7 +228,7 @@ serve(async (req) => {
                 content: null,
               };
             }
-          })
+          }),
         );
 
         // Fetch previous verification history if taskId provided
@@ -257,7 +257,7 @@ ${f.additions !== undefined ? `+${f.additions} -${f.deletions} changes` : ""}
 \`\`\`
 ${f.content || "Content not available"}
 \`\`\`
-`
+`,
           )
           .join("\n\n");
 
@@ -272,7 +272,7 @@ ${f.content || "Content not available"}
 - Confidence: ${v.confidence}%
 - Feedback: ${v.feedback}
 ${v.issues && v.issues.length > 0 ? `- Issues:\n${v.issues.map((issue: string) => `  * ${issue}`).join("\n")}` : ""}
-`
+`,
                 )
                 .join("\n")}`
             : "";
@@ -293,57 +293,52 @@ ${filesContext}
 ${historyContext}
 
 ## Your Task:
-Analyze the code changes and provide a detailed assessment. You MUST respond with a valid JSON object in this exact format:
+Analyze the code and provide a detailed assessment. You MUST respond with a valid JSON object in this exact format:
 
 {
   "passed": boolean,
-  "confidence": number (0-100),
+  "confidence": number (0-100) of complete,
   "feedback": "string with detailed explanation",
   "issues": ["array", "of", "specific", "issues", "found"]
 }
 
-Be thorough but fair. Consider:
-1. Does the code implement what the task description requires?
-2. Are there any bugs or logic errors?
-3. Does the code follow best practices?
-4. Are edge cases handled?
-5. Is the code maintainable and readable?`;
+Be meticulous but fair in deciding whether the code implements what is required in the task description.`;
 
         // Get the appropriate API key
         const openaiKey = Deno.env.get("OPENAI_KEY");
         const deepseekKey = Deno.env.get("DEEPSEEK_API_KEY");
 
-        if (apiProvider === 'openai' && !openaiKey) {
+        if (apiProvider === "openai" && !openaiKey) {
           throw new Error("OPENAI_KEY is not configured");
         }
-        if (apiProvider === 'deepseek' && !deepseekKey) {
+        if (apiProvider === "deepseek" && !deepseekKey) {
           throw new Error("DEEPSEEK_API_KEY is not configured");
         }
 
         let verificationResult: any;
         let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
-        if (apiProvider === 'deepseek') {
+        if (apiProvider === "deepseek") {
           // DeepSeek API call
           console.log(`[background] Calling DeepSeek API with model: ${modelName}...`);
-          
+
           const messages = [
-            { role: 'system', content: 'You are a senior code reviewer. Respond only with valid JSON.' },
-            { role: 'user', content: prompt }
+            { role: "system", content: "You are a senior code reviewer. Respond only with valid JSON." },
+            { role: "user", content: prompt },
           ];
 
-          const deepseekResponse = await fetch('https://api.deepseek.com/chat/completions', {
-            method: 'POST',
+          const deepseekResponse = await fetch("https://api.deepseek.com/chat/completions", {
+            method: "POST",
             headers: {
-              'Authorization': `Bearer ${deepseekKey}`,
-              'Content-Type': 'application/json',
+              Authorization: `Bearer ${deepseekKey}`,
+              "Content-Type": "application/json",
             },
             body: JSON.stringify({
               model: modelName,
               messages: messages,
               temperature: 0,
               max_tokens: 8000,
-              response_format: { type: 'json_object' },
+              response_format: { type: "json_object" },
             }),
           });
 
@@ -354,8 +349,8 @@ Be thorough but fair. Consider:
           }
 
           const deepseekData = await deepseekResponse.json();
-          const responseText = deepseekData.choices?.[0]?.message?.content?.trim() || '';
-          
+          const responseText = deepseekData.choices?.[0]?.message?.content?.trim() || "";
+
           try {
             verificationResult = JSON.parse(responseText);
           } catch (parseError) {
@@ -370,7 +365,7 @@ Be thorough but fair. Consider:
               total_tokens: deepseekData.usage.total_tokens || 0,
             };
           }
-        } else if (modelName === 'gpt-5.1-codex-max') {
+        } else if (modelName === "gpt-5.1-codex-max") {
           // OpenAI Responses API for codex model
           console.log("[background] Calling OpenAI Responses API with gpt-5.1-codex-max...");
 
@@ -382,8 +377,8 @@ Be thorough but fair. Consider:
             },
             body: JSON.stringify({
               model: "gpt-5.1-codex-max",
-              max_output_tokens: 16000,
-              reasoning: { effort: "high" },
+              max_output_tokens: 10000,
+              reasoning: { effort: "low" },
               input: prompt,
               text: {
                 format: {
@@ -442,8 +437,8 @@ Be thorough but fair. Consider:
           console.log(`[background] Calling OpenAI Chat Completions API with ${modelName}...`);
 
           const messages = [
-            { role: 'system', content: 'You are a senior code reviewer. Respond only with valid JSON.' },
-            { role: 'user', content: prompt }
+            { role: "system", content: "You are a senior code reviewer. Respond only with valid JSON." },
+            { role: "user", content: prompt },
           ];
 
           const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -456,7 +451,7 @@ Be thorough but fair. Consider:
               model: modelName,
               messages: messages,
               max_completion_tokens: 8000,
-              response_format: { type: 'json_object' },
+              response_format: { type: "json_object" },
             }),
           });
 
@@ -467,7 +462,7 @@ Be thorough but fair. Consider:
           }
 
           const aiData = await aiResponse.json();
-          const responseText = aiData.choices?.[0]?.message?.content?.trim() || '';
+          const responseText = aiData.choices?.[0]?.message?.content?.trim() || "";
 
           try {
             verificationResult = JSON.parse(responseText);
@@ -594,7 +589,7 @@ Be thorough but fair. Consider:
       {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
         status: 202,
-      }
+      },
     );
   } catch (error) {
     console.error("[start-verification] Error:", error);
