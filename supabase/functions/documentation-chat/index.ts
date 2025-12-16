@@ -7,7 +7,7 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-const ACTION_KEY = 'documentation_chat';
+const ACTION_KEY = "documentation_chat";
 
 interface ModelSettings {
   model_name: string;
@@ -18,7 +18,11 @@ async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promi
   return getModelSettingsForAction(supabaseUrl, supabaseKey, ACTION_KEY);
 }
 
-async function getModelSettingsForAction(supabaseUrl: string, supabaseKey: string, actionKey: string): Promise<ModelSettings | null> {
+async function getModelSettingsForAction(
+  supabaseUrl: string,
+  supabaseKey: string,
+  actionKey: string,
+): Promise<ModelSettings | null> {
   try {
     const response = await fetch(
       `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${actionKey}&select=model_name,api_provider`,
@@ -26,9 +30,9 @@ async function getModelSettingsForAction(supabaseUrl: string, supabaseKey: strin
         headers: {
           Authorization: `Bearer ${supabaseKey}`,
           apikey: supabaseKey,
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
-      }
+      },
     );
     if (!response.ok) return null;
     const data = await response.json();
@@ -42,7 +46,7 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
 ): Promise<void> {
   return logTokenUsageForAction(supabaseUrl, supabaseKey, ACTION_KEY, modelName, usage);
 }
@@ -52,16 +56,16 @@ async function logTokenUsageForAction(
   supabaseKey: string,
   actionKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
 ): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
-      method: 'POST',
+      method: "POST",
       headers: {
         Authorization: `Bearer ${supabaseKey}`,
         apikey: supabaseKey,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
+        "Content-Type": "application/json",
+        Prefer: "return=minimal",
       },
       body: JSON.stringify({
         action_key: actionKey,
@@ -72,7 +76,7 @@ async function logTokenUsageForAction(
       }),
     });
   } catch (error) {
-    console.error('Error logging token usage:', error);
+    console.error("Error logging token usage:", error);
   }
 }
 
@@ -110,21 +114,25 @@ serve(async (req) => {
 
     // Get model settings
     const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-    const provider = modelSettings?.api_provider || 'openai';
-    const model = modelSettings?.model_name || 'gpt-5.1-codex-max';
-    
+    const provider = modelSettings?.api_provider || "openai";
+    const model = modelSettings?.model_name || "gpt-5.1-codex-max";
+
     console.log(`Using provider: ${provider}, model: ${model}`);
 
     // Get query expansion model settings
-    const expansionSettings = await getModelSettingsForAction(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, 'documentation_query_expansion');
-    const expansionProvider = expansionSettings?.api_provider || 'openai';
-    const expansionModel = expansionSettings?.model_name || 'gpt-5-mini';
-    
+    const expansionSettings = await getModelSettingsForAction(
+      SUPABASE_URL,
+      SUPABASE_SERVICE_ROLE_KEY,
+      "documentation_query_expansion",
+    );
+    const expansionProvider = expansionSettings?.api_provider || "openai";
+    const expansionModel = expansionSettings?.model_name || "gpt-5-mini";
+
     console.log(`Query expansion using: ${expansionProvider}/${expansionModel}`);
 
     // Expand query with synonyms
     console.log("Expanding query with synonyms...");
-    
+
     const expansionMessages = [
       {
         role: "system",
@@ -137,7 +145,7 @@ serve(async (req) => {
     let expandedQuery = question;
     let expansionUsage: any = null;
 
-    if (expansionProvider === 'deepseek') {
+    if (expansionProvider === "deepseek") {
       if (DEEPSEEK_API_KEY) {
         const expansionResponse = await fetch("https://api.deepseek.com/chat/completions", {
           method: "POST",
@@ -186,11 +194,17 @@ serve(async (req) => {
 
     // Log query expansion token usage
     if (expansionUsage) {
-      await logTokenUsageForAction(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, 'documentation_query_expansion', expansionModel, {
-        prompt_tokens: expansionUsage.prompt_tokens || 0,
-        completion_tokens: expansionUsage.completion_tokens || 0,
-        total_tokens: expansionUsage.total_tokens || 0,
-      });
+      await logTokenUsageForAction(
+        SUPABASE_URL,
+        SUPABASE_SERVICE_ROLE_KEY,
+        "documentation_query_expansion",
+        expansionModel,
+        {
+          prompt_tokens: expansionUsage.prompt_tokens || 0,
+          completion_tokens: expansionUsage.completion_tokens || 0,
+          total_tokens: expansionUsage.total_tokens || 0,
+        },
+      );
     }
 
     // Create embedding
@@ -314,9 +328,9 @@ ${docsContext}
     let answer = "";
     let usage: any = null;
 
-    if (provider === 'deepseek') {
+    if (provider === "deepseek") {
       if (!DEEPSEEK_API_KEY) {
-        throw new Error('DEEPSEEK_API_KEY not configured');
+        throw new Error("DEEPSEEK_API_KEY not configured");
       }
 
       const response = await fetch("https://api.deepseek.com/chat/completions", {
@@ -343,7 +357,7 @@ ${docsContext}
       }
     } else {
       // OpenAI - check if model requires Responses API
-      const requiresResponsesAPI = model.includes('codex');
+      const requiresResponsesAPI = model.includes("codex");
 
       if (requiresResponsesAPI) {
         const response = await fetch("https://api.openai.com/v1/responses", {
@@ -355,7 +369,7 @@ ${docsContext}
           body: JSON.stringify({
             model,
             max_output_tokens: 10000,
-            reasoning: { effort: "medium" },
+            reasoning: { effort: "low" },
             input: messages,
           }),
         });
@@ -366,7 +380,7 @@ ${docsContext}
           answer = "Я не смог корректно обработать этот запрос. Попробуй переформулировать вопрос.";
         } else {
           const data = await response.json();
-          
+
           if (data.output && Array.isArray(data.output)) {
             const messageOutput = data.output.find((item: any) => item.type === "message");
             if (messageOutput?.content) {
