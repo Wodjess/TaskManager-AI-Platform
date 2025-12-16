@@ -35,7 +35,7 @@ async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
 async function logTokenUsage(
   supabase: any,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
 ) {
   try {
     await supabase.from("token_usage_logs").insert({
@@ -190,7 +190,7 @@ serve(async (req) => {
     // Fetch file content if not cached
     if (!fileContent) {
       console.log("Fetching file content from GitLab...");
-      
+
       // First, find the project by name
       const projectsResponse = await fetch(
         `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(queueItem.repo_name)}&min_access_level=10`,
@@ -199,7 +199,7 @@ serve(async (req) => {
             "PRIVATE-TOKEN": GITLAB_TOKEN,
             "Content-Type": "application/json",
           },
-        }
+        },
       );
 
       if (!projectsResponse.ok) {
@@ -208,7 +208,7 @@ serve(async (req) => {
 
       const projects = await projectsResponse.json();
       const project = projects.find((p: any) => p.name === queueItem.repo_name);
-      
+
       if (!project) {
         throw new Error(`Project not found: ${queueItem.repo_name}`);
       }
@@ -221,7 +221,7 @@ serve(async (req) => {
             "PRIVATE-TOKEN": GITLAB_TOKEN,
             "Content-Type": "application/json",
           },
-        }
+        },
       );
 
       if (!contentResponse.ok) {
@@ -231,15 +231,15 @@ serve(async (req) => {
       const fileData = await contentResponse.json();
       // UTF-8 safe base64 decoding
       try {
-        const binary = atob(fileData.content.replace(/\n/g, ''));
+        const binary = atob(fileData.content.replace(/\n/g, ""));
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) {
           bytes[i] = binary.charCodeAt(i);
         }
-        fileContent = new TextDecoder('utf-8').decode(bytes);
+        fileContent = new TextDecoder("utf-8").decode(bytes);
       } catch (e) {
-        console.error('Base64 decode error:', e);
-        fileContent = '';
+        console.error("Base64 decode error:", e);
+        fileContent = "";
       }
     }
 
@@ -453,7 +453,7 @@ ${content}
               { role: "user", content: userPrompt },
             ],
             text: { format: { type: "text" } },
-            reasoning: { effort: "high" },
+            reasoning: { effort: "low" },
             max_output_tokens: 8000,
           }),
         });
@@ -543,7 +543,7 @@ async function writeToDocumentationRepo(
           "PRIVATE-TOKEN": token,
           "Content-Type": "application/json",
         },
-      }
+      },
     );
 
     if (!projectsResponse.ok) {
@@ -567,29 +567,26 @@ async function writeToDocumentationRepo(
           "PRIVATE-TOKEN": token,
           "Content-Type": "application/json",
         },
-      }
+      },
     );
 
     const fileExists = existsResponse.ok;
 
     // Create or update file
     const method = fileExists ? "PUT" : "POST";
-    const response = await fetch(
-      `${gitlabUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`,
-      {
-        method,
-        headers: {
-          "PRIVATE-TOKEN": token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          branch: "main",
-          content: content,
-          commit_message: `Update documentation for ${path}`,
-          encoding: "text",
-        }),
-      }
-    );
+    const response = await fetch(`${gitlabUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`, {
+      method,
+      headers: {
+        "PRIVATE-TOKEN": token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        branch: "main",
+        content: content,
+        commit_message: `Update documentation for ${path}`,
+        encoding: "text",
+      }),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
