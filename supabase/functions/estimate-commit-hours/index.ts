@@ -442,8 +442,8 @@ ${c.files
               { role: "system", content: systemPrompt },
               { role: "user", content: prompt },
             ],
-            reasoning: { effort: "high" },
-            max_output_tokens: 22500,
+            reasoning: { effort: "low" },
+            max_output_tokens: 10500,
             text: { format: { type: "json_object" } },
           }),
         });
