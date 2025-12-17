@@ -442,7 +442,7 @@ ${c.files
               { role: "system", content: systemPrompt },
               { role: "user", content: prompt },
             ],
-            reasoning: { effort: "meddium" },
+            reasoning: { effort: "medium" },
             max_output_tokens: 10500,
             text: { format: { type: "json_object" } },
           }),
