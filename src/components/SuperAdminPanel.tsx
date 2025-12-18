@@ -986,15 +986,17 @@ const SuperAdminPanel = () => {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Удалить пользователя?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Вы собираетесь полностью удалить пользователя <strong>"{deleteUserDialog.username}"</strong> из системы.
-              <br /><br />
-              Это действие необратимо. Будут удалены:
-              <ul className="list-disc list-inside mt-2">
-                <li>Аккаунт пользователя</li>
-                <li>Все данные профиля</li>
-                <li>Членство во всех workspaces</li>
-              </ul>
+            <AlertDialogDescription asChild>
+              <div>
+                Вы собираетесь полностью удалить пользователя <strong>"{deleteUserDialog.username}"</strong> из системы.
+                <br /><br />
+                Это действие необратимо. Будут удалены:
+                <ul className="list-disc list-inside mt-2">
+                  <li>Аккаунт пользователя</li>
+                  <li>Все данные профиля</li>
+                  <li>Членство во всех workspaces</li>
+                </ul>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1022,18 +1024,20 @@ const SuperAdminPanel = () => {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Удалить workspace?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Вы собираетесь удалить workspace <strong>"{deleteWorkspaceDialog.workspace?.name}"</strong>.
-              <br /><br />
-              Это действие необратимо. Будут удалены:
-              <ul className="list-disc list-inside mt-2">
-                <li>Все задачи workspace</li>
-                <li>Все приглашения</li>
-                <li>Документация и embeddings</li>
-                <li>Настройки AI и KPI</li>
-                <li>Секреты и API ключи</li>
-                <li>Участники будут отвязаны от workspace</li>
-              </ul>
+            <AlertDialogDescription asChild>
+              <div>
+                Вы собираетесь удалить workspace <strong>"{deleteWorkspaceDialog.workspace?.name}"</strong>.
+                <br /><br />
+                Это действие необратимо. Будут удалены:
+                <ul className="list-disc list-inside mt-2">
+                  <li>Все задачи workspace</li>
+                  <li>Все приглашения</li>
+                  <li>Документация и embeddings</li>
+                  <li>Настройки AI и KPI</li>
+                  <li>Секреты и API ключи</li>
+                  <li>Участники будут отвязаны от workspace</li>
+                </ul>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
