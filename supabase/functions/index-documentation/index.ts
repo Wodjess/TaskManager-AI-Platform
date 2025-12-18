@@ -32,6 +32,7 @@ serve(async (req) => {
     // Try to get workspace context from user token
     let gitProvider: GitProvider | null = null;
     let openaiKey: string | null = null;
+    let workspaceId: string | null = null;
     const authHeader = req.headers.get('Authorization');
     
     if (authHeader) {
@@ -40,7 +41,8 @@ serve(async (req) => {
       if (context) {
         gitProvider = context.gitProvider;
         openaiKey = context.secrets.OPENAI_KEY || null;
-        console.log(`Using workspace context, Git provider: ${gitProvider?.type}`);
+        workspaceId = context.workspaceId;
+        console.log(`Using workspace context, Git provider: ${gitProvider?.type}, workspaceId: ${workspaceId}`);
       }
     }
 
@@ -181,10 +183,16 @@ serve(async (req) => {
 
     console.log(`Found ${txtFiles.length} .txt files`);
 
-    // Get existing embeddings
-    const { data: existingEmbeddings } = await supabase
+    // Get existing embeddings for this workspace
+    let existingQuery = supabase
       .from('documentation_embeddings')
       .select('file_path, file_sha');
+    
+    if (workspaceId) {
+      existingQuery = existingQuery.eq('workspace_id', workspaceId);
+    }
+    
+    const { data: existingEmbeddings } = await existingQuery;
 
     const existingMap = new Map(
       (existingEmbeddings || []).map(e => [e.file_path, e.file_sha])
@@ -299,8 +307,9 @@ serve(async (req) => {
                 file_sha: file.id,
                 content,
                 embedding,
+                workspace_id: workspaceId,
                 updated_at: new Date().toISOString(),
-              }, { onConflict: 'file_path' });
+              }, { onConflict: 'file_path,workspace_id' });
 
             existingSha ? updated++ : indexed++;
           } catch (error) {
@@ -315,7 +324,7 @@ serve(async (req) => {
       }
     }
 
-    // Delete obsolete embeddings
+    // Delete obsolete embeddings for this workspace
     const currentFilePaths = new Set(txtFiles.map((f: any) => f.path));
     const toDelete = Array.from(existingMap.keys()).filter(path => !currentFilePaths.has(path));
     
@@ -326,10 +335,16 @@ serve(async (req) => {
       const deleteBatchSize = 50;
       for (let i = 0; i < toDelete.length; i += deleteBatchSize) {
         const batch = toDelete.slice(i, i + deleteBatchSize);
-        const { error } = await supabase
+        let deleteQuery = supabase
           .from('documentation_embeddings')
           .delete()
           .in('file_path', batch);
+        
+        if (workspaceId) {
+          deleteQuery = deleteQuery.eq('workspace_id', workspaceId);
+        }
+        
+        const { error } = await deleteQuery;
         
         if (error) {
           console.error(`Error deleting batch ${i}-${i + batch.length}:`, error);
