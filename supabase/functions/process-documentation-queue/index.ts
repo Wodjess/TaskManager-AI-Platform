@@ -1,13 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { getWorkspaceSecrets, type GitProvider } from '../_shared/workspace-utils.ts';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// Documentation repo path in GitLab
+// Documentation repo path
 const DOCUMENTATION_PROJECT = "Documentation";
 const ACTION_KEY = "documentation_generation";
 
@@ -15,6 +16,14 @@ interface ModelSettings {
   model_name: string;
   api_provider: string;
   api_endpoint: string;
+}
+
+interface WorkspaceSecrets {
+  GITLAB_TOKEN?: string;
+  GITLAB_URL?: string;
+  GITHUB_TOKEN?: string;
+  OPENAI_KEY?: string;
+  DEEPSEEK_API_KEY?: string;
 }
 
 async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
@@ -50,20 +59,56 @@ async function logTokenUsage(
   }
 }
 
+// Get secrets from workspace or fall back to global env
+async function getSecrets(supabase: any, workspaceId?: string): Promise<WorkspaceSecrets> {
+  // Try workspace secrets first
+  if (workspaceId) {
+    const { data } = await supabase
+      .from('workspace_secrets')
+      .select('secret_key, secret_value')
+      .eq('workspace_id', workspaceId);
+    
+    if (data && data.length > 0) {
+      const secrets: WorkspaceSecrets = {};
+      for (const s of data) {
+        secrets[s.secret_key as keyof WorkspaceSecrets] = s.secret_value;
+      }
+      if (secrets.GITLAB_TOKEN || secrets.GITHUB_TOKEN) {
+        return secrets;
+      }
+    }
+  }
+
+  // Fall back to global env
+  return {
+    GITLAB_TOKEN: Deno.env.get('GITLAB_TOKEN'),
+    GITLAB_URL: Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru',
+    GITHUB_TOKEN: Deno.env.get('GITHUB_TOKEN'),
+    OPENAI_KEY: Deno.env.get('OPENAI_KEY'),
+    DEEPSEEK_API_KEY: Deno.env.get('DEEPSEEK_API_KEY'),
+  };
+}
+
+function getGitProvider(secrets: WorkspaceSecrets): GitProvider | null {
+  if (secrets.GITLAB_TOKEN) {
+    return { type: 'gitlab', token: secrets.GITLAB_TOKEN, url: secrets.GITLAB_URL || 'https://git.swifttask.ru' };
+  }
+  if (secrets.GITHUB_TOKEN) {
+    return { type: 'github', token: secrets.GITHUB_TOKEN, url: 'https://api.github.com' };
+  }
+  return null;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
-  const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
-  const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-  const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-  const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
   const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
   const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
-  if (!GITLAB_TOKEN || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.error("Missing required environment variables");
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    console.error("Missing Supabase environment variables");
     return new Response(JSON.stringify({ error: "Missing environment variables" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -72,21 +117,33 @@ serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+  // Get secrets (will fall back to global env for cron jobs)
+  const secrets = await getSecrets(supabase);
+  const gitProvider = getGitProvider(secrets);
+
+  if (!gitProvider) {
+    console.error("No Git provider configured");
+    return new Response(JSON.stringify({ error: "No Git provider configured" }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
   // Get model settings
   const modelSettings = await getModelSettings(supabase);
   const apiProvider = modelSettings?.api_provider || "openai";
   const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
 
-  console.log(`Using provider: ${apiProvider}, model: ${modelName}`);
+  console.log(`Using provider: ${apiProvider}, model: ${modelName}, git: ${gitProvider.type}`);
 
   // Check for required API key
-  if (apiProvider === "openai" && !OPENAI_KEY) {
+  if (apiProvider === "openai" && !secrets.OPENAI_KEY) {
     return new Response(JSON.stringify({ error: "OPENAI_KEY not configured" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   }
-  if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) {
+  if (apiProvider === "deepseek" && !secrets.DEEPSEEK_API_KEY) {
     return new Response(JSON.stringify({ error: "DEEPSEEK_API_KEY not configured" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -189,58 +246,12 @@ serve(async (req) => {
 
     // Fetch file content if not cached
     if (!fileContent) {
-      console.log("Fetching file content from GitLab...");
+      console.log(`Fetching file content from ${gitProvider.type}...`);
+      fileContent = await fetchFileContent(gitProvider, queueItem.repo_name, queueItem.file_path, queueItem.branch_name);
+    }
 
-      // First, find the project by name
-      const projectsResponse = await fetch(
-        `${GITLAB_URL}/api/v4/projects?search=${encodeURIComponent(queueItem.repo_name)}&min_access_level=10`,
-        {
-          headers: {
-            "PRIVATE-TOKEN": GITLAB_TOKEN,
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      if (!projectsResponse.ok) {
-        throw new Error(`Failed to find project: ${projectsResponse.status}`);
-      }
-
-      const projects = await projectsResponse.json();
-      const project = projects.find((p: any) => p.name === queueItem.repo_name);
-
-      if (!project) {
-        throw new Error(`Project not found: ${queueItem.repo_name}`);
-      }
-
-      const encodedPath = encodeURIComponent(queueItem.file_path);
-      const contentResponse = await fetch(
-        `${GITLAB_URL}/api/v4/projects/${project.id}/repository/files/${encodedPath}?ref=${queueItem.branch_name}`,
-        {
-          headers: {
-            "PRIVATE-TOKEN": GITLAB_TOKEN,
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      if (!contentResponse.ok) {
-        throw new Error(`Failed to fetch file content: ${contentResponse.status}`);
-      }
-
-      const fileData = await contentResponse.json();
-      // UTF-8 safe base64 decoding
-      try {
-        const binary = atob(fileData.content.replace(/\n/g, ""));
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        fileContent = new TextDecoder("utf-8").decode(bytes);
-      } catch (e) {
-        console.error("Base64 decode error:", e);
-        fileContent = "";
-      }
+    if (!fileContent) {
+      throw new Error("Failed to fetch file content");
     }
 
     console.log(`File content length: ${fileContent.length} chars`);
@@ -249,8 +260,8 @@ serve(async (req) => {
     const documentation = await generateDocumentation(
       apiProvider,
       modelName,
-      OPENAI_KEY || "",
-      DEEPSEEK_API_KEY || "",
+      secrets.OPENAI_KEY || "",
+      secrets.DEEPSEEK_API_KEY || "",
       queueItem.file_path,
       queueItem.repo_name,
       queueItem.branch_name,
@@ -266,7 +277,7 @@ serve(async (req) => {
 
     // Write to documentation repo
     const docPath = `${queueItem.repo_name}/${queueItem.branch_name}/${queueItem.file_path}.Doc(1).txt`;
-    const writeResult = await writeToDocumentationRepo(GITLAB_TOKEN, GITLAB_URL, docPath, documentation);
+    const writeResult = await writeToDocumentationRepo(gitProvider, docPath, documentation);
 
     if (!writeResult.success) {
       throw new Error(writeResult.error || "Failed to write to Documentation repo");
@@ -324,6 +335,84 @@ serve(async (req) => {
     });
   }
 });
+
+async function fetchFileContent(gitProvider: GitProvider, repoName: string, filePath: string, branch: string): Promise<string | null> {
+  try {
+    if (gitProvider.type === 'gitlab') {
+      // Find project first
+      const projectsResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects?search=${encodeURIComponent(repoName)}&min_access_level=10`,
+        {
+          headers: {
+            "PRIVATE-TOKEN": gitProvider.token,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!projectsResponse.ok) {
+        throw new Error(`Failed to find project: ${projectsResponse.status}`);
+      }
+
+      const projects = await projectsResponse.json();
+      const project = projects.find((p: any) => p.name === repoName);
+
+      if (!project) {
+        throw new Error(`Project not found: ${repoName}`);
+      }
+
+      const encodedPath = encodeURIComponent(filePath);
+      const contentResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects/${project.id}/repository/files/${encodedPath}?ref=${branch}`,
+        {
+          headers: {
+            "PRIVATE-TOKEN": gitProvider.token,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!contentResponse.ok) {
+        throw new Error(`Failed to fetch file content: ${contentResponse.status}`);
+      }
+
+      const fileData = await contentResponse.json();
+      // UTF-8 safe base64 decoding
+      const binary = atob(fileData.content.replace(/\n/g, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder("utf-8").decode(bytes);
+    } else {
+      // GitHub
+      const contentResponse = await fetch(
+        `${gitProvider.url}/repos/${repoName}/contents/${filePath}?ref=${branch}`,
+        {
+          headers: {
+            "Authorization": `token ${gitProvider.token}`,
+            "Accept": "application/vnd.github.v3+json",
+          },
+        },
+      );
+
+      if (!contentResponse.ok) {
+        throw new Error(`Failed to fetch file content: ${contentResponse.status}`);
+      }
+
+      const fileData = await contentResponse.json();
+      const binary = atob(fileData.content.replace(/\n/g, ""));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+  } catch (e) {
+    console.error("Error fetching file content:", e);
+    return null;
+  }
+}
 
 async function updateJobProgress(supabase: any, jobId: string) {
   const { data: items } = await supabase
@@ -527,74 +616,130 @@ ${content}
 }
 
 async function writeToDocumentationRepo(
-  token: string,
-  gitlabUrl: string,
+  gitProvider: GitProvider,
   path: string,
   content: string,
 ): Promise<{ success: boolean; error?: string }> {
   console.log(`Writing to Documentation repo: ${path}`);
 
   try {
-    // Find Documentation project
-    const projectsResponse = await fetch(
-      `${gitlabUrl}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
-      {
+    if (gitProvider.type === 'gitlab') {
+      // Find Documentation project
+      const projectsResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
+        {
+          headers: {
+            "PRIVATE-TOKEN": gitProvider.token,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!projectsResponse.ok) {
+        return { success: false, error: `Failed to find Documentation project: ${projectsResponse.status}` };
+      }
+
+      const projects = await projectsResponse.json();
+      const docProject = projects.find((p: any) => p.name === DOCUMENTATION_PROJECT);
+
+      if (!docProject) {
+        return { success: false, error: "Documentation project not found" };
+      }
+
+      const encodedPath = encodeURIComponent(path);
+
+      // Check if file exists
+      const existsResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
+        {
+          headers: {
+            "PRIVATE-TOKEN": gitProvider.token,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      const fileExists = existsResponse.ok;
+
+      // Create or update file
+      const method = fileExists ? "PUT" : "POST";
+      const response = await fetch(`${gitProvider.url}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`, {
+        method,
         headers: {
-          "PRIVATE-TOKEN": token,
+          "PRIVATE-TOKEN": gitProvider.token,
           "Content-Type": "application/json",
         },
-      },
-    );
+        body: JSON.stringify({
+          branch: "main",
+          content: content,
+          commit_message: `Update documentation for ${path}`,
+          encoding: "text",
+        }),
+      });
 
-    if (!projectsResponse.ok) {
-      return { success: false, error: `Failed to find Documentation project: ${projectsResponse.status}` };
-    }
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("GitLab API error:", errorText);
+        return { success: false, error: `GitLab error: ${response.status}` };
+      }
 
-    const projects = await projectsResponse.json();
-    const docProject = projects.find((p: any) => p.name === DOCUMENTATION_PROJECT);
-
-    if (!docProject) {
-      return { success: false, error: "Documentation project not found" };
-    }
-
-    const encodedPath = encodeURIComponent(path);
-
-    // Check if file exists
-    const existsResponse = await fetch(
-      `${gitlabUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
-      {
-        headers: {
-          "PRIVATE-TOKEN": token,
-          "Content-Type": "application/json",
+      return { success: true };
+    } else {
+      // GitHub - find Documentation repo
+      const repoResponse = await fetch(
+        `${gitProvider.url}/repos/${DOCUMENTATION_PROJECT}`,
+        {
+          headers: {
+            "Authorization": `token ${gitProvider.token}`,
+            "Accept": "application/vnd.github.v3+json",
+          },
         },
-      },
-    );
+      );
 
-    const fileExists = existsResponse.ok;
+      if (!repoResponse.ok) {
+        return { success: false, error: "Documentation repository not found" };
+      }
 
-    // Create or update file
-    const method = fileExists ? "PUT" : "POST";
-    const response = await fetch(`${gitlabUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`, {
-      method,
-      headers: {
-        "PRIVATE-TOKEN": token,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        branch: "main",
-        content: content,
-        commit_message: `Update documentation for ${path}`,
-        encoding: "text",
-      }),
-    });
+      const repo = await repoResponse.json();
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("GitLab API error:", errorText);
-      return { success: false, error: `GitLab error: ${response.status}` };
+      // Check if file exists
+      const fileResponse = await fetch(
+        `${gitProvider.url}/repos/${repo.full_name}/contents/${path}`,
+        {
+          headers: {
+            "Authorization": `token ${gitProvider.token}`,
+            "Accept": "application/vnd.github.v3+json",
+          },
+        },
+      );
+
+      const existingFile = fileResponse.ok ? await fileResponse.json() : null;
+
+      // Create or update file
+      const response = await fetch(
+        `${gitProvider.url}/repos/${repo.full_name}/contents/${path}`,
+        {
+          method: "PUT",
+          headers: {
+            "Authorization": `token ${gitProvider.token}`,
+            "Accept": "application/vnd.github.v3+json",
+          },
+          body: JSON.stringify({
+            message: `Update documentation for ${path}`,
+            content: btoa(content),
+            sha: existingFile?.sha,
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error("GitHub API error:", errorText);
+        return { success: false, error: `GitHub error: ${response.status}` };
+      }
+
+      return { success: true };
     }
-
-    return { success: true };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : "Unknown error";
     return { success: false, error: errorMessage };
