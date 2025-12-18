@@ -7,7 +7,9 @@ import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import VoiceCall from '@/components/VoiceCall';
 import IncomingCallDialog from '@/components/IncomingCallDialog';
+import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 import { playIncomingCallSound, stopIncomingCallSound } from '@/utils/sounds';
+
 interface UserLayoutProps {
   children: ReactNode;
   username?: string;
@@ -171,6 +173,7 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
             </div>
 
             <div className="flex items-center gap-4">
+              <WorkspaceSwitcher />
               {username && (
                 <span className="text-sm text-muted-foreground">
                   Добро пожаловать, {username}!
