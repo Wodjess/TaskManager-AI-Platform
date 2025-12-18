@@ -472,7 +472,9 @@ const SuperAdminPanel = () => {
       await supabase.from('workspace_secrets').delete().eq('workspace_id', workspaceId);
       // 12. Delete workspace_members
       await supabase.from('workspace_members').delete().eq('workspace_id', workspaceId);
-      // 13. Finally delete the workspace itself
+      // 13. Delete user_roles bound to this workspace (prevents FK violation)
+      await supabase.from('user_roles').delete().eq('workspace_id', workspaceId);
+      // 14. Finally delete the workspace itself
       const { error } = await supabase.from('workspaces').delete().eq('id', workspaceId);
 
       if (error) throw error;
