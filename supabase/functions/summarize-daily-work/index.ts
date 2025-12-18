@@ -324,7 +324,7 @@ serve(async (req) => {
     if (gitProvider.type === 'gitlab') {
       // Fetch all accessible projects from GitLab
       const reposResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
+        `${gitProvider.baseUrl}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
         {
           headers: {
             'PRIVATE-TOKEN': gitProvider.token,
@@ -346,7 +346,7 @@ serve(async (req) => {
         const encodedRepo = encodeURIComponent(repo.path_with_namespace);
         
         const branchesResponse = await fetch(
-          `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
+          `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
           {
             headers: {
               'PRIVATE-TOKEN': gitProvider.token,
@@ -361,7 +361,7 @@ serve(async (req) => {
 
         for (const branch of branches) {
           const commitsResponse = await fetch(
-            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
+            `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
             {
               headers: {
                 'PRIVATE-TOKEN': gitProvider.token,
@@ -404,7 +404,7 @@ serve(async (req) => {
 
           const encodedRepo = encodeURIComponent(repo.path_with_namespace);
           const diffResponse = await fetch(
-            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commit.sha}/diff`,
+            `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commit.sha}/diff`,
             {
               headers: {
                 'PRIVATE-TOKEN': gitProvider.token,
