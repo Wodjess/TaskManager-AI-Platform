@@ -4,14 +4,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Building2, Users, Key, Mail, Trash2, Edit, Shield, Settings } from 'lucide-react';
+import { Plus, Building2, Users, Key, Mail, Trash2, Edit, Shield, Settings, Loader2 } from 'lucide-react';
 
 interface Workspace {
   id: string;
@@ -65,6 +66,12 @@ const SuperAdminPanel = () => {
   const [isCreateWorkspaceOpen, setIsCreateWorkspaceOpen] = useState(false);
   const [isInviteAdminOpen, setIsInviteAdminOpen] = useState(false);
   const [isManageSecretsOpen, setIsManageSecretsOpen] = useState(false);
+  const [deleteUserDialog, setDeleteUserDialog] = useState<{ open: boolean; userId: string; username: string }>({ 
+    open: false, 
+    userId: '', 
+    username: '' 
+  });
+  const [isDeleting, setIsDeleting] = useState(false);
   
   // Form states
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
@@ -379,6 +386,46 @@ const SuperAdminPanel = () => {
     }
   };
 
+  const handleDeleteUser = async () => {
+    if (!deleteUserDialog.userId) return;
+    setIsDeleting(true);
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Not authenticated');
+
+      const response = await supabase.functions.invoke('delete-user', {
+        body: { userId: deleteUserDialog.userId },
+      });
+
+      if (response.error) {
+        throw new Error(response.error.message || 'Failed to delete user');
+      }
+
+      toast({
+        title: "Пользователь удален",
+        description: `Пользователь "${deleteUserDialog.username}" полностью удален из системы`,
+      });
+
+      setDeleteUserDialog({ open: false, userId: '', username: '' });
+      
+      // Refresh data
+      if (selectedWorkspace) {
+        fetchWorkspaceMembers(selectedWorkspace.id);
+      }
+      fetchWorkspaces();
+    } catch (error) {
+      console.error('Error deleting user:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error instanceof Error ? error.message : "Не удалось удалить пользователя",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const getRoleBadgeVariant = (role: string) => {
     switch (role) {
       case 'workspace_admin':
@@ -594,6 +641,7 @@ const SuperAdminPanel = () => {
                         <TableHead>Пользователь</TableHead>
                         <TableHead>Роль</TableHead>
                         <TableHead>Добавлен</TableHead>
+                        <TableHead className="w-[50px]"></TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -615,11 +663,24 @@ const SuperAdminPanel = () => {
                           <TableCell className="text-muted-foreground">
                             {new Date(member.created_at).toLocaleDateString('ru-RU')}
                           </TableCell>
+                          <TableCell>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setDeleteUserDialog({
+                                open: true,
+                                userId: member.user_id,
+                                username: member.profiles?.username || 'Unknown'
+                              })}
+                            >
+                              <Trash2 className="w-4 h-4 text-destructive" />
+                            </Button>
+                          </TableCell>
                         </TableRow>
                       ))}
                       {workspaceMembers.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={3} className="text-center text-muted-foreground">
+                          <TableCell colSpan={4} className="text-center text-muted-foreground">
                             Нет участников
                           </TableCell>
                         </TableRow>
@@ -827,6 +888,42 @@ const SuperAdminPanel = () => {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Delete User Confirmation Dialog */}
+      <AlertDialog open={deleteUserDialog.open} onOpenChange={(open) => !isDeleting && setDeleteUserDialog({ ...deleteUserDialog, open })}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Удалить пользователя?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Вы собираетесь полностью удалить пользователя <strong>"{deleteUserDialog.username}"</strong> из системы.
+              <br /><br />
+              Это действие необратимо. Будут удалены:
+              <ul className="list-disc list-inside mt-2">
+                <li>Аккаунт пользователя</li>
+                <li>Все данные профиля</li>
+                <li>Членство во всех workspaces</li>
+              </ul>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Отмена</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteUser}
+              disabled={isDeleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Удаление...
+                </>
+              ) : (
+                'Удалить'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };
