@@ -735,14 +735,34 @@ serve(async (req) => {
     if (apiProvider === "openai" && !OPENAI_KEY) throw new Error("OPENAI_KEY not configured for this workspace");
     if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) throw new Error("DEEPSEEK_API_KEY not configured for this workspace");
 
-    console.log(`Starting estimate-commit-hours for date: ${targetDate}, userId: ${userId || "all"}`);
+    console.log(`Starting estimate-commit-hours for date: ${targetDate}, workspaceId: ${workspaceId}, userId: ${userId || "all"}`);
 
-    // Get users with auto_time_enabled
+    // First get workspace members to filter users by workspace
+    const { data: workspaceMembers, error: membersError } = await supabase
+      .from("workspace_members")
+      .select("user_id")
+      .eq("workspace_id", workspaceId);
+
+    if (membersError) throw membersError;
+
+    const memberUserIds = workspaceMembers?.map(m => m.user_id) || [];
+
+    if (memberUserIds.length === 0) {
+      console.log("No users found in workspace");
+      return new Response(JSON.stringify({ success: true, message: "Нет пользователей в workspace" }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    console.log(`Found ${memberUserIds.length} members in workspace`);
+
+    // Get profiles only for workspace members with auto_time_enabled
     let query = supabase
       .from("profiles")
       .select("user_id, username, full_name, gitlab_username")
       .eq("auto_time_enabled", true)
-      .not("username", "is", null);
+      .not("username", "is", null)
+      .in("user_id", memberUserIds);
 
     if (userId) {
       query = query.eq("user_id", userId);
