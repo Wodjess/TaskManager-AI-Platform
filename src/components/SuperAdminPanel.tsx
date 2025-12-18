@@ -78,6 +78,7 @@ const SuperAdminPanel = () => {
   const [newWorkspaceDescription, setNewWorkspaceDescription] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteWorkspaceId, setInviteWorkspaceId] = useState('');
+  const [inviteRole, setInviteRole] = useState<'workspace_admin' | 'workspace_user'>('workspace_admin');
   const [newSecretKey, setNewSecretKey] = useState('');
   const [newSecretValue, setNewSecretValue] = useState('');
 
@@ -272,19 +273,21 @@ const SuperAdminPanel = () => {
         .insert({
           email: inviteEmail.toLowerCase().trim(),
           workspace_id: inviteWorkspaceId,
-          role: 'workspace_admin',
+          role: inviteRole,
           invited_by: user.id,
         });
 
       if (error) throw error;
 
+      const roleLabel = inviteRole === 'workspace_admin' ? 'администратора' : 'исполнителя';
       toast({
         title: "Приглашение отправлено",
-        description: `Приглашение для ${inviteEmail} создано`,
+        description: `Приглашение для ${inviteEmail} (${roleLabel}) создано`,
       });
 
       setInviteEmail('');
       setInviteWorkspaceId('');
+      setInviteRole('workspace_admin');
       setIsInviteAdminOpen(false);
       fetchInvitations();
     } catch (error) {
@@ -778,9 +781,11 @@ const SuperAdminPanel = () => {
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Пригласить администратора</DialogTitle>
+                  <DialogTitle>Пригласить пользователя</DialogTitle>
                   <DialogDescription>
-                    Администратор workspace сможет создавать задачи и приглашать исполнителей
+                    {inviteRole === 'workspace_admin' 
+                      ? 'Администратор workspace сможет создавать задачи и приглашать исполнителей'
+                      : 'Исполнитель сможет выполнять назначенные задачи'}
                   </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-4 py-4">
@@ -791,7 +796,7 @@ const SuperAdminPanel = () => {
                       type="email"
                       value={inviteEmail}
                       onChange={(e) => setInviteEmail(e.target.value)}
-                      placeholder="admin@example.com"
+                      placeholder="user@example.com"
                     />
                   </div>
                   <div className="space-y-2">
@@ -806,6 +811,18 @@ const SuperAdminPanel = () => {
                             {ws.name}
                           </SelectItem>
                         ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Роль</Label>
+                    <Select value={inviteRole} onValueChange={(value: 'workspace_admin' | 'workspace_user') => setInviteRole(value)}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="workspace_admin">Администратор</SelectItem>
+                        <SelectItem value="workspace_user">Исполнитель</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
