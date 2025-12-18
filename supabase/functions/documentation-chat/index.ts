@@ -48,8 +48,9 @@ async function logTokenUsage(
   supabaseKey: string,
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string | null,
 ): Promise<void> {
-  return logTokenUsageForAction(supabaseUrl, supabaseKey, ACTION_KEY, modelName, usage);
+  return logTokenUsageForAction(supabaseUrl, supabaseKey, ACTION_KEY, modelName, usage, workspaceId);
 }
 
 async function logTokenUsageForAction(
@@ -58,8 +59,20 @@ async function logTokenUsageForAction(
   actionKey: string,
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string | null,
 ): Promise<void> {
   try {
+    const body: any = {
+      action_key: actionKey,
+      model_name: modelName,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    };
+    if (workspaceId) {
+      body.workspace_id = workspaceId;
+    }
+    
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
       method: "POST",
       headers: {
@@ -68,13 +81,7 @@ async function logTokenUsageForAction(
         "Content-Type": "application/json",
         Prefer: "return=minimal",
       },
-      body: JSON.stringify({
-        action_key: actionKey,
-        model_name: modelName,
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
-        total_tokens: usage.total_tokens,
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     console.error("Error logging token usage:", error);
@@ -87,7 +94,7 @@ serve(async (req) => {
   }
 
   try {
-    const { question, chatHistory } = await req.json();
+    const { question, chatHistory, workspaceId } = await req.json();
 
     if (!question || typeof question !== "string") {
       return new Response(JSON.stringify({ error: "Question is required" }), {
@@ -95,6 +102,8 @@ serve(async (req) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    
+    console.log(`Processing question for workspace: ${workspaceId}`);
 
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -234,6 +243,7 @@ serve(async (req) => {
           completion_tokens: expansionUsage.completion_tokens || 0,
           total_tokens: expansionUsage.total_tokens || 0,
         },
+        workspaceId,
       );
     }
 
@@ -264,7 +274,7 @@ serve(async (req) => {
     const embeddingData = await embeddingResponse.json();
     const questionEmbedding = embeddingData.data[0].embedding;
 
-    // Perform semantic search
+    // Perform semantic search with workspace filtering
     console.log("Performing semantic search...");
     const embeddingString = `[${questionEmbedding.join(",")}]`;
 
@@ -272,6 +282,7 @@ serve(async (req) => {
       query_embedding_text: embeddingString,
       match_threshold: 0,
       match_count: 10,
+      p_workspace_id: workspaceId || null,
     });
 
     if (searchError) {
@@ -289,14 +300,22 @@ serve(async (req) => {
       .filter((word) => !["как", "что", "где", "когда", "почему", "зачем", "какой", "какая", "какие"].includes(word))
       .slice(0, 10);
 
+    // Keyword search with workspace filtering
     let keywordMatches: any[] = [];
     if (keywords.length > 0) {
       const keywordQuery = keywords.map((kw) => `content.ilike.%${kw}%`).join(",");
-      const { data: kwDocs } = await supabase
+      
+      let query = supabase
         .from("documentation_embeddings")
         .select("file_path, content")
         .or(keywordQuery)
         .limit(1);
+      
+      if (workspaceId) {
+        query = query.eq('workspace_id', workspaceId);
+      }
+      
+      const { data: kwDocs } = await query;
 
       if (kwDocs) {
         keywordMatches = kwDocs.map((doc) => ({
@@ -457,13 +476,13 @@ ${docsContext}
       answer = "Я не смог сформировать ответ на этот вопрос по доступной документации. Попробуй задать его иначе.";
     }
 
-    // Log token usage
+    // Log token usage with workspace_id
     if (usage) {
       await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
         prompt_tokens: usage.prompt_tokens || 0,
         completion_tokens: usage.completion_tokens || 0,
         total_tokens: usage.total_tokens || 0,
-      });
+      }, workspaceId);
     }
 
     return new Response(JSON.stringify({ answer }), {

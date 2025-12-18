@@ -19,6 +19,7 @@ interface FolderStructure {
 
 interface DocumentationListProps {
   onFileSelect?: (file: DocumentFile) => void;
+  workspaceId?: string | null;
 }
 
 export interface DocumentationListRef {
@@ -26,25 +27,34 @@ export interface DocumentationListRef {
 }
 
 export const DocumentationList = forwardRef<DocumentationListRef, DocumentationListProps>(
-  ({ onFileSelect }, ref) => {
+  ({ onFileSelect, workspaceId }, ref) => {
   const [documents, setDocuments] = useState<DocumentFile[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    fetchDocuments();
-  }, []);
+    if (workspaceId) {
+      fetchDocuments();
+    }
+  }, [workspaceId]);
 
   useImperativeHandle(ref, () => ({
     refresh: fetchDocuments
   }));
 
   const fetchDocuments = async () => {
+    if (!workspaceId) {
+      setDocuments([]);
+      setLoading(false);
+      return;
+    }
+    
     try {
       const { data, error } = await supabase
         .from('documentation_embeddings')
         .select('file_path, content')
+        .eq('workspace_id', workspaceId)
         .order('file_path');
 
       if (error) throw error;

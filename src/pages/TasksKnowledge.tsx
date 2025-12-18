@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { DocumentationList, DocumentationListRef } from '@/components/DocumentationList';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
@@ -31,6 +32,7 @@ const TasksKnowledge = () => {
     toast
   } = useToast();
   const { isAdmin } = useUserRole(user);
+  const { currentWorkspaceId } = useWorkspace();
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
@@ -41,14 +43,19 @@ const TasksKnowledge = () => {
   const docListRef = useRef<DocumentationListRef>(null);
 
   useEffect(() => {
-    fetchDocsCount();
-  }, []);
+    if (currentWorkspaceId) {
+      fetchDocsCount();
+    }
+  }, [currentWorkspaceId]);
 
   const fetchDocsCount = async () => {
+    if (!currentWorkspaceId) return;
+    
     try {
       const { count, error } = await supabase
         .from('documentation_embeddings')
-        .select('*', { count: 'exact', head: true });
+        .select('*', { count: 'exact', head: true })
+        .eq('workspace_id', currentWorkspaceId);
       
       if (!error) {
         setDocsCount(count);
@@ -104,7 +111,8 @@ const TasksKnowledge = () => {
       } = await supabase.functions.invoke('documentation-chat', {
         body: {
           question: chatInput,
-          chatHistory: chatMessages
+          chatHistory: chatMessages,
+          workspaceId: currentWorkspaceId
         }
       });
       if (error) throw error;
@@ -145,7 +153,7 @@ const TasksKnowledge = () => {
         {/* Documentation List Sidebar */}
         <ResizablePanel defaultSize={25} minSize={15} maxSize={50}>
           <div className="h-[80vh] border rounded-lg overflow-hidden bg-card">
-            <DocumentationList ref={docListRef} onFileSelect={setSelectedFile} />
+            <DocumentationList ref={docListRef} onFileSelect={setSelectedFile} workspaceId={currentWorkspaceId} />
           </div>
         </ResizablePanel>
 
