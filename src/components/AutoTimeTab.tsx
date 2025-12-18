@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { CalendarIcon, Clock, Play, RefreshCw, User } from "lucide-react";
@@ -13,6 +12,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
+import { useWorkspace } from "@/hooks/useWorkspace";
+
 interface Profile {
   user_id: string;
   username: string | null;
@@ -38,21 +39,43 @@ export function AutoTimeTab() {
   const [results, setResults] = useState<EstimationResult[]>([]);
   const [editingGitlab, setEditingGitlab] = useState<string | null>(null);
   const [gitlabValue, setGitlabValue] = useState("");
-  const {
-    toast
-  } = useToast();
+  const { toast } = useToast();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
+
   useEffect(() => {
-    fetchProfiles();
-  }, []);
+    if (!workspaceLoading && currentWorkspaceId) {
+      fetchProfiles();
+    }
+  }, [currentWorkspaceId, workspaceLoading]);
+
   const fetchProfiles = async () => {
+    if (!currentWorkspaceId) return;
+    
     try {
-      const {
-        data,
-        error
-      } = await supabase.from("profiles").select("user_id, username, full_name, gitlab_username, auto_time_enabled").order("full_name");
+      // First get workspace members
+      const { data: members, error: membersError } = await supabase
+        .from("workspace_members")
+        .select("user_id")
+        .eq("workspace_id", currentWorkspaceId);
+
+      if (membersError) throw membersError;
+
+      const userIds = members?.map(m => m.user_id) || [];
+      
+      if (userIds.length === 0) {
+        setProfiles([]);
+        setLoading(false);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("user_id, username, full_name, gitlab_username, auto_time_enabled")
+        .in("user_id", userIds)
+        .order("full_name");
+      
       if (error) throw error;
 
-      // Type assertion since the new columns might not be in generated types yet
       setProfiles(data as unknown as Profile[] || []);
     } catch (error) {
       console.error("Error fetching profiles:", error);

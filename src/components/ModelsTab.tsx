@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { Save, RefreshCw, Cpu, Coins, AlertTriangle } from "lucide-react";
+import { useWorkspace } from "@/hooks/useWorkspace";
 
 interface ModelSetting {
   id: string;
@@ -49,15 +50,24 @@ export const ModelsTab = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState<string | null>(null);
   const { toast } = useToast();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
 
   useEffect(() => {
-    fetchModels();
-    fetchTokenUsage();
-  }, []);
+    if (!workspaceLoading && currentWorkspaceId) {
+      fetchModels();
+      fetchTokenUsage();
+    }
+  }, [currentWorkspaceId, workspaceLoading]);
 
   const fetchModels = async () => {
+    if (!currentWorkspaceId) return;
+    
     try {
-      const { data, error } = await supabase.from("ai_model_settings").select("*").order("action_name");
+      const { data, error } = await supabase
+        .from("ai_model_settings")
+        .select("*")
+        .eq("workspace_id", currentWorkspaceId)
+        .order("action_name");
 
       if (error) throw error;
       setModels(data || []);
