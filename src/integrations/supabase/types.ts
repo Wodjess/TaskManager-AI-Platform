@@ -1045,6 +1045,19 @@ export type Database = {
               similarity: number
             }[]
           }
+        | {
+            Args: {
+              match_count?: number
+              match_threshold?: number
+              p_workspace_id?: string
+              query_embedding_text: string
+            }
+            Returns: {
+              content: string
+              file_path: string
+              similarity: number
+            }[]
+          }
       update_ai_writer_cron: {
         Args: { is_enabled: boolean; new_days: number }
         Returns: undefined
