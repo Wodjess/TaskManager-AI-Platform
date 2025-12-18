@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { getWorkspaceSecrets, getGitProvider } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -104,7 +105,7 @@ async function callAI(
         model,
         messages,
         max_tokens: maxTokens,
-        temperature: 0, // DeepSeek V3.2 uses temperature 0
+        temperature: 0,
       }),
     });
 
@@ -120,11 +121,9 @@ async function callAI(
       usage: data.usage,
     };
   } else {
-    // OpenAI - gpt-5-mini or gpt-5.1-codex-max
     const isCodexModel = model.includes('codex');
     
     if (isCodexModel) {
-      // Use Responses API for codex models
       const response = await fetch('https://api.openai.com/v1/responses', {
         method: 'POST',
         headers: {
@@ -158,8 +157,6 @@ async function callAI(
         } : undefined,
       };
     } else {
-      // Use Chat Completions API for gpt-5-mini
-      // Note: gpt-5-mini uses max_completion_tokens, NOT max_tokens, and does NOT support temperature
       const response = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -170,7 +167,6 @@ async function callAI(
           model,
           messages,
           max_completion_tokens: maxTokens,
-          // Note: temperature is NOT supported for gpt-5-mini
         }),
       });
 
@@ -195,29 +191,35 @@ serve(async (req) => {
   }
 
   try {
-    const { date, force = false } = await req.json();
+    const { date, force = false, workspaceId } = await req.json();
     const targetDate = date || new Date().toISOString().split('T')[0];
     
     console.log(`Starting daily summary for date: ${targetDate}, force: ${force}`);
 
-  const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-  const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-  const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
-  const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
-  const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
-  const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
+    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   
-  // Check base required variables
-  if (!GITLAB_TOKEN || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('Missing required environment variables: GITLAB_TOKEN, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
-  }
-  
-  // Check that at least one LLM API key is available
-  if (!OPENAI_KEY && !DEEPSEEK_API_KEY) {
-    throw new Error('Either OPENAI_KEY or DEEPSEEK_API_KEY must be configured');
-  }
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      throw new Error('Missing required environment variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY');
+    }
+
+    if (!workspaceId) {
+      throw new Error('workspaceId is required');
+    }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+    const gitProvider = getGitProvider(secrets);
+
+    if (!gitProvider) {
+      throw new Error('No Git provider configured for this workspace');
+    }
+
+    // Get API keys from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY || '';
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY;
 
     // Get model settings
     const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
@@ -226,15 +228,13 @@ serve(async (req) => {
     
     // Validate that the correct API key is available for the selected provider
     if (provider === 'openai' && !OPENAI_KEY) {
-      throw new Error('OPENAI_KEY not configured but OpenAI provider selected in ai_model_settings');
+      throw new Error('OPENAI_KEY not configured for this workspace but OpenAI provider selected');
     }
     if (provider === 'deepseek' && !DEEPSEEK_API_KEY) {
-      throw new Error('DEEPSEEK_API_KEY not configured but DeepSeek provider selected in ai_model_settings');
+      throw new Error('DEEPSEEK_API_KEY not configured for this workspace but DeepSeek provider selected');
     }
     
-    console.log(`Using LLM provider: ${provider}, model: ${model}`);
-    
-    console.log(`Using provider: ${provider}, model: ${model}`);
+    console.log(`Using LLM provider: ${provider}, model: ${model}, git: ${gitProvider.type}`);
 
     // Check if we have cached data and force is false
     if (!force) {
@@ -242,6 +242,7 @@ serve(async (req) => {
         .from('daily_summaries')
         .select('*')
         .eq('date', targetDate)
+        .eq('workspace_id', workspaceId)
         .single();
 
       if (!cacheError && cachedSummary) {
@@ -268,26 +269,6 @@ serve(async (req) => {
 
     console.log(`Found ${profiles.length} users in profiles`);
 
-    // Fetch all accessible projects from GitLab
-    const reposResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!reposResponse.ok) {
-      const errorText = await reposResponse.text();
-      console.error('GitLab API error fetching repos:', reposResponse.status, errorText);
-      throw new Error(`Failed to fetch repositories: ${reposResponse.status}`);
-    }
-
-    const repos = await reposResponse.json();
-    console.log(`Found ${repos.length} repositories`);
-
     // Collect all commits from all repos and branches
     const allCommits: Commit[] = [];
     const seenCommitShas = new Set<string>();
@@ -295,89 +276,206 @@ serve(async (req) => {
     startOfDay.setHours(0, 0, 0, 0);
     const since = startOfDay.toISOString();
 
-    for (const repo of repos) {
-      const encodedRepo = encodeURIComponent(repo.path_with_namespace);
-      
-      // Fetch all branches
-      const branchesResponse = await fetch(
-        `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
+    if (gitProvider.type === 'gitlab') {
+      // Fetch all accessible projects from GitLab
+      const reposResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
         {
           headers: {
-            'PRIVATE-TOKEN': GITLAB_TOKEN,
+            'PRIVATE-TOKEN': gitProvider.token,
             'Content-Type': 'application/json',
           },
         }
       );
 
-      if (!branchesResponse.ok) continue;
+      if (!reposResponse.ok) {
+        const errorText = await reposResponse.text();
+        console.error('GitLab API error fetching repos:', reposResponse.status, errorText);
+        throw new Error(`Failed to fetch repositories: ${reposResponse.status}`);
+      }
 
-      const branches = await branchesResponse.json();
+      const repos = await reposResponse.json();
+      console.log(`Found ${repos.length} repositories`);
 
-      for (const branch of branches) {
-        const commitsResponse = await fetch(
-          `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
+      for (const repo of repos) {
+        const encodedRepo = encodeURIComponent(repo.path_with_namespace);
+        
+        const branchesResponse = await fetch(
+          `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
           {
             headers: {
-              'PRIVATE-TOKEN': GITLAB_TOKEN,
+              'PRIVATE-TOKEN': gitProvider.token,
               'Content-Type': 'application/json',
             },
           }
         );
 
-        if (!commitsResponse.ok) continue;
+        if (!branchesResponse.ok) continue;
 
-        const commits = await commitsResponse.json();
-        
-        for (const commit of commits) {
-          if (seenCommitShas.has(commit.id)) continue;
-          seenCommitShas.add(commit.id);
+        const branches = await branchesResponse.json();
 
-          const commitDate = new Date(commit.authored_date);
-          const commitDateStr = commitDate.toISOString().split('T')[0];
+        for (const branch of branches) {
+          const commitsResponse = await fetch(
+            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits?ref_name=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
+            {
+              headers: {
+                'PRIVATE-TOKEN': gitProvider.token,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+
+          if (!commitsResponse.ok) continue;
+
+          const commits = await commitsResponse.json();
           
-          if (commitDateStr !== targetDate) continue;
+          for (const commit of commits) {
+            if (seenCommitShas.has(commit.id)) continue;
+            seenCommitShas.add(commit.id);
 
-          allCommits.push({
-            sha: commit.id,
-            message: commit.message,
-            repo: repo.name,
-            branch: branch.name,
-            date: commit.authored_date,
-            author_login: commit.author_name || '',
-            author_name: commit.author_name,
-          });
+            const commitDate = new Date(commit.authored_date);
+            const commitDateStr = commitDate.toISOString().split('T')[0];
+            
+            if (commitDateStr !== targetDate) continue;
+
+            allCommits.push({
+              sha: commit.id,
+              message: commit.message,
+              repo: repo.name,
+              branch: branch.name,
+              date: commit.authored_date,
+              author_login: commit.author_name || '',
+              author_name: commit.author_name,
+            });
+          }
+        }
+      }
+
+      // Load diffs for all commits
+      for (const commit of allCommits) {
+        try {
+          const repo = repos.find((r: any) => r.name === commit.repo);
+          if (!repo) continue;
+
+          const encodedRepo = encodeURIComponent(repo.path_with_namespace);
+          const diffResponse = await fetch(
+            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commit.sha}/diff`,
+            {
+              headers: {
+                'PRIVATE-TOKEN': gitProvider.token,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+
+          if (diffResponse.ok) {
+            const diffs = await diffResponse.json();
+            const diffText = diffs.map((d: any) => d.diff).join('\n');
+            commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
+          }
+        } catch (error) {
+          console.error(`Error loading diff for commit ${commit.sha}:`, error);
+        }
+      }
+    } else {
+      // GitHub
+      const reposResponse = await fetch(
+        `https://api.github.com/user/repos?per_page=100&sort=updated`,
+        {
+          headers: {
+            Authorization: `Bearer ${gitProvider.token}`,
+            Accept: 'application/vnd.github.v3+json',
+          },
+        }
+      );
+
+      if (!reposResponse.ok) {
+        throw new Error(`Failed to fetch repositories from GitHub: ${reposResponse.status}`);
+      }
+
+      const repos = await reposResponse.json();
+      console.log(`Found ${repos.length} repositories from GitHub`);
+
+      for (const repo of repos) {
+        const branchesResponse = await fetch(
+          `https://api.github.com/repos/${repo.full_name}/branches?per_page=100`,
+          {
+            headers: {
+              Authorization: `Bearer ${gitProvider.token}`,
+              Accept: 'application/vnd.github.v3+json',
+            },
+          }
+        );
+
+        if (!branchesResponse.ok) continue;
+
+        const branches = await branchesResponse.json();
+
+        for (const branch of branches) {
+          const commitsResponse = await fetch(
+            `https://api.github.com/repos/${repo.full_name}/commits?sha=${encodeURIComponent(branch.name)}&since=${since}&per_page=100`,
+            {
+              headers: {
+                Authorization: `Bearer ${gitProvider.token}`,
+                Accept: 'application/vnd.github.v3+json',
+              },
+            }
+          );
+
+          if (!commitsResponse.ok) continue;
+
+          const commits = await commitsResponse.json();
+          
+          for (const commit of commits) {
+            if (seenCommitShas.has(commit.sha)) continue;
+            seenCommitShas.add(commit.sha);
+
+            const commitDate = new Date(commit.commit.author.date);
+            const commitDateStr = commitDate.toISOString().split('T')[0];
+            
+            if (commitDateStr !== targetDate) continue;
+
+            allCommits.push({
+              sha: commit.sha,
+              message: commit.commit.message,
+              repo: repo.name,
+              branch: branch.name,
+              date: commit.commit.author.date,
+              author_login: commit.author?.login || '',
+              author_name: commit.commit.author.name,
+            });
+          }
+        }
+      }
+
+      // Load diffs for all commits
+      for (const commit of allCommits) {
+        try {
+          const repo = repos.find((r: any) => r.name === commit.repo);
+          if (!repo) continue;
+
+          const commitResponse = await fetch(
+            `https://api.github.com/repos/${repo.full_name}/commits/${commit.sha}`,
+            {
+              headers: {
+                Authorization: `Bearer ${gitProvider.token}`,
+                Accept: 'application/vnd.github.v3+json',
+              },
+            }
+          );
+
+          if (commitResponse.ok) {
+            const commitData = await commitResponse.json();
+            const diffText = (commitData.files || []).map((f: any) => f.patch || '').join('\n');
+            commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
+          }
+        } catch (error) {
+          console.error(`Error loading diff for commit ${commit.sha}:`, error);
         }
       }
     }
 
     console.log(`Collected ${allCommits.length} commits for ${targetDate}`);
-
-    // Load diffs for all commits
-    for (const commit of allCommits) {
-      try {
-        const repo = repos.find((r: any) => r.name === commit.repo);
-        if (!repo) continue;
-
-        const encodedRepo = encodeURIComponent(repo.path_with_namespace);
-        const diffResponse = await fetch(
-          `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commit.sha}/diff`,
-          {
-            headers: {
-              'PRIVATE-TOKEN': GITLAB_TOKEN,
-              'Content-Type': 'application/json',
-            },
-          }
-        );
-
-        if (diffResponse.ok) {
-          const diffs = await diffResponse.json();
-          const diffText = diffs.map((d: any) => d.diff).join('\n');
-          commit.diff = diffText.length > 30000 ? diffText.substring(0, 30000) + '\n... (truncated)' : diffText;
-        }
-      } catch (error) {
-        console.error(`Error loading diff for commit ${commit.sha}:`, error);
-      }
-    }
 
     // Group commits by user
     const userCommitsMap = new Map<string, Commit[]>();
@@ -468,7 +566,6 @@ serve(async (req) => {
 
         summary = result.content || summary;
 
-        // Log token usage
         if (result.usage) {
           await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
             prompt_tokens: result.usage.prompt_tokens || 0,
@@ -509,10 +606,11 @@ serve(async (req) => {
       .upsert(
         {
           date: targetDate,
+          workspace_id: workspaceId,
           summary_data: responseData,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: 'date' }
+        { onConflict: 'date,workspace_id' }
       );
 
     return new Response(
