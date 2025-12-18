@@ -65,6 +65,7 @@ export type Database = {
           enabled: boolean
           id: string
           updated_at: string | null
+          workspace_id: string | null
         }
         Insert: {
           created_at?: string | null
@@ -72,6 +73,7 @@ export type Database = {
           enabled?: boolean
           id?: string
           updated_at?: string | null
+          workspace_id?: string | null
         }
         Update: {
           created_at?: string | null
@@ -79,8 +81,17 @@ export type Database = {
           enabled?: boolean
           id?: string
           updated_at?: string | null
+          workspace_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "ai_writer_settings_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       call_signals: {
         Row: {

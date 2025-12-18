@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { format, addDays } from "date-fns";
 import { ru } from "date-fns/locale";
 import { CalendarIcon, Play, RefreshCw, FileText, CheckCircle2, XCircle, Clock, Loader2, FileCode, Timer, StopCircle, Settings, Zap } from "lucide-react";
@@ -69,6 +70,7 @@ interface AIWriterSettings {
 
 export const AIWriterTab = () => {
   const { toast } = useToast();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
   const [updates, setUpdates] = useState<DocumentationUpdate[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [isLoading, setIsLoading] = useState(true);
@@ -85,10 +87,11 @@ export const AIWriterTab = () => {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
 
   useEffect(() => {
+    if (!currentWorkspaceId || workspaceLoading) return;
     fetchUpdates();
     checkJobStatus();
     fetchSettings();
-  }, []);
+  }, [currentWorkspaceId, workspaceLoading]);
 
   // Poll for job status every 10 seconds when running
   useEffect(() => {
@@ -103,15 +106,31 @@ export const AIWriterTab = () => {
     return () => clearInterval(interval);
   }, [jobStatus.isRunning, currentJobId]);
   const fetchSettings = async () => {
+    if (!currentWorkspaceId) return;
     try {
       const { data, error } = await supabase
         .from("ai_writer_settings")
         .select("*")
+        .eq("workspace_id", currentWorkspaceId)
         .limit(1)
-        .single();
+        .maybeSingle();
       
       if (error) {
         console.error("Error fetching settings:", error);
+        return;
+      }
+      
+      // If no settings exist for this workspace, create default
+      if (!data) {
+        const { data: newSettings, error: createError } = await supabase
+          .from("ai_writer_settings")
+          .insert({ workspace_id: currentWorkspaceId, enabled: false, days_period: 7 })
+          .select()
+          .single();
+        
+        if (!createError && newSettings) {
+          setSettings(newSettings as AIWriterSettings);
+        }
         return;
       }
       
@@ -164,10 +183,12 @@ export const AIWriterTab = () => {
   };
 
   const fetchUpdates = async () => {
+    if (!currentWorkspaceId) return;
     try {
       const { data, error } = await supabase
         .from("documentation_updates")
         .select("*")
+        .eq("workspace_id", currentWorkspaceId)
         .order("run_date", { ascending: false })
         .limit(50);
       
@@ -185,11 +206,12 @@ export const AIWriterTab = () => {
     }
   };
   const fetchQueueItems = async (jobId: string) => {
+    if (!currentWorkspaceId) return;
     try {
       const {
         data,
         error
-      } = await supabase.from("documentation_queue").select("*").eq("job_id", jobId).order("created_at", {
+      } = await supabase.from("documentation_queue").select("*").eq("job_id", jobId).eq("workspace_id", currentWorkspaceId).order("created_at", {
         ascending: true
       });
       if (error) throw error;
@@ -199,12 +221,13 @@ export const AIWriterTab = () => {
     }
   };
   const checkJobStatus = async () => {
+    if (!currentWorkspaceId) return;
     try {
-      // Check for processing jobs
+      // Check for processing jobs - filter by workspace
       const {
         data,
         error
-      } = await supabase.from("documentation_updates").select("*").in("status", ["processing", "scanning"]).order("created_at", {
+      } = await supabase.from("documentation_updates").select("*").eq("workspace_id", currentWorkspaceId).in("status", ["processing", "scanning"]).order("created_at", {
         ascending: false
       }).limit(1);
       if (error) throw error;

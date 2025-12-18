@@ -41,9 +41,22 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string
 ): Promise<void> {
   try {
+    const body: Record<string, any> = {
+      action_key: ACTION_KEY,
+      model_name: modelName,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    };
+    
+    if (workspaceId) {
+      body.workspace_id = workspaceId;
+    }
+
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
       method: 'POST',
       headers: {
@@ -52,13 +65,7 @@ async function logTokenUsage(
         'Content-Type': 'application/json',
         'Prefer': 'return=minimal',
       },
-      body: JSON.stringify({
-        action_key: ACTION_KEY,
-        model_name: modelName,
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
-        total_tokens: usage.total_tokens,
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     console.error('Error logging token usage:', error);
@@ -174,10 +181,18 @@ serve(async (req) => {
       });
     }
 
-    // Fetch all user profiles to map user IDs to usernames
+    // Fetch profiles only for workspace members to prevent data leakage
+    const { data: workspaceMembers } = await supabase
+      .from("workspace_members")
+      .select("user_id")
+      .eq("workspace_id", workspaceId);
+
+    const memberUserIds = workspaceMembers?.map(m => m.user_id) || [];
+
     const { data: profiles, error: profilesError } = await supabase
       .from("profiles")
-      .select("user_id, username, full_name");
+      .select("user_id, username, full_name")
+      .in("user_id", memberUserIds.length > 0 ? memberUserIds : ['00000000-0000-0000-0000-000000000000']);
 
     if (profilesError) {
       console.error("Error fetching profiles:", profilesError);
@@ -359,8 +374,8 @@ ${tasksContext}
       answer = "Не удалось получить ответ";
     }
 
-    // Log token usage
-    await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, modelName, tokenUsage);
+    // Log token usage with workspace_id
+    await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, modelName, tokenUsage, workspaceId);
     console.log("Token usage:", tokenUsage);
 
     return new Response(JSON.stringify({ answer }), {
