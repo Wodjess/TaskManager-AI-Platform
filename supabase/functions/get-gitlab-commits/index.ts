@@ -1,4 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { 
+  getWorkspaceContextFromToken, 
+  fetchCommits 
+} from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,90 +16,72 @@ serve(async (req) => {
 
   try {
     const { repo, branch = 'main', author } = await req.json();
-    
+
     if (!repo) {
       return new Response(
-        JSON.stringify({ error: 'Repository is required' }),
+        JSON.stringify({ error: 'Repository name is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-    
-    if (!GITLAB_TOKEN) {
-      console.error('GITLAB_TOKEN is not set');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
       return new Response(
-        JSON.stringify({ error: 'GitLab token not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log(`Fetching commits for repo: ${repo}, branch: ${branch}, author: ${author || 'all'}`);
+    const token = authHeader.replace('Bearer ', '');
+    const ctx = await getWorkspaceContextFromToken(supabaseUrl, supabaseServiceKey, token);
 
-    const encodedRepo = encodeURIComponent(repo);
-    
-    // Build query params for GitLab
-    const params = new URLSearchParams({
-      ref_name: branch,
-      per_page: '20',
-    });
-    
-    if (author) {
-      params.append('author', author);
-    }
-
-    const response = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits?${params}`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('GitLab API error:', response.status, errorText);
-      
-      let errorMessage = `GitLab API error: ${response.status}`;
-      if (response.status === 404) {
-        errorMessage = `Репозиторий "${repo}" или ветка "${branch}" не найдены. Проверьте названия.`;
-      } else if (response.status === 401) {
-        errorMessage = 'GitLab токен недействителен или отсутствует';
-      } else if (response.status === 403) {
-        errorMessage = 'Нет прав доступа к репозиторию. Проверьте разрешения GitLab токена.';
-      }
-      
+    if (!ctx) {
       return new Response(
-        JSON.stringify({ error: errorMessage }),
-        { status: response.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'No workspace found for user' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const commits = await response.json();
-    
-    // Format commits for display (GitLab format)
-    const formattedCommits = commits.map((commit: any) => ({
-      sha: commit.id,
-      message: commit.message,
-      author: commit.author_name,
-      date: commit.authored_date,
-      url: commit.web_url,
-    }));
+    if (!ctx.gitProvider) {
+      return new Response(
+        JSON.stringify({ error: 'No git provider configured for workspace' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
-    console.log(`Found ${formattedCommits.length} commits`);
+    console.log(`Fetching commits for ${repo}/${branch} from ${ctx.gitProvider.type}, author: ${author || 'all'}`);
+
+    const commits = await fetchCommits(ctx.gitProvider, repo, branch, { author, perPage: 20 });
+
+    console.log(`Found ${commits.length} commits`);
 
     return new Response(
-      JSON.stringify({ commits: formattedCommits }),
+      JSON.stringify({ commits, provider: ctx.gitProvider.type }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
     console.error('Error in get-gitlab-commits:', error);
+    
+    let errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    let status = 500;
+
+    if (errorMessage.includes('404')) {
+      errorMessage = 'Repository or branch not found';
+      status = 404;
+    } else if (errorMessage.includes('401')) {
+      errorMessage = 'Git token is invalid';
+      status = 401;
+    } else if (errorMessage.includes('403')) {
+      errorMessage = 'No access to repository';
+      status = 403;
+    }
+
     return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify({ error: errorMessage }),
+      { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });
