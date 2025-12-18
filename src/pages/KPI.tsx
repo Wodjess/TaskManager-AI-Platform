@@ -6,6 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import UserLayout from '@/components/UserLayout';
 import { TrendingUp, CheckCircle2, Clock, AlertCircle, RussianRuble, Shield } from 'lucide-react';
 interface Task {
@@ -40,6 +41,7 @@ const KPI = () => {
   const {
     toast
   } = useToast();
+  const { currentWorkspaceId } = useWorkspace();
   const [profile, setProfile] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
@@ -69,9 +71,12 @@ const KPI = () => {
   };
 
   const fetchSettings = async () => {
+    if (!currentWorkspaceId) return;
     try {
       // Use RPC to get multiplier without exposing the value to users
-      const { data, error } = await supabase.rpc('get_hours_multiplier');
+      const { data, error } = await supabase.rpc('get_hours_multiplier', { 
+        _workspace_id: currentWorkspaceId 
+      });
 
       if (error) throw error;
 
@@ -184,9 +189,14 @@ const KPI = () => {
   useEffect(() => {
     if (user && !isAdmin) {
       fetchUserProfile();
-      fetchSettings();
     }
   }, [user, isAdmin]);
+  
+  useEffect(() => {
+    if (user && !isAdmin && currentWorkspaceId) {
+      fetchSettings();
+    }
+  }, [user, isAdmin, currentWorkspaceId]);
   useEffect(() => {
     if (user && !isAdmin && profile) {
       fetchTaskStats();
