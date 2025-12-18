@@ -5,14 +5,15 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import AdminPanel from '@/components/AdminPanel';
+import SuperAdminPanel from '@/components/SuperAdminPanel';
 import UserLayout from '@/components/UserLayout';
 import Tasks from './Tasks';
-import { LogOut, User } from 'lucide-react';
+import { LogOut, User, Shield } from 'lucide-react';
 
 const Index = () => {
   console.log('Index component rendering...');
   const { user, loading: authLoading, signOut } = useAuth();
-  const { isAdmin, loading: roleLoading } = useUserRole(user);
+  const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
   const navigate = useNavigate();
   
@@ -25,6 +26,7 @@ const Index = () => {
     user: !!user,
     authLoading,
     isAdmin,
+    isSuperAdmin,
     roleLoading
   });
 
@@ -67,6 +69,33 @@ const Index = () => {
     );
   }
 
+  // Super Admin view
+  if (isSuperAdmin) {
+    return (
+      <div className="min-h-screen bg-background">
+        <header className="border-b bg-card">
+          <div className="container mx-auto px-4 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield className="w-6 h-6 text-destructive" />
+                <span className="font-semibold">SwiftTask</span>
+                <span className="text-xs text-destructive font-medium">SUPER ADMIN</span>
+              </div>
+              <Button variant="outline" onClick={handleSignOut}>
+                <LogOut className="w-4 h-4 mr-2" />
+                Выйти
+              </Button>
+            </div>
+          </div>
+        </header>
+        <main className="container mx-auto px-4 py-8">
+          <SuperAdminPanel />
+        </main>
+      </div>
+    );
+  }
+
+  // Regular Admin view
   if (isAdmin) {
     return (
       <div className="min-h-screen bg-background">
