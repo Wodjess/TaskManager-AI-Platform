@@ -79,7 +79,7 @@ serve(async (req) => {
     
     if (gitProvider.type === 'gitlab') {
       const projectsResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
+        `${gitProvider.baseUrl}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
         {
           headers: {
             'PRIVATE-TOKEN': gitProvider.token,
@@ -101,7 +101,7 @@ serve(async (req) => {
     } else {
       // GitHub
       const repoResponse = await fetch(
-        `${gitProvider.url}/repos/${DOCUMENTATION_PROJECT}`,
+        `${gitProvider.baseUrl}/repos/${DOCUMENTATION_PROJECT}`,
         {
           headers: {
             'Authorization': `token ${gitProvider.token}`,
@@ -128,7 +128,7 @@ serve(async (req) => {
     
     if (gitProvider.type === 'gitlab') {
       const treeResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects/${docProject.id}/repository/tree?recursive=true&per_page=1000`,
+        `${gitProvider.baseUrl}/api/v4/projects/${docProject.id}/repository/tree?recursive=true&per_page=1000`,
         {
           headers: {
             'PRIVATE-TOKEN': gitProvider.token,
@@ -152,7 +152,7 @@ serve(async (req) => {
     } else {
       // GitHub
       const treeResponse = await fetch(
-        `${gitProvider.url}/repos/${docProject.full_name}/git/trees/main?recursive=1`,
+        `${gitProvider.baseUrl}/repos/${docProject.full_name}/git/trees/main?recursive=1`,
         {
           headers: {
             'Authorization': `token ${gitProvider.token}`,
@@ -210,7 +210,7 @@ serve(async (req) => {
             if (gitProvider!.type === 'gitlab') {
               const encodedPath = encodeURIComponent(file.path);
               const contentResponse = await fetch(
-                `${gitProvider!.url}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
+                `${gitProvider!.baseUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
                 {
                   headers: {
                     'PRIVATE-TOKEN': gitProvider!.token,
@@ -242,7 +242,7 @@ serve(async (req) => {
             } else {
               // GitHub
               const contentResponse = await fetch(
-                `${gitProvider!.url}/repos/${docProject.full_name}/contents/${file.path}`,
+                `${gitProvider!.baseUrl}/repos/${docProject.full_name}/contents/${file.path}`,
                 {
                   headers: {
                     'Authorization': `token ${gitProvider!.token}`,
