@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { User } from '@supabase/supabase-js';
 
+type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace_user' | null;
+
 export const useUserRole = (user: User | null) => {
-  const [role, setRole] = useState<'admin' | 'user' | null>(null);
+  const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -27,7 +29,7 @@ export const useUserRole = (user: User | null) => {
           console.error('Error fetching user role:', error);
           setRole('user');
         } else {
-          setRole(data.role);
+          setRole(data.role as AppRole);
         }
       } catch (error) {
         console.error('Error fetching user role:', error);
@@ -40,11 +42,13 @@ export const useUserRole = (user: User | null) => {
     fetchUserRole();
   }, [user?.id]);
 
-  const isAdmin = role === 'admin';
-  const isUser = role === 'user';
+  const isSuperAdmin = role === 'super_admin';
+  const isAdmin = role === 'admin' || role === 'workspace_admin' || role === 'super_admin';
+  const isUser = role === 'user' || role === 'workspace_user';
 
   return {
     role,
+    isSuperAdmin,
     isAdmin,
     isUser,
     loading,
