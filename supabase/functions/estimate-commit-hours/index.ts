@@ -62,13 +62,26 @@ interface UserCommits {
   };
 }
 
-async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
+async function getModelSettings(supabase: any, workspaceId?: string): Promise<ModelSettings | null> {
   try {
+    // First try to find workspace-specific settings
+    if (workspaceId) {
+      const { data: wsData, error: wsError } = await supabase
+        .from("ai_model_settings")
+        .select("model_name, api_provider, api_endpoint")
+        .eq("action_key", ACTION_KEY)
+        .eq("workspace_id", workspaceId)
+        .maybeSingle();
+      if (!wsError && wsData) return wsData;
+    }
+    
+    // Fallback to global settings (workspace_id IS NULL)
     const { data, error } = await supabase
       .from("ai_model_settings")
       .select("model_name, api_provider, api_endpoint")
       .eq("action_key", ACTION_KEY)
-      .single();
+      .is("workspace_id", null)
+      .maybeSingle();
     if (error || !data) return null;
     return data;
   } catch (e) {
@@ -710,8 +723,8 @@ serve(async (req) => {
       throw new Error("No Git provider configured for this workspace");
     }
 
-    // Get model settings
-    const modelSettings = await getModelSettings(supabase);
+    // Get model settings (workspace-specific or global fallback)
+    const modelSettings = await getModelSettings(supabase, workspaceId);
     const apiProvider = modelSettings?.api_provider || "openai";
     const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
 
