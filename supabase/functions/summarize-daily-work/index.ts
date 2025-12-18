@@ -212,6 +212,22 @@ serve(async (req) => {
   }
 
   try {
+    // Check authentication - x-cron-secret for cron calls, JWT for manual calls
+    const cronSecret = req.headers.get('x-cron-secret');
+    const expectedSecret = Deno.env.get('CRON_SECRET');
+    const authHeader = req.headers.get('authorization');
+
+    const isCronAuth = expectedSecret && cronSecret === expectedSecret;
+    const isJwtAuth = authHeader?.startsWith('Bearer ');
+
+    if (!isCronAuth && !isJwtAuth) {
+      console.error('Unauthorized: No valid authentication provided');
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const { date, force = false, workspaceId } = await req.json();
     const targetDate = date || new Date().toISOString().split('T')[0];
     
