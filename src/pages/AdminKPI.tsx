@@ -723,12 +723,12 @@ const AdminKPI = () => {
   };
 
   const fetchSettings = async () => {
+    if (!currentWorkspaceId) return;
     try {
       const { data, error } = await supabase
         .from('kpi_settings')
         .select('hours_multiplier')
-        .order('updated_at', { ascending: false })
-        .limit(1)
+        .eq('workspace_id', currentWorkspaceId)
         .maybeSingle();
 
       if (error) throw error;
@@ -755,12 +755,11 @@ const AdminKPI = () => {
     }
     
     try {
-      // Get existing settings
+      // Get existing settings for this workspace
       const { data: existingSettings } = await supabase
         .from('kpi_settings')
         .select('id')
-        .order('updated_at', { ascending: false })
-        .limit(1)
+        .eq('workspace_id', currentWorkspaceId)
         .maybeSingle();
 
       if (existingSettings) {
@@ -772,10 +771,10 @@ const AdminKPI = () => {
 
         if (error) throw error;
       } else {
-        // Insert new
+        // Insert new with workspace_id
         const { error } = await supabase
           .from('kpi_settings')
-          .insert({ hours_multiplier: value });
+          .insert({ hours_multiplier: value, workspace_id: currentWorkspaceId });
 
         if (error) throw error;
       }
@@ -810,8 +809,10 @@ const AdminKPI = () => {
 
   useEffect(() => {
     // Load multiplier from database
-    fetchSettings();
-  }, []);
+    if (currentWorkspaceId) {
+      fetchSettings();
+    }
+  }, [currentWorkspaceId]);
 
   useEffect(() => {
     if (user && isAdmin && !workspaceLoading && currentWorkspaceId) {
