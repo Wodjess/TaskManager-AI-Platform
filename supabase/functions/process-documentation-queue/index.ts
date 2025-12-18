@@ -94,14 +94,8 @@ async function getSecrets(supabase: any, workspaceId?: string): Promise<Workspac
     }
   }
 
-  // Fall back to global env
-  return {
-    GITLAB_TOKEN: Deno.env.get('GITLAB_TOKEN'),
-    GITLAB_URL: Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru',
-    GITHUB_TOKEN: Deno.env.get('GITHUB_TOKEN'),
-    OPENAI_KEY: Deno.env.get('OPENAI_KEY'),
-    DEEPSEEK_API_KEY: Deno.env.get('DEEPSEEK_API_KEY'),
-  };
+  // No fallback to global tokens - return empty if workspace has no secrets
+  return {};
 }
 
 function getGitProvider(secrets: WorkspaceSecrets): GitProvider | null {
