@@ -31,6 +31,7 @@ serve(async (req) => {
 
     // Try to get workspace context from user token
     let gitProvider: GitProvider | null = null;
+    let workspaceId: string | null = null;
     const authHeader = req.headers.get('Authorization');
     
     if (authHeader) {
@@ -38,7 +39,8 @@ serve(async (req) => {
       const context = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
       if (context) {
         gitProvider = context.gitProvider;
-        console.log(`Using workspace Git provider: ${gitProvider?.type}`);
+        workspaceId = context.workspaceId || null;
+        console.log(`Using workspace Git provider: ${gitProvider?.type}, workspace: ${workspaceId}`);
       }
     }
 
@@ -65,13 +67,14 @@ serve(async (req) => {
 
     console.log('Starting full project documentation scan...');
 
-    // Create a job record
+    // Create a job record with workspace_id
     const { data: jobData, error: jobError } = await supabase
       .from('documentation_updates')
       .insert({
         run_date: new Date().toISOString(),
         status: 'scanning',
-        details: [{ status: 'scanning', message: 'Сканирование всех репозиториев...' }]
+        details: [{ status: 'scanning', message: 'Сканирование всех репозиториев...' }],
+        workspace_id: workspaceId,
       })
       .select()
       .single();
@@ -90,7 +93,8 @@ serve(async (req) => {
       gitProvider,
       supabase,
       SUPABASE_URL,
-      SUPABASE_SERVICE_ROLE_KEY
+      SUPABASE_SERVICE_ROLE_KEY,
+      workspaceId
     ));
 
     return new Response(
@@ -115,7 +119,8 @@ async function processAllRepositories(
   gitProvider: GitProvider,
   supabase: any,
   supabaseUrl: string,
-  supabaseKey: string
+  supabaseKey: string,
+  workspaceId: string | null
 ) {
   try {
     console.log(`Fetching all projects from ${gitProvider.type}...`);
@@ -214,7 +219,7 @@ async function processAllRepositories(
       })
       .eq('id', jobId);
 
-    // Add files to queue in batches
+    // Add files to queue in batches with workspace_id
     const batchSize = 100;
     for (let i = 0; i < allFiles.length; i += batchSize) {
       const batch = allFiles.slice(i, i + batchSize).map(file => ({
@@ -222,7 +227,8 @@ async function processAllRepositories(
         repo_name: file.repo_name,
         branch_name: file.branch_name,
         file_path: file.file_path,
-        status: 'pending'
+        status: 'pending',
+        workspace_id: workspaceId,
       }));
 
       const { error } = await supabase

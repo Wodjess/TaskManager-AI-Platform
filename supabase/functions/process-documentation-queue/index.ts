@@ -45,6 +45,7 @@ async function logTokenUsage(
   supabase: any,
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string | null,
 ) {
   try {
     await supabase.from("token_usage_logs").insert({
@@ -53,6 +54,7 @@ async function logTokenUsage(
       prompt_tokens: usage.prompt_tokens,
       completion_tokens: usage.completion_tokens,
       total_tokens: usage.total_tokens,
+      workspace_id: workspaceId || null,
     });
   } catch (e) {
     console.error("Failed to log token usage:", e);
@@ -118,7 +120,23 @@ serve(async (req) => {
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
   // Get secrets (will fall back to global env for cron jobs)
-  const secrets = await getSecrets(supabase);
+  // For cron jobs, we need to get workspace from the first pending queue item
+  let workspaceId: string | null = null;
+  
+  // First, peek at pending items to get workspace context
+  const { data: peekItem } = await supabase
+    .from("documentation_queue")
+    .select("workspace_id")
+    .eq("status", "pending")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .single();
+  
+  if (peekItem?.workspace_id) {
+    workspaceId = peekItem.workspace_id;
+  }
+
+  const secrets = await getSecrets(supabase, workspaceId || undefined);
   const gitProvider = getGitProvider(secrets);
 
   if (!gitProvider) {
@@ -267,6 +285,7 @@ serve(async (req) => {
       queueItem.branch_name,
       fileContent,
       supabase,
+      workspaceId,
     );
 
     if (!documentation) {
@@ -458,6 +477,7 @@ async function generateDocumentation(
   branch: string,
   content: string,
   supabase: any,
+  workspaceId?: string | null,
 ): Promise<string | null> {
   console.log(`Generating documentation for ${filename} using ${apiProvider}/${modelName}...`);
 
@@ -605,8 +625,8 @@ ${content}
       }
     }
 
-    // Log token usage
-    await logTokenUsage(supabase, modelName, tokenUsage);
+    // Log token usage with workspace_id
+    await logTokenUsage(supabase, modelName, tokenUsage, workspaceId);
 
     return documentation;
   } catch (error) {
