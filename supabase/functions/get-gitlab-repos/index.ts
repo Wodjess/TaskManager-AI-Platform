@@ -1,4 +1,10 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { 
+  getWorkspaceContextFromToken, 
+  fetchRepos,
+  type WorkspaceContext 
+} from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -11,63 +17,43 @@ serve(async (req) => {
   }
 
   try {
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-    
-    if (!GITLAB_TOKEN) {
-      console.error('GITLAB_TOKEN is not set');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+    // Get workspace context from user's token
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
       return new Response(
-        JSON.stringify({ error: 'GitLab token not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log('Fetching projects from GitLab...');
+    const token = authHeader.replace('Bearer ', '');
+    const ctx = await getWorkspaceContextFromToken(supabaseUrl, supabaseServiceKey, token);
 
-    // Fetch all accessible projects (min_access_level=10 = Guest level)
-    const response = await fetch(
-      `${GITLAB_URL}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('GitLab API error:', response.status, errorText);
-      
-      let errorMessage = `GitLab API error: ${response.status}`;
-      if (response.status === 401) {
-        errorMessage = 'GitLab токен недействителен или отсутствует';
-      } else if (response.status === 403) {
-        errorMessage = 'Нет прав доступа. Проверьте разрешения GitLab токена.';
-      }
-      
+    if (!ctx) {
       return new Response(
-        JSON.stringify({ error: errorMessage }),
-        { status: response.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'No workspace found for user' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const projects = await response.json();
-    
-    // Format projects for display (matching GitHub format for compatibility)
-    const formattedRepos = projects.map((project: any) => ({
-      name: project.name,
-      full_name: project.path_with_namespace,
-      description: project.description,
-      default_branch: project.default_branch,
-      visibility: project.visibility,
-      last_activity_at: project.last_activity_at,
-    }));
+    if (!ctx.gitProvider) {
+      return new Response(
+        JSON.stringify({ error: 'No git provider configured for workspace. Please add GITLAB_TOKEN+GITLAB_URL or GITHUB_TOKEN in workspace secrets.' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
-    console.log(`Found ${formattedRepos.length} projects`);
+    console.log(`Fetching repos from ${ctx.gitProvider.type} for workspace ${ctx.workspaceId}`);
+
+    const repos = await fetchRepos(ctx.gitProvider);
+
+    console.log(`Found ${repos.length} repositories`);
 
     return new Response(
-      JSON.stringify({ repos: formattedRepos }),
+      JSON.stringify({ repos, provider: ctx.gitProvider.type }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {

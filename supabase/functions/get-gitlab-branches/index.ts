@@ -1,4 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { 
+  getWorkspaceContextFromToken, 
+  fetchBranches 
+} from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -12,79 +16,66 @@ serve(async (req) => {
 
   try {
     const { repo } = await req.json();
-    
+
     if (!repo) {
       return new Response(
-        JSON.stringify({ error: 'Repository is required' }),
+        JSON.stringify({ error: 'Repository name is required' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-    
-    if (!GITLAB_TOKEN) {
-      console.error('GITLAB_TOKEN is not set');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
       return new Response(
-        JSON.stringify({ error: 'GitLab token not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log(`Fetching branches for repo: ${repo}`);
+    const token = authHeader.replace('Bearer ', '');
+    const ctx = await getWorkspaceContextFromToken(supabaseUrl, supabaseServiceKey, token);
 
-    // GitLab requires URL-encoded project path
-    const encodedRepo = encodeURIComponent(repo);
-
-    // Fetch branches from GitLab API (per_page=100 to get all branches)
-    const response = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/branches?per_page=100`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error('GitLab API error:', response.status, errorText);
-      
-      let errorMessage = `GitLab API error: ${response.status}`;
-      if (response.status === 404) {
-        errorMessage = `Репозиторий "${repo}" не найден. Проверьте название репозитория и права доступа токена.`;
-      } else if (response.status === 401) {
-        errorMessage = 'GitLab токен недействителен или отсутствует';
-      } else if (response.status === 403) {
-        errorMessage = 'Нет прав доступа к репозиторию. Проверьте разрешения GitLab токена.';
-      }
-      
+    if (!ctx) {
       return new Response(
-        JSON.stringify({ error: errorMessage }),
-        { status: response.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'No workspace found for user' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const branches = await response.json();
-    
-    // Format branches for display (GitLab format is different from GitHub)
-    const formattedBranches = branches.map((branch: any) => ({
-      name: branch.name,
-      sha: branch.commit.id,
-    }));
+    if (!ctx.gitProvider) {
+      return new Response(
+        JSON.stringify({ error: 'No git provider configured for workspace' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
-    console.log(`Found ${formattedBranches.length} branches`);
+    console.log(`Fetching branches for ${repo} from ${ctx.gitProvider.type}`);
+
+    const branches = await fetchBranches(ctx.gitProvider, repo);
+
+    console.log(`Found ${branches.length} branches`);
 
     return new Response(
-      JSON.stringify({ branches: formattedBranches }),
+      JSON.stringify({ branches, provider: ctx.gitProvider.type }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
     console.error('Error in get-gitlab-branches:', error);
+    
+    let errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    let status = 500;
+
+    if (errorMessage.includes('404')) {
+      errorMessage = 'Repository not found';
+      status = 404;
+    }
+
     return new Response(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Unknown error' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      JSON.stringify({ error: errorMessage }),
+      { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 });
