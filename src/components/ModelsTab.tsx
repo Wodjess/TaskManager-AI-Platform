@@ -43,6 +43,19 @@ const DEEPSEEK_MODELS = [
 // Models that require Responses API (only work with OpenAI)
 const CODEX_MODELS = ["gpt-5.1-codex-max"];
 
+// Default AI actions that should exist for each workspace
+const DEFAULT_ACTIONS = [
+  { action_key: "daily_summary", action_name: "Суммаризация дня", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "commits_chat", action_name: "Чат о коммитах", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "task_verification", action_name: "Верификация задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "task_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "commit_hours", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_chat", action_name: "Чат по документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_update", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_index", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "tasks_knowledge", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+];
+
 export const ModelsTab = () => {
   const [models, setModels] = useState<ModelSetting[]>([]);
   const [editedModels, setEditedModels] = useState<Record<string, { model_name?: string; api_provider?: string }>>({});
@@ -51,6 +64,8 @@ export const ModelsTab = () => {
   const [isSaving, setIsSaving] = useState<string | null>(null);
   const { toast } = useToast();
   const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
+
+  const [isCreatingDefaults, setIsCreatingDefaults] = useState(false);
 
   useEffect(() => {
     if (!workspaceLoading && currentWorkspaceId) {
@@ -122,6 +137,44 @@ export const ModelsTab = () => {
       setTokenUsage(Object.values(aggregated));
     } catch (error) {
       console.error("Error fetching token usage:", error);
+    }
+  };
+
+  const createDefaultSettings = async () => {
+    if (!currentWorkspaceId) return;
+
+    setIsCreatingDefaults(true);
+    try {
+      const settingsToCreate = DEFAULT_ACTIONS.map((action) => ({
+        workspace_id: currentWorkspaceId,
+        action_key: action.action_key,
+        action_name: action.action_name,
+        model_name: action.default_model,
+        api_provider: action.default_provider,
+        api_endpoint: action.default_provider === "deepseek" 
+          ? "https://api.deepseek.com/v1/chat/completions" 
+          : "https://api.openai.com/v1/chat/completions",
+      }));
+
+      const { error } = await supabase.from("ai_model_settings").insert(settingsToCreate);
+
+      if (error) throw error;
+
+      toast({
+        title: "Успешно",
+        description: "Настройки моделей по умолчанию созданы",
+      });
+
+      fetchModels();
+    } catch (error) {
+      console.error("Error creating default settings:", error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось создать настройки моделей",
+      });
+    } finally {
+      setIsCreatingDefaults(false);
     }
   };
 
@@ -327,111 +380,134 @@ export const ModelsTab = () => {
           <CardDescription>Управление моделями для различных действий в системе</CardDescription>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Действие</TableHead>
-                <TableHead>Текущий провайдер</TableHead>
-                <TableHead>Текущая модель</TableHead>
-                <TableHead>Новый провайдер</TableHead>
-                <TableHead>Новая модель</TableHead>
-                <TableHead className="w-24">Сохранить</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {models.map((model) => {
-                const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || "openai";
-                const currentModel = editedModels[model.action_key]?.model_name || model.model_name;
-                const availableModels = getAvailableModels(currentProvider);
-                const isIncompatible = hasIncompatibleSelection(
-                  model.action_key,
-                  model.api_provider || "openai",
-                  model.model_name,
-                );
+          {models.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-12 text-center">
+              <Cpu className="h-12 w-12 text-muted-foreground mb-4" />
+              <h3 className="text-lg font-medium mb-2">Настройки моделей не найдены</h3>
+              <p className="text-muted-foreground mb-4 max-w-md">
+                Для этого workspace ещё не настроены AI модели. Создайте настройки по умолчанию для начала работы.
+              </p>
+              <Button onClick={createDefaultSettings} disabled={isCreatingDefaults}>
+                {isCreatingDefaults ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    Создание...
+                  </>
+                ) : (
+                  <>
+                    <Cpu className="h-4 w-4 mr-2" />
+                    Создать настройки по умолчанию
+                  </>
+                )}
+              </Button>
+            </div>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Действие</TableHead>
+                  <TableHead>Текущий провайдер</TableHead>
+                  <TableHead>Текущая модель</TableHead>
+                  <TableHead>Новый провайдер</TableHead>
+                  <TableHead>Новая модель</TableHead>
+                  <TableHead className="w-24">Сохранить</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {models.map((model) => {
+                  const currentProvider = editedModels[model.action_key]?.api_provider || model.api_provider || "openai";
+                  const currentModel = editedModels[model.action_key]?.model_name || model.model_name;
+                  const availableModels = getAvailableModels(currentProvider);
+                  const isIncompatible = hasIncompatibleSelection(
+                    model.action_key,
+                    model.api_provider || "openai",
+                    model.model_name,
+                  );
 
-                return (
-                  <TableRow key={model.id} className={isIncompatible ? "bg-destructive/10" : ""}>
-                    <TableCell className="font-medium">
-                      {model.action_name}
-                      {isIncompatible && (
-                        <div className="flex items-center gap-1 text-destructive text-xs mt-1">
-                          <AlertTriangle className="h-3 w-3" />
-                          Codex не поддерживается DeepSeek
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || "openai")}>
-                        {model.api_provider === "deepseek" ? "DeepSeek" : "OpenAI"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        className={getModelBadgeColor(model.model_name, model.api_provider || "openai")}
-                      >
-                        {model.model_name}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={currentProvider}
-                        onValueChange={(value) => handleProviderChange(model.action_key, value)}
-                      >
-                        <SelectTrigger className="w-[130px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="openai">OpenAI</SelectItem>
-                          <SelectItem value="deepseek">DeepSeek</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <Select
-                        value={currentModel}
-                        onValueChange={(value) => handleModelChange(model.action_key, value)}
-                      >
-                        <SelectTrigger className="w-[200px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {availableModels.map((m) => (
-                            <SelectItem key={m.value} value={m.value}>
-                              <div className="flex flex-col">
-                                <span>{m.label}</span>
-                                <span className="text-xs text-muted-foreground">{m.description}</span>
-                              </div>
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => saveModel(model)}
-                        disabled={
-                          isSaving === model.action_key ||
-                          !editedModels[model.action_key] ||
-                          isIncompatible ||
-                          (editedModels[model.action_key]?.model_name === model.model_name &&
-                            editedModels[model.action_key]?.api_provider === model.api_provider)
-                        }
-                      >
-                        {isSaving === model.action_key ? (
-                          <RefreshCw className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Save className="h-4 w-4" />
+                  return (
+                    <TableRow key={model.id} className={isIncompatible ? "bg-destructive/10" : ""}>
+                      <TableCell className="font-medium">
+                        {model.action_name}
+                        {isIncompatible && (
+                          <div className="flex items-center gap-1 text-destructive text-xs mt-1">
+                            <AlertTriangle className="h-3 w-3" />
+                            Codex не поддерживается DeepSeek
+                          </div>
                         )}
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || "openai")}>
+                          {model.api_provider === "deepseek" ? "DeepSeek" : "OpenAI"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant="outline"
+                          className={getModelBadgeColor(model.model_name, model.api_provider || "openai")}
+                        >
+                          {model.model_name}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={currentProvider}
+                          onValueChange={(value) => handleProviderChange(model.action_key, value)}
+                        >
+                          <SelectTrigger className="w-[130px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="openai">OpenAI</SelectItem>
+                            <SelectItem value="deepseek">DeepSeek</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={currentModel}
+                          onValueChange={(value) => handleModelChange(model.action_key, value)}
+                        >
+                          <SelectTrigger className="w-[200px]">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {availableModels.map((m) => (
+                              <SelectItem key={m.value} value={m.value}>
+                                <div className="flex flex-col">
+                                  <span>{m.label}</span>
+                                  <span className="text-xs text-muted-foreground">{m.description}</span>
+                                </div>
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => saveModel(model)}
+                          disabled={
+                            isSaving === model.action_key ||
+                            !editedModels[model.action_key] ||
+                            isIncompatible ||
+                            (editedModels[model.action_key]?.model_name === model.model_name &&
+                              editedModels[model.action_key]?.api_provider === model.api_provider)
+                          }
+                        >
+                          {isSaving === model.action_key ? (
+                            <RefreshCw className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Save className="h-4 w-4" />
+                          )}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
         </CardContent>
       </Card>
 
