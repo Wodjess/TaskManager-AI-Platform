@@ -71,11 +71,69 @@ Deno.serve(async (req) => {
       )
     }
 
-    console.log('Super admin deleting user:', body.userId)
+    const userIdToDelete = body.userId
+    console.log('Super admin deleting user:', userIdToDelete)
 
-    const { error: deleteError } = await supabase.auth.admin.deleteUser(body.userId)
+    // Prevent self-deletion
+    if (userIdToDelete === user.id) {
+      return new Response(
+        JSON.stringify({ error: 'Нельзя удалить самого себя' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    // Step 1: Delete from workspace_members
+    const { error: workspaceMembersError } = await supabase
+      .from('workspace_members')
+      .delete()
+      .eq('user_id', userIdToDelete)
+    
+    if (workspaceMembersError) {
+      console.log('Warning: Error deleting workspace_members:', workspaceMembersError.message)
+    } else {
+      console.log('Deleted workspace_members for user:', userIdToDelete)
+    }
+
+    // Step 2: Delete from user_roles
+    const { error: userRolesError } = await supabase
+      .from('user_roles')
+      .delete()
+      .eq('user_id', userIdToDelete)
+    
+    if (userRolesError) {
+      console.log('Warning: Error deleting user_roles:', userRolesError.message)
+    } else {
+      console.log('Deleted user_roles for user:', userIdToDelete)
+    }
+
+    // Step 3: Delete from profiles
+    const { error: profilesError } = await supabase
+      .from('profiles')
+      .delete()
+      .eq('user_id', userIdToDelete)
+    
+    if (profilesError) {
+      console.log('Warning: Error deleting profiles:', profilesError.message)
+    } else {
+      console.log('Deleted profiles for user:', userIdToDelete)
+    }
+
+    // Step 4: Delete from auth.users
+    const { error: deleteError } = await supabase.auth.admin.deleteUser(userIdToDelete)
 
     if (deleteError) {
+      // If user already deleted from auth.users but we cleaned up related tables, consider it success
+      if (deleteError.message?.includes('User not found')) {
+        console.log('User already deleted from auth.users, but related data cleaned up')
+        return new Response(
+          JSON.stringify({ 
+            message: 'Данные пользователя успешно удалены',
+            deletedUserId: userIdToDelete
+          }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        )
+      }
+      
       console.error('Delete error:', deleteError)
       return new Response(
         JSON.stringify({ error: 'Не удалось удалить пользователя: ' + deleteError.message }),
@@ -83,12 +141,12 @@ Deno.serve(async (req) => {
       )
     }
 
-    console.log('User deleted successfully:', body.userId)
+    console.log('User deleted successfully:', userIdToDelete)
 
     return new Response(
       JSON.stringify({ 
         message: 'Пользователь успешно удален',
-        deletedUserId: body.userId
+        deletedUserId: userIdToDelete
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     )
