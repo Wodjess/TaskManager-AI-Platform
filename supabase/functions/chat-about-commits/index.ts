@@ -55,9 +55,22 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string
 ): Promise<void> {
   try {
+    const body: Record<string, any> = {
+      action_key: ACTION_KEY,
+      model_name: modelName,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    };
+    
+    if (workspaceId) {
+      body.workspace_id = workspaceId;
+    }
+
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
       method: 'POST',
       headers: {
@@ -66,13 +79,7 @@ async function logTokenUsage(
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       },
-      body: JSON.stringify({
-        action_key: ACTION_KEY,
-        model_name: modelName,
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
-        total_tokens: usage.total_tokens,
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     console.error('Error logging token usage:', error);
@@ -247,13 +254,13 @@ ${commitsContext}`;
       answer = 'Извини, я не смог сформировать содержательный ответ по этим коммитам. Попробуй переформулировать вопрос или уточнить, что именно нужно проанализировать.';
     }
 
-    // Log token usage to database
+    // Log token usage to database with workspace_id
     if (usage) {
       await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
         prompt_tokens: usage.prompt_tokens || 0,
         completion_tokens: usage.completion_tokens || 0,
         total_tokens: usage.total_tokens || 0,
-      });
+      }, workspaceId);
     }
 
     return new Response(

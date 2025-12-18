@@ -44,16 +44,37 @@ const OPENAI_CHAT_URL = 'https://api.openai.com/v1/chat/completions';
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 
 /**
- * Get model settings from database
+ * Get model settings from database with optional workspace filtering
  */
 export async function getModelSettings(
   supabaseUrl: string,
   supabaseKey: string,
-  actionKey: string
+  actionKey: string,
+  workspaceId?: string
 ): Promise<AIModelSettings | null> {
   try {
+    // First try to get workspace-specific settings
+    if (workspaceId) {
+      const response = await fetch(
+        `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${encodeURIComponent(actionKey)}&workspace_id=eq.${workspaceId}&select=*`,
+        {
+          headers: {
+            Authorization: `Bearer ${supabaseKey}`,
+            apikey: supabaseKey,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data[0]) return data[0];
+      }
+    }
+
+    // Fall back to global settings (workspace_id IS NULL)
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${encodeURIComponent(actionKey)}&select=*`,
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${encodeURIComponent(actionKey)}&workspace_id=is.null&select=*`,
       {
         headers: {
           Authorization: `Bearer ${supabaseKey}`,
