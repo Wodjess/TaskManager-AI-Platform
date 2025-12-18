@@ -27,10 +27,6 @@ verify_jwt = true
 [functions.get-commit-files]
 verify_jwt = true
 
-[functions.run-automated-tests]
-verify_jwt = true
-cpu_time = 36000
-
 [functions.increment-safety-scores]
 verify_jwt = false
 
@@ -65,4 +61,10 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.full-project-documentation]
+verify_jwt = true
+
+[functions.get-github-branches]
+verify_jwt = true
+
+[functions.get-github-commits]
 verify_jwt = true

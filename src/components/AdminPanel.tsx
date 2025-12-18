@@ -20,7 +20,7 @@ import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
 import { VerificationReview } from './VerificationReview';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import Chat from '@/pages/Chat';
+
 import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
 import { AutoTimeTab } from './AutoTimeTab';
@@ -763,13 +763,13 @@ const AdminPanel = () => {
 
       <Tabs defaultValue="management" className="w-full">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-4 lg:grid-cols-9 w-full lg:w-auto lg:max-w-7xl">
+          <TabsList className="grid grid-cols-4 lg:grid-cols-8 w-full lg:w-auto lg:max-w-7xl">
             <TabsTrigger value="management">Задачи</TabsTrigger>
             <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
             <TabsTrigger value="kpi">KPI</TabsTrigger>
             <TabsTrigger value="daily-summary">Итоги дня</TabsTrigger>
-            <TabsTrigger value="chat">Чат</TabsTrigger>
+            
             <TabsTrigger value="ai-writer">AI Писатель</TabsTrigger>
             <TabsTrigger value="auto-time">Авто Время</TabsTrigger>
             <TabsTrigger value="models">Модели</TabsTrigger>
@@ -1647,9 +1647,6 @@ const AdminPanel = () => {
           <DailySummary />
         </TabsContent>
 
-        <TabsContent value="chat" className="mt-6">
-          <Chat noLayout />
-        </TabsContent>
 
         <TabsContent value="ai-writer" className="mt-6">
           <AIWriterTab />
