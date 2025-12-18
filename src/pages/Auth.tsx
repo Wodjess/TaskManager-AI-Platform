@@ -6,7 +6,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
+import { useToast } from '@/hooks/use-toast';
 import { AuthBackground } from '@/components/AuthBackground';
+import { supabase } from '@/integrations/supabase/client';
 
 const Auth = () => {
   const {
@@ -14,12 +16,31 @@ const Auth = () => {
     signIn,
     signUp
   } = useAuth();
+  const { toast } = useToast();
   const [isLoading, setIsLoading] = useState(false);
 
   // Redirect if already authenticated
   if (user) {
     return <Navigate to="/" replace />;
   }
+
+  const checkInvitation = async (email: string): Promise<boolean> => {
+    const { data, error } = await supabase
+      .from('invitations')
+      .select('id, expires_at, used_at')
+      .eq('email', email.toLowerCase())
+      .is('used_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .maybeSingle();
+
+    if (error) {
+      console.error('Error checking invitation:', error);
+      return false;
+    }
+
+    return !!data;
+  };
+
   const handleSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
@@ -29,6 +50,7 @@ const Auth = () => {
     await signIn(email, password);
     setIsLoading(false);
   };
+
   const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
@@ -37,6 +59,19 @@ const Auth = () => {
     const password = formData.get('password') as string;
     const username = formData.get('username') as string;
     const fullName = formData.get('fullName') as string;
+
+    // Check invitation before registration
+    const hasInvitation = await checkInvitation(email);
+    if (!hasInvitation) {
+      toast({
+        variant: "destructive",
+        title: "Регистрация невозможна",
+        description: "Регистрация возможна только по приглашению. Обратитесь к администратору.",
+      });
+      setIsLoading(false);
+      return;
+    }
+
     await signUp(email, password, username, fullName);
     setIsLoading(false);
   };
