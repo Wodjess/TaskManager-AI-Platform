@@ -164,7 +164,8 @@ export function AutoTimeTab() {
       } = await supabase.functions.invoke("estimate-commit-hours", {
         body: {
           date: selectedDate,
-          force
+          force,
+          workspaceId: currentWorkspaceId
         }
       });
       if (error) throw error;
