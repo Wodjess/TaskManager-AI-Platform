@@ -31,10 +31,32 @@ interface ModelSettings {
   api_endpoint: string;
 }
 
-async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+async function getModelSettings(supabaseUrl: string, supabaseKey: string, workspaceId?: string): Promise<ModelSettings | null> {
   try {
+    // First try workspace-specific settings
+    if (workspaceId) {
+      const workspaceResponse = await fetch(
+        `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&workspace_id=eq.${workspaceId}&select=model_name,api_provider,api_endpoint`,
+        {
+          headers: {
+            Authorization: `Bearer ${supabaseKey}`,
+            apikey: supabaseKey,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+      if (workspaceResponse.ok) {
+        const workspaceData = await workspaceResponse.json();
+        if (workspaceData && workspaceData.length > 0) {
+          console.log(`Using workspace-specific model settings for ${ACTION_KEY}`);
+          return workspaceData[0];
+        }
+      }
+    }
+
+    // Fallback to global settings
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&workspace_id=is.null&select=model_name,api_provider,api_endpoint`,
       {
         headers: {
           Authorization: `Bearer ${supabaseKey}`,
@@ -45,7 +67,11 @@ async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promi
     );
     if (!response.ok) return null;
     const data = await response.json();
-    return data[0] || null;
+    if (data && data.length > 0) {
+      console.log(`Using global model settings for ${ACTION_KEY}`);
+      return data[0];
+    }
+    return null;
   } catch {
     return null;
   }
@@ -129,8 +155,8 @@ serve(async (req) => {
     // Get workspace secrets
     const secrets = await getWorkspaceSecrets(supabase, workspaceId);
 
-    // Get model settings from database
-    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    // Get model settings from database with workspace context
+    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, workspaceId);
 
     const provider = modelSettings?.api_provider || 'openai';
     const model = modelSettings?.model_name || 'gpt-5-mini';
