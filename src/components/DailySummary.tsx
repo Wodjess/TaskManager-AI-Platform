@@ -304,8 +304,8 @@ export const DailySummary = () => {
           )}
 
           {data.unmatched_commits && data.unmatched_commits.length > 0 && (
-            <Card className="p-4 bg-yellow-50 dark:bg-yellow-950/20">
-              <h4 className="font-semibold mb-2 text-yellow-800 dark:text-yellow-200">
+            <Card className="p-4 bg-muted/50 border-border">
+              <h4 className="font-semibold mb-2 text-foreground">
                 Неопознанные коммиты ({data.unmatched_commits.length}):
               </h4>
               <p className="text-sm text-muted-foreground mb-2">
