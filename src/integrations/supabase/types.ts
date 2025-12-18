@@ -976,6 +976,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      check_invitation_exists: {
+        Args: { check_email: string }
+        Returns: boolean
+      }
       get_hours_multiplier: { Args: never; Returns: number }
       get_user_workspaces: { Args: { _user_id?: string }; Returns: string[] }
       has_role:
