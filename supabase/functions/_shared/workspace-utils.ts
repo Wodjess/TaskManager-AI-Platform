@@ -6,6 +6,26 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
 
+// CORS configuration - defaults to restrictive, can be overridden via ALLOWED_ORIGINS env var
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://swifttask.ru',
+  'https://www.swifttask.ru',
+];
+
+/**
+ * Get dynamic CORS headers based on request origin
+ */
+export function getCorsHeaders(req: Request): Record<string, string> {
+  const allowedOrigins = Deno.env.get('ALLOWED_ORIGINS')?.split(',') || DEFAULT_ALLOWED_ORIGINS;
+  const origin = req.headers.get('Origin') || '';
+  const allowedOrigin = allowedOrigins.includes(origin) ? origin : allowedOrigins[0];
+  
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  };
+}
+
 export interface WorkspaceSecrets {
   GITLAB_TOKEN?: string;
   GITLAB_URL?: string;
