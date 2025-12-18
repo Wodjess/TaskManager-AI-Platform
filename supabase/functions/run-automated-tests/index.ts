@@ -2,6 +2,7 @@ import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { Client } from "npm:ssh2@1.15.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { getWorkspaceContextFromToken, fetchFileContent } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -38,18 +39,16 @@ serve(async (req) => {
       fullContext,
     }: TestRequest = await req.json();
 
+    // SSH credentials remain global (shared infrastructure)
     const SSH_HOST = Deno.env.get("SSH_HOST");
     const SSH_USER = Deno.env.get("SSH_USER");
     const SSH_PASSWORD = Deno.env.get("SSH_PASSWORD");
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_KEY");
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
-    const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY");
+    const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+    const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 
     const authHeader = req.headers.get("Authorization") ?? "";
-    const supabase = createClient(SUPABASE_URL!, SUPABASE_ANON_KEY!, {
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       global: { headers: { Authorization: authHeader } },
     });
 
@@ -63,6 +62,23 @@ serve(async (req) => {
       });
     }
 
+    // Get workspace context from user token
+    const token = authHeader.replace("Bearer ", "");
+    const workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_ANON_KEY, token);
+    
+    // Get secrets from workspace or fallback to global env
+    let OPENAI_API_KEY = Deno.env.get("OPENAI_KEY");
+    let GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
+    let GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
+    let GITHUB_TOKEN = Deno.env.get("GITHUB_TOKEN");
+    
+    if (workspaceContext?.secrets) {
+      OPENAI_API_KEY = workspaceContext.secrets.OPENAI_KEY || OPENAI_API_KEY;
+      GITLAB_TOKEN = workspaceContext.secrets.GITLAB_TOKEN || GITLAB_TOKEN;
+      GITLAB_URL = workspaceContext.secrets.GITLAB_URL || GITLAB_URL;
+      GITHUB_TOKEN = workspaceContext.secrets.GITHUB_TOKEN || GITHUB_TOKEN;
+    }
+
     if (!SSH_HOST || !SSH_USER || !SSH_PASSWORD) {
       throw new Error("SSH credentials not configured");
     }
@@ -73,13 +89,14 @@ serve(async (req) => {
       throw new Error("AI key not configured");
     }
 
-    console.log(`Starting automated testing for ${repo}:${branch}`);
+    // Determine git provider
+    const gitProvider = workspaceContext?.gitProvider;
+    const isGitLab = gitProvider?.type === 'gitlab' || (!gitProvider && !!GITLAB_TOKEN);
+
+    console.log(`Starting automated testing for ${repo}:${branch} using ${isGitLab ? 'GitLab' : 'GitHub'}`);
 
     // Track current run for shutdown cleanup
     let currentRunId: string | null = null;
-
-    // Note: We no longer mark runs as failed on shutdown since shutdown is a normal platform event
-    // The client-side polling will detect if a run didn't complete and can show appropriate status
 
     // Create SSH client once
     const sshClient = new Client();
@@ -222,10 +239,9 @@ serve(async (req) => {
             try {
               controller.enqueue(encoder.encode(`:keepalive ${Date.now()}\n\n`));
             } catch (e) {
-              // Stream already closed, stop trying to send
               stopKeepAlive();
             }
-          }, 20000) as unknown as number; // Every 20 seconds
+          }, 20000) as unknown as number;
         };
         const stopKeepAlive = () => {
           keepAliveStopped = true;
@@ -238,7 +254,6 @@ serve(async (req) => {
         let runId: string | null = null;
         let finalized = false;
 
-        // start keep-alive
         startKeepAlive();
 
         try {
@@ -261,7 +276,7 @@ serve(async (req) => {
           if (runError) throw runError;
           runId = testRun.id;
 
-          currentRunId = runId; // Track for shutdown handler
+          currentRunId = runId;
           sendMessage("run_started", { run_id: runId });
           const saveMessage = async (role: string, content: string) => {
             if (runId) {
@@ -294,7 +309,7 @@ serve(async (req) => {
               .eq("id", runId);
 
             finalized = true;
-            currentRunId = null; // Clear to prevent double finalization
+            currentRunId = null;
             if (opts.sendEvent) {
               sendMessage("complete", {
                 summary: opts.summary ?? "",
@@ -319,17 +334,24 @@ serve(async (req) => {
           const repoPath = `${workspace}/repo`;
           await execSSHCommand(`mkdir -p ${repoPath}`);
 
-          // Clone repository from GitLab
+          // Clone repository
+          const providerName = isGitLab ? 'GitLab' : 'GitHub';
           sendMessage("chat", {
             role: "system",
-            content: `🔄 Клонирование репозитория ${repo} из GitLab...`,
+            content: `🔄 Клонирование репозитория ${repo} из ${providerName}...`,
           });
-          
-          // Build GitLab clone URL with token
-          const gitlabHost = GITLAB_URL.replace('https://', '').replace('http://', '');
-          const cloneUrl = GITLAB_TOKEN
-            ? `https://oauth2:${GITLAB_TOKEN}@${gitlabHost}/${repo}.git`
-            : `${GITLAB_URL}/${repo}.git`;
+
+          let cloneUrl: string;
+          if (isGitLab) {
+            const gitlabHost = GITLAB_URL.replace('https://', '').replace('http://', '');
+            cloneUrl = GITLAB_TOKEN
+              ? `https://oauth2:${GITLAB_TOKEN}@${gitlabHost}/${repo}.git`
+              : `${GITLAB_URL}/${repo}.git`;
+          } else {
+            cloneUrl = GITHUB_TOKEN
+              ? `https://${GITHUB_TOKEN}@github.com/${repo}.git`
+              : `https://github.com/${repo}.git`;
+          }
 
           await execSSHCommand(`git clone -b ${branch} ${cloneUrl} ${repoPath} 2>&1`);
 
@@ -341,44 +363,92 @@ serve(async (req) => {
           await execSSHCommand(`cd ${repoPath} && git fetch origin ${branch} 2>&1`);
           await execSSHCommand(`cd ${repoPath} && git checkout ${commitSha} 2>&1`);
 
-          // Fetch file contents from GitLab
+          // Fetch file contents using workspace-utils or direct API
           sendMessage("chat", {
             role: "system",
-            content: "📥 Загрузка содержимого файлов из GitLab...",
+            content: `📥 Загрузка содержимого файлов из ${providerName}...`,
           });
-          await saveMessage("system", "📥 Загрузка содержимого файлов из GitLab...");
+          await saveMessage("system", `📥 Загрузка содержимого файлов из ${providerName}...`);
 
-          const encodedRepo = encodeURIComponent(repo);
           const fileContents: Record<string, string> = {};
-          for (const file of changedFiles) {
-            try {
-              const encodedPath = encodeURIComponent(file);
-              const url = `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${branch}`;
-              const response = await fetch(url, {
-                headers: {
-                  "PRIVATE-TOKEN": GITLAB_TOKEN!,
-                  "Content-Type": "application/json",
-                },
-              });
+          
+          if (gitProvider) {
+            // Use workspace-utils for file content
+            for (const file of changedFiles) {
+              try {
+                const content = await fetchFileContent(gitProvider, repo, file, branch);
+                if (content) {
+                  fileContents[file] = content;
+                }
+              } catch (error) {
+                console.error(`Failed to fetch ${file}:`, error);
+              }
+            }
+          } else {
+            // Fallback to direct API calls
+            const encodedRepo = encodeURIComponent(repo);
+            for (const file of changedFiles) {
+              try {
+                let content: string | null = null;
+                
+                if (isGitLab && GITLAB_TOKEN) {
+                  const encodedPath = encodeURIComponent(file);
+                  const url = `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${branch}`;
+                  const response = await fetch(url, {
+                    headers: {
+                      "PRIVATE-TOKEN": GITLAB_TOKEN,
+                      "Content-Type": "application/json",
+                    },
+                  });
 
-              if (response.ok) {
-                const data = await response.json();
-                if (data.content) {
-                  // UTF-8 safe base64 decoding
-                  try {
-                    const binary = atob(data.content.replace(/\n/g, ''));
-                    const bytes = new Uint8Array(binary.length);
-                    for (let i = 0; i < binary.length; i++) {
-                      bytes[i] = binary.charCodeAt(i);
+                  if (response.ok) {
+                    const data = await response.json();
+                    if (data.content) {
+                      // UTF-8 safe base64 decoding
+                      try {
+                        const binary = atob(data.content.replace(/\n/g, ''));
+                        const bytes = new Uint8Array(binary.length);
+                        for (let i = 0; i < binary.length; i++) {
+                          bytes[i] = binary.charCodeAt(i);
+                        }
+                        content = new TextDecoder('utf-8').decode(bytes);
+                      } catch (e) {
+                        console.error(`Base64 decode error for ${file}:`, e);
+                      }
                     }
-                    fileContents[file] = new TextDecoder('utf-8').decode(bytes);
-                  } catch (e) {
-                    console.error(`Base64 decode error for ${file}:`, e);
+                  }
+                } else if (GITHUB_TOKEN) {
+                  const url = `https://api.github.com/repos/${repo}/contents/${file}?ref=${branch}`;
+                  const response = await fetch(url, {
+                    headers: {
+                      "Authorization": `Bearer ${GITHUB_TOKEN}`,
+                      "Accept": "application/vnd.github.v3+json",
+                    },
+                  });
+
+                  if (response.ok) {
+                    const data = await response.json();
+                    if (data.content) {
+                      try {
+                        const binary = atob(data.content.replace(/\n/g, ''));
+                        const bytes = new Uint8Array(binary.length);
+                        for (let i = 0; i < binary.length; i++) {
+                          bytes[i] = binary.charCodeAt(i);
+                        }
+                        content = new TextDecoder('utf-8').decode(bytes);
+                      } catch (e) {
+                        console.error(`Base64 decode error for ${file}:`, e);
+                      }
+                    }
                   }
                 }
+                
+                if (content) {
+                  fileContents[file] = content;
+                }
+              } catch (error) {
+                console.error(`Failed to fetch ${file}:`, error);
               }
-            } catch (error) {
-              console.error(`Failed to fetch ${file}:`, error);
             }
           }
 
@@ -451,7 +521,7 @@ TESTS_PASSED: true/false
           }
 
           // Prepare AI context (full or truncated based on fullContext flag)
-          const maxFileSize = fullContext ? 500000 : 20000; // 500k vs 20k chars
+          const maxFileSize = fullContext ? 500000 : 20000;
           const filesContext = Object.entries(fileContents)
             .map(([filename, content]) => {
               let body = content as string;
@@ -508,7 +578,7 @@ ${filesContext}`;
           });
           await saveMessage("assistant", "🤖 GPT-5 Codex начинает анализ и тестирование...");
 
-          // AI conversation loop with gpt-5-codex
+          // AI conversation loop
           const conversationHistory: string[] = [];
           const MAX_HISTORY_ITEMS = 24;
           const truncateForMemory = (text: string, limit = 4000) => {
@@ -531,7 +601,7 @@ ${filesContext}`;
             const sincePrev = nowTs - lastIterTs;
             lastIterTs = nowTs;
             console.log(`AI Loop iteration: ${loopCount} (Δ ${sincePrev} ms)`);
-            // Build conversation input
+            
             const conversationInput =
               conversationHistory.length > 0
                 ? conversationHistory.join("\n\n") + "\n\nПродолжай работу."
@@ -541,7 +611,7 @@ ${filesContext}`;
             let aiResponse: Response | null = null;
             let retryCount = 0;
             const maxRetries = 5;
-            const retryTimeoutMs = 90000; // 90 seconds per attempt
+            const retryTimeoutMs = 90000;
 
             while (retryCount < maxRetries && !aiResponse) {
               try {
@@ -563,7 +633,7 @@ ${filesContext}`;
                           { role: "user", content: conversationInput },
                         ],
                         stream: false,
-                        max_completion_tokens: 8000, // Reduced from 128000 for faster responses
+                        max_completion_tokens: 8000,
                       }),
                       signal: controller.signal,
                     });
@@ -578,7 +648,7 @@ ${filesContext}`;
                         model: "gpt-5-codex",
                         instructions: systemPrompt,
                         input: conversationInput,
-                        max_output_tokens: 4000, // Reduced for faster responses
+                        max_output_tokens: 4000,
                       }),
                       signal: controller.signal,
                     });
@@ -603,7 +673,7 @@ ${filesContext}`;
                     "system",
                     `⚠️ AI ${isTimeout ? "не ответил вовремя" : "вернул ошибку"}, повторная попытка ${retryCount}/${maxRetries}...`,
                   );
-                  await new Promise((resolve) => setTimeout(resolve, 2000)); // 2s delay between retries
+                  await new Promise((resolve) => setTimeout(resolve, 2000));
                 } else {
                   throw new Error(`AI не отвечает после ${maxRetries} попыток`);
                 }
@@ -648,10 +718,8 @@ ${filesContext}`;
 
             console.log("Parsed AI response:", responseText);
 
-            // Add AI response to conversation
             pushToHistory(`AI: ${truncateForMemory(responseText)}`);
 
-            // Display AI message
             sendMessage("chat", {
               role: "assistant",
               content: responseText,
@@ -660,7 +728,6 @@ ${filesContext}`;
 
             // Parse commands from response
             if (responseText.includes("COMPLETE")) {
-              // Extract summary and tests_passed
               const summaryMatch = responseText.match(/SUMMARY:\s*(.+?)(?=TESTS_PASSED:|$)/s);
               const testsPassedMatch = responseText.match(/TESTS_PASSED:\s*(true|false)/i);
 
@@ -674,7 +741,6 @@ ${filesContext}`;
               });
               await saveMessage("system", completeMsg);
 
-              // Finalize run with results
               await finalizeRun({
                 status: "completed",
                 tests_passed,
@@ -686,7 +752,6 @@ ${filesContext}`;
               continueLoop = false;
               break;
             } else if (responseText.includes("COMMAND:")) {
-              // Extract command and reason
               const commandMatch = responseText.match(/COMMAND:\s*(.+?)(?=\nREASON:|$)/s);
               const reasonMatch = responseText.match(/REASON:\s*(.+?)$/s);
 
@@ -722,7 +787,6 @@ ${filesContext}`;
                 });
                 await saveMessage("system", resultMsg);
 
-                // Add command result to conversation
                 pushToHistory(`SYSTEM: Command executed successfully.\nOutput:\n${truncateForMemory(output)}`);
               } catch (error) {
                 const errorMsg = `Error executing command: ${error instanceof Error ? error.message : String(error)}`;
@@ -736,7 +800,6 @@ ${filesContext}`;
                 pushToHistory(`SYSTEM: Command failed.\nError: ${truncateForMemory(errorMsg)}`);
               }
             } else {
-              // AI is thinking/explaining, continue loop
               pushToHistory("AI is analyzing...");
             }
           }

@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getWorkspaceContextFromToken, fetchBranches } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,7 +21,47 @@ serve(async (req) => {
       );
     }
 
-    const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+    const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+    
+    // Try to get workspace context from token
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const token = authHeader.replace('Bearer ', '');
+    
+    let workspaceContext = null;
+    if (token && token !== SUPABASE_ANON_KEY) {
+      workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_ANON_KEY, token);
+    }
+
+    // Get GitHub token from workspace secrets or global env
+    let GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    
+    if (workspaceContext?.secrets?.GITHUB_TOKEN) {
+      GITHUB_TOKEN = workspaceContext.secrets.GITHUB_TOKEN;
+    }
+
+    // If we have a git provider from workspace context, use it
+    if (workspaceContext?.gitProvider) {
+      console.log(`Fetching branches for repo: ${repo} using workspace ${workspaceContext.gitProvider.type}`);
+      
+      try {
+        const branches = await fetchBranches(workspaceContext.gitProvider, repo);
+        console.log(`Found ${branches.length} branches`);
+        
+        return new Response(
+          JSON.stringify({ branches }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      } catch (error) {
+        console.error('Error fetching branches via workspace-utils:', error);
+        return new Response(
+          JSON.stringify({ error: error instanceof Error ? error.message : 'Failed to fetch branches' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    // Fallback to direct GitHub API call
     if (!GITHUB_TOKEN) {
       console.error('GITHUB_TOKEN is not set');
       return new Response(
@@ -29,9 +70,8 @@ serve(async (req) => {
       );
     }
 
-    console.log(`Fetching branches for repo: ${repo}`);
+    console.log(`Fetching branches for repo: ${repo} using direct GitHub API`);
 
-    // Fetch branches from GitHub API
     const response = await fetch(
       `https://api.github.com/repos/${repo}/branches`,
       {
@@ -62,18 +102,18 @@ serve(async (req) => {
       );
     }
 
-    const branches = await response.json();
+    const branchesData = await response.json();
     
     // Format branches for display
-    const formattedBranches = branches.map((branch: any) => ({
+    const branches = branchesData.map((branch: any) => ({
       name: branch.name,
       sha: branch.commit.sha,
     }));
 
-    console.log(`Found ${formattedBranches.length} branches`);
+    console.log(`Found ${branches.length} branches`);
 
     return new Response(
-      JSON.stringify({ branches: formattedBranches }),
+      JSON.stringify({ branches }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
