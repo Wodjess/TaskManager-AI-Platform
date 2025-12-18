@@ -84,9 +84,22 @@ export async function logTokenUsage(
   supabaseKey: string,
   actionKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string
 ): Promise<void> {
   try {
+    const body: Record<string, any> = {
+      action_key: actionKey,
+      model_name: modelName,
+      prompt_tokens: usage.prompt_tokens,
+      completion_tokens: usage.completion_tokens,
+      total_tokens: usage.total_tokens,
+    };
+    
+    if (workspaceId) {
+      body.workspace_id = workspaceId;
+    }
+
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
       method: 'POST',
       headers: {
@@ -95,13 +108,7 @@ export async function logTokenUsage(
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       },
-      body: JSON.stringify({
-        action_key: actionKey,
-        model_name: modelName,
-        prompt_tokens: usage.prompt_tokens,
-        completion_tokens: usage.completion_tokens,
-        total_tokens: usage.total_tokens,
-      }),
+      body: JSON.stringify(body),
     });
   } catch (error) {
     console.error('Error logging token usage:', error);

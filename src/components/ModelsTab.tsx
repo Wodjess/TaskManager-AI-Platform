@@ -84,6 +84,8 @@ export const ModelsTab = () => {
   };
 
   const fetchTokenUsage = async () => {
+    if (!currentWorkspaceId) return;
+
     try {
       const now = new Date();
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
@@ -92,6 +94,7 @@ export const ModelsTab = () => {
       const { data, error } = await supabase
         .from("token_usage_logs")
         .select("action_key, model_name, prompt_tokens, completion_tokens, total_tokens")
+        .eq("workspace_id", currentWorkspaceId)
         .gte("created_at", firstDay)
         .lte("created_at", lastDay);
 
