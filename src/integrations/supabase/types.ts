@@ -771,6 +771,7 @@ export type Database = {
           model_name: string
           prompt_tokens: number | null
           total_tokens: number | null
+          workspace_id: string | null
         }
         Insert: {
           action_key: string
@@ -780,6 +781,7 @@ export type Database = {
           model_name: string
           prompt_tokens?: number | null
           total_tokens?: number | null
+          workspace_id?: string | null
         }
         Update: {
           action_key?: string
@@ -789,8 +791,17 @@ export type Database = {
           model_name?: string
           prompt_tokens?: number | null
           total_tokens?: number | null
+          workspace_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "token_usage_logs_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       user_roles: {
         Row: {

@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { UserCommitsChat } from './UserCommitsChat';
+import { useWorkspace } from '@/hooks/useWorkspace';
 
 interface Commit {
   sha: string;
@@ -48,6 +49,7 @@ export const DailySummary = () => {
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
   const [expandedChats, setExpandedChats] = useState<Set<string>>(new Set());
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
 
   const toggleUserExpanded = (username: string) => {
     const newExpanded = new Set(expandedUsers);
@@ -70,11 +72,39 @@ export const DailySummary = () => {
   };
 
   const loadDailySummary = async (force: boolean = false) => {
+    if (!currentWorkspaceId) return;
+    
     setLoading(true);
     try {
       const dateStr = format(selectedDate, 'yyyy-MM-dd');
+      
+      // First check cache from daily_summaries table filtered by workspace
+      if (!force) {
+        const { data: cachedData, error: cacheError } = await supabase
+          .from('daily_summaries')
+          .select('summary_data, updated_at')
+          .eq('date', dateStr)
+          .eq('workspace_id', currentWorkspaceId)
+          .maybeSingle();
+        
+        if (!cacheError && cachedData?.summary_data) {
+          const summaryData = cachedData.summary_data as unknown as DailySummaryData;
+          setData({
+            ...summaryData,
+            cached: true,
+            updated_at: cachedData.updated_at
+          });
+          toast({
+            title: "Суммаризация загружена",
+            description: `Найдено ${summaryData.users?.length || 0} активных сотрудников (из кэша)`,
+          });
+          setLoading(false);
+          return;
+        }
+      }
+
       const { data: result, error } = await supabase.functions.invoke('summarize-daily-work', {
-        body: { date: dateStr, force }
+        body: { date: dateStr, force, workspaceId: currentWorkspaceId }
       });
 
       if (error) throw error;
@@ -97,8 +127,10 @@ export const DailySummary = () => {
   };
 
   useEffect(() => {
-    loadDailySummary(false);
-  }, [selectedDate]);
+    if (!workspaceLoading && currentWorkspaceId) {
+      loadDailySummary(false);
+    }
+  }, [selectedDate, currentWorkspaceId, workspaceLoading]);
 
   return (
     <div className="space-y-6">
