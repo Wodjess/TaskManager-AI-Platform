@@ -142,7 +142,7 @@ async function processAllRepositories(
         
         if (gitProvider.type === 'gitlab') {
           const treeResponse = await fetch(
-            `${gitProvider.url}/api/v4/projects/${encodeURIComponent(project.full_name || project.name)}/repository/tree?ref=${branchName}&recursive=true&per_page=1000`,
+            `${gitProvider.baseUrl}/api/v4/projects/${encodeURIComponent(project.full_name || project.name)}/repository/tree?ref=${branchName}&recursive=true&per_page=1000`,
             {
               headers: {
                 'PRIVATE-TOKEN': gitProvider.token,
@@ -160,7 +160,7 @@ async function processAllRepositories(
         } else {
           // GitHub
           const treeResponse = await fetch(
-            `${gitProvider.url}/repos/${project.full_name}/git/trees/${branchName}?recursive=1`,
+            `${gitProvider.baseUrl}/repos/${project.full_name}/git/trees/${branchName}?recursive=1`,
             {
               headers: {
                 'Authorization': `token ${gitProvider.token}`,

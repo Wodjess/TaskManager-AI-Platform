@@ -338,15 +338,15 @@ async function collectUserCommits(
   const normalizedTarget = gitUsername.toLowerCase().trim();
 
   if (gitProvider.type === "gitlab") {
-    const projects = await getProjectsGitLab(gitProvider.token, gitProvider.url!);
+    const projects = await getProjectsGitLab(gitProvider.token, gitProvider.baseUrl);
 
     console.log(`Collecting commits for GitLab user "${gitUsername}" on ${date} from ${projects.length} projects`);
 
     for (const project of projects) {
-      const branches = await getProjectBranchesGitLab(project.id, gitProvider.token, gitProvider.url!);
+      const branches = await getProjectBranchesGitLab(project.id, gitProvider.token, gitProvider.baseUrl);
 
       for (const branch of branches) {
-        const branchCommits = await getCommitsForDateGitLab(project.id, branch, date, gitProvider.token, gitProvider.url!);
+        const branchCommits = await getCommitsForDateGitLab(project.id, branch, date, gitProvider.token, gitProvider.baseUrl);
 
         for (const commit of branchCommits) {
           const authorName = (commit.author_name || "").toLowerCase().trim();
@@ -365,7 +365,7 @@ async function collectUserCommits(
 
           console.log(`Found commit by ${commit.author_name} in ${project.name}/${branch}`);
 
-          const diffs = await getCommitDiffGitLab(project.id, commit.id, gitProvider.token, gitProvider.url!);
+          const diffs = await getCommitDiffGitLab(project.id, commit.id, gitProvider.token, gitProvider.baseUrl);
 
           const relevantFiles = diffs.filter((d: any) => {
             const filename = d.new_path || d.old_path;

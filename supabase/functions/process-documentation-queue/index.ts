@@ -372,7 +372,7 @@ async function fetchFileContent(gitProvider: GitProvider, repoName: string, file
     if (gitProvider.type === 'gitlab') {
       // Find project first
       const projectsResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects?search=${encodeURIComponent(repoName)}&min_access_level=10`,
+        `${gitProvider.baseUrl}/api/v4/projects?search=${encodeURIComponent(repoName)}&min_access_level=10`,
         {
           headers: {
             "PRIVATE-TOKEN": gitProvider.token,
@@ -394,7 +394,7 @@ async function fetchFileContent(gitProvider: GitProvider, repoName: string, file
 
       const encodedPath = encodeURIComponent(filePath);
       const contentResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects/${project.id}/repository/files/${encodedPath}?ref=${branch}`,
+        `${gitProvider.baseUrl}/api/v4/projects/${project.id}/repository/files/${encodedPath}?ref=${branch}`,
         {
           headers: {
             "PRIVATE-TOKEN": gitProvider.token,
@@ -418,7 +418,7 @@ async function fetchFileContent(gitProvider: GitProvider, repoName: string, file
     } else {
       // GitHub
       const contentResponse = await fetch(
-        `${gitProvider.url}/repos/${repoName}/contents/${filePath}?ref=${branch}`,
+        `${gitProvider.baseUrl}/repos/${repoName}/contents/${filePath}?ref=${branch}`,
         {
           headers: {
             "Authorization": `token ${gitProvider.token}`,
@@ -658,7 +658,7 @@ async function writeToDocumentationRepo(
     if (gitProvider.type === 'gitlab') {
       // Find Documentation project
       const projectsResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
+        `${gitProvider.baseUrl}/api/v4/projects?search=${encodeURIComponent(DOCUMENTATION_PROJECT)}&min_access_level=10`,
         {
           headers: {
             "PRIVATE-TOKEN": gitProvider.token,
@@ -682,7 +682,7 @@ async function writeToDocumentationRepo(
 
       // Check if file exists
       const existsResponse = await fetch(
-        `${gitProvider.url}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
+        `${gitProvider.baseUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}?ref=main`,
         {
           headers: {
             "PRIVATE-TOKEN": gitProvider.token,
@@ -695,7 +695,7 @@ async function writeToDocumentationRepo(
 
       // Create or update file
       const method = fileExists ? "PUT" : "POST";
-      const response = await fetch(`${gitProvider.url}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`, {
+      const response = await fetch(`${gitProvider.baseUrl}/api/v4/projects/${docProject.id}/repository/files/${encodedPath}`, {
         method,
         headers: {
           "PRIVATE-TOKEN": gitProvider.token,
@@ -719,7 +719,7 @@ async function writeToDocumentationRepo(
     } else {
       // GitHub - find Documentation repo
       const repoResponse = await fetch(
-        `${gitProvider.url}/repos/${DOCUMENTATION_PROJECT}`,
+        `${gitProvider.baseUrl}/repos/${DOCUMENTATION_PROJECT}`,
         {
           headers: {
             "Authorization": `token ${gitProvider.token}`,
@@ -736,7 +736,7 @@ async function writeToDocumentationRepo(
 
       // Check if file exists
       const fileResponse = await fetch(
-        `${gitProvider.url}/repos/${repo.full_name}/contents/${path}`,
+        `${gitProvider.baseUrl}/repos/${repo.full_name}/contents/${path}`,
         {
           headers: {
             "Authorization": `token ${gitProvider.token}`,
@@ -749,7 +749,7 @@ async function writeToDocumentationRepo(
 
       // Create or update file
       const response = await fetch(
-        `${gitProvider.url}/repos/${repo.full_name}/contents/${path}`,
+        `${gitProvider.baseUrl}/repos/${repo.full_name}/contents/${path}`,
         {
           method: "PUT",
           headers: {
