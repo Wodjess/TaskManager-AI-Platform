@@ -1,7 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getWorkspaceSecrets, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
+import { getWorkspaceSecrets, getWorkspaceContextFromToken } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -100,10 +100,17 @@ serve(async (req) => {
 
     // Get workspace ID from request or user context
     let workspaceId = requestWorkspaceId;
+    let secrets = null;
+    
     if (!workspaceId) {
       const authHeader = req.headers.get("authorization");
       if (authHeader) {
-        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+        const token = authHeader.replace("Bearer ", "");
+        const workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
+        if (workspaceContext) {
+          workspaceId = workspaceContext.workspaceId;
+          secrets = workspaceContext.secrets;
+        }
       }
     }
 
@@ -114,8 +121,10 @@ serve(async (req) => {
       );
     }
 
-    // Get workspace secrets
-    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+    // Get workspace secrets if not already loaded from context
+    if (!secrets) {
+      secrets = await getWorkspaceSecrets(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, workspaceId);
+    }
 
     // Get model settings with workspace context
     const modelSettings = await getModelSettings(supabase, workspaceId);
