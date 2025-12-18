@@ -1,23 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { 
+  getWorkspaceContextFromToken, 
+  fetchCommitDiff,
+  fetchFileContent,
+  decodeBase64Utf8 
+} from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
-// UTF-8 safe base64 decoding
-const decodeBase64Utf8 = (b64: string): string => {
-  try {
-    const binary = atob(b64.replace(/\n/g, ''));
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return new TextDecoder('utf-8').decode(bytes);
-  } catch (e) {
-    console.error('Base64 decode failed', e);
-    return '';
-  }
 };
 
 serve(async (req) => {
@@ -27,7 +18,7 @@ serve(async (req) => {
 
   try {
     const { repo, commitSha, branch } = await req.json();
-    
+
     if (!repo || !commitSha) {
       return new Response(
         JSON.stringify({ error: 'Repository and commit SHA are required' }),
@@ -35,162 +26,139 @@ serve(async (req) => {
       );
     }
 
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-    
-    if (!GITLAB_TOKEN) {
-      console.error('GITLAB_TOKEN is not set');
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
       return new Response(
-        JSON.stringify({ error: 'GitLab token not configured' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log(`Fetching commit files for repo: ${repo}, commit: ${commitSha}`);
+    const token = authHeader.replace('Bearer ', '');
+    const ctx = await getWorkspaceContextFromToken(supabaseUrl, supabaseServiceKey, token);
 
-    const encodedRepo = encodeURIComponent(repo);
-
-    // Fetch commit details from GitLab API
-    const commitResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!commitResponse.ok) {
-      const errorText = await commitResponse.text();
-      console.error('GitLab API error:', commitResponse.status, errorText);
-      
-      let errorMessage = `GitLab API error: ${commitResponse.status}`;
-      if (commitResponse.status === 404) {
-        errorMessage = `Коммит "${commitSha}" не найден в репозитории "${repo}"`;
-      } else if (commitResponse.status === 401) {
-        errorMessage = 'GitLab токен недействителен или отсутствует';
-      } else if (commitResponse.status === 403) {
-        errorMessage = 'Нет прав доступа к репозиторию';
-      }
-      
+    if (!ctx) {
       return new Response(
-        JSON.stringify({ error: errorMessage }),
-        { status: commitResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'No workspace found for user' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const commit = await commitResponse.json();
-
-    // Fetch commit diff to get list of changed files
-    const diffResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
-      {
-        headers: {
-          'PRIVATE-TOKEN': GITLAB_TOKEN,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (!diffResponse.ok) {
-      console.error('GitLab diff API error:', diffResponse.status);
+    if (!ctx.gitProvider) {
       return new Response(
-        JSON.stringify({ error: 'Failed to fetch commit diff' }),
-        { status: diffResponse.status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'No git provider configured for workspace' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const diffs = await diffResponse.json();
-    
-    // Format files and fetch full content for each file
-    const filesWithContent = await Promise.all(
-      diffs.map(async (diff: any) => {
-        const filename = diff.new_path || diff.old_path;
-        let content = '';
+    console.log(`Fetching commit files for ${repo}@${commitSha} from ${ctx.gitProvider.type}`);
 
-        const status = diff.deleted_file ? 'removed' : diff.new_file ? 'added' : 'modified';
-        const additions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('+')).length : 0;
-        const deletions = diff.diff ? diff.diff.split('\n').filter((l: string) => l.startsWith('-')).length : 0;
+    const provider = ctx.gitProvider;
+    const isGitLab = provider.type === 'gitlab';
+    const encodedRepo = isGitLab ? encodeURIComponent(repo) : repo;
 
-        if (!diff.deleted_file) {
-          try {
-            const encodedPath = encodeURIComponent(filename);
-            const contentResponse = await fetch(
-              `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
-              {
-                headers: {
-                  'PRIVATE-TOKEN': GITLAB_TOKEN,
-                  'Content-Type': 'application/json',
-                },
-              }
-            );
-
-            if (contentResponse.ok) {
-              const fileData = await contentResponse.json();
-              if (fileData.content) {
-                content = decodeBase64Utf8(fileData.content);
-              }
-            } else {
-              console.warn(`Could not fetch content for ${filename}: ${contentResponse.status}`);
-            }
-          } catch (e) {
-            console.error(`Error fetching ${filename}:`, e);
-          }
-        }
-        
-        return {
-          filename,
-          status,
-          additions,
-          deletions,
-          changes: additions + deletions,
-          patch: diff.diff || '',
-          content,
-        };
-      })
-    );
-
-    console.log(`Found ${filesWithContent.length} files in commit`);
-
-    // Fetch build_and_run.sh from repository root
-    let buildScript = '';
-    try {
-      const buildScriptResp = await fetch(
-        `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodeURIComponent('build_and_run.sh')}?ref=${branch || commitSha}`,
+    // Fetch commit details
+    let commitInfo: any = {};
+    if (isGitLab) {
+      const commitResp = await fetch(
+        `${provider.baseUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
         {
           headers: {
-            'PRIVATE-TOKEN': GITLAB_TOKEN,
+            'PRIVATE-TOKEN': provider.token,
             'Content-Type': 'application/json',
           },
         }
       );
-
-      if (buildScriptResp.ok) {
-        const buildScriptData = await buildScriptResp.json();
-        if (buildScriptData.content) {
-          buildScript = decodeBase64Utf8(buildScriptData.content);
-          console.log('Successfully fetched build_and_run.sh');
-        }
-      } else {
-        console.warn(`build_and_run.sh not found (${buildScriptResp.status})`);
+      if (commitResp.ok) {
+        commitInfo = await commitResp.json();
       }
-    } catch (e) {
-      console.warn('Error fetching build_and_run.sh:', e);
+    } else {
+      const commitResp = await fetch(
+        `${provider.baseUrl}/repos/${repo}/commits/${commitSha}`,
+        {
+          headers: {
+            'Authorization': `Bearer ${provider.token}`,
+            'Accept': 'application/vnd.github.v3+json',
+            'User-Agent': 'Task-Manager',
+          },
+        }
+      );
+      if (commitResp.ok) {
+        const data = await commitResp.json();
+        commitInfo = {
+          message: data.commit?.message,
+          author_name: data.commit?.author?.name,
+          authored_date: data.commit?.author?.date,
+          web_url: data.html_url,
+        };
+      }
+    }
+
+    // Fetch diff
+    const diffs = await fetchCommitDiff(provider, repo, commitSha);
+
+    // Fetch file contents
+    const files = await Promise.all(
+      diffs.map(async (diff: any) => {
+        const filename = isGitLab ? (diff.new_path || diff.old_path) : diff.filename;
+        const isDeleted = isGitLab ? diff.deleted_file : diff.status === 'removed';
+        const isAdded = isGitLab ? diff.new_file : diff.status === 'added';
+
+        if (isDeleted) {
+          return {
+            filename,
+            status: 'removed',
+            content: null,
+            additions: 0,
+            deletions: isGitLab ? 
+              (diff.diff?.split('\n').filter((l: string) => l.startsWith('-')).length || 0) : 
+              (diff.deletions || 0),
+            patch: isGitLab ? diff.diff : diff.patch,
+          };
+        }
+
+        // Fetch full file content
+        const content = await fetchFileContent(provider, repo, filename, commitSha);
+
+        return {
+          filename,
+          status: isAdded ? 'added' : 'modified',
+          content,
+          additions: isGitLab ? 
+            (diff.diff?.split('\n').filter((l: string) => l.startsWith('+')).length || 0) : 
+            (diff.additions || 0),
+          deletions: isGitLab ? 
+            (diff.diff?.split('\n').filter((l: string) => l.startsWith('-')).length || 0) : 
+            (diff.deletions || 0),
+          patch: isGitLab ? diff.diff : diff.patch,
+        };
+      })
+    );
+
+    // Fetch build_and_run.sh if exists
+    let buildScript: string | null = null;
+    try {
+      buildScript = await fetchFileContent(provider, repo, 'build_and_run.sh', branch || 'main');
+    } catch {
+      // File doesn't exist, that's ok
     }
 
     return new Response(
-      JSON.stringify({ 
-        files: filesWithContent,
+      JSON.stringify({
+        files,
         commit: {
-          sha: commit.id,
-          message: commit.message,
-          author: commit.author_name,
-          date: commit.authored_date,
-          url: commit.web_url,
-          branch: branch || 'неизвестна',
+          sha: commitSha,
+          message: commitInfo.message || '',
+          author: commitInfo.author_name || '',
+          date: commitInfo.authored_date || '',
+          url: commitInfo.web_url || '',
+          branch: branch || 'unknown',
         },
-        buildScript
+        buildScript,
+        provider: provider.type,
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
