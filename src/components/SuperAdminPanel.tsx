@@ -71,6 +71,10 @@ const SuperAdminPanel = () => {
     userId: '', 
     username: '' 
   });
+  const [deleteWorkspaceDialog, setDeleteWorkspaceDialog] = useState<{ open: boolean; workspace: Workspace | null }>({
+    open: false,
+    workspace: null
+  });
   const [isDeleting, setIsDeleting] = useState(false);
   
   // Form states
@@ -429,6 +433,64 @@ const SuperAdminPanel = () => {
     }
   };
 
+  const handleDeleteWorkspace = async () => {
+    if (!deleteWorkspaceDialog.workspace) return;
+    setIsDeleting(true);
+
+    const workspaceId = deleteWorkspaceDialog.workspace.id;
+    const workspaceName = deleteWorkspaceDialog.workspace.name;
+
+    try {
+      // Delete all related data in order (respecting foreign keys)
+      // 1. Delete invitations
+      await supabase.from('invitations').delete().eq('workspace_id', workspaceId);
+      // 2. Delete token_usage_logs
+      await supabase.from('token_usage_logs').delete().eq('workspace_id', workspaceId);
+      // 3. Delete documentation_queue
+      await supabase.from('documentation_queue').delete().eq('workspace_id', workspaceId);
+      // 4. Delete documentation_updates
+      await supabase.from('documentation_updates').delete().eq('workspace_id', workspaceId);
+      // 5. Delete documentation_embeddings
+      await supabase.from('documentation_embeddings').delete().eq('workspace_id', workspaceId);
+      // 6. Delete daily_summaries
+      await supabase.from('daily_summaries').delete().eq('workspace_id', workspaceId);
+      // 7. Delete tasks (and verification_jobs will be handled by foreign key cascade)
+      await supabase.from('tasks').delete().eq('workspace_id', workspaceId);
+      // 8. Delete ai_model_settings
+      await supabase.from('ai_model_settings').delete().eq('workspace_id', workspaceId);
+      // 9. Delete ai_writer_settings
+      await supabase.from('ai_writer_settings').delete().eq('workspace_id', workspaceId);
+      // 10. Delete kpi_settings
+      await supabase.from('kpi_settings').delete().eq('workspace_id', workspaceId);
+      // 11. Delete workspace_secrets
+      await supabase.from('workspace_secrets').delete().eq('workspace_id', workspaceId);
+      // 12. Delete workspace_members
+      await supabase.from('workspace_members').delete().eq('workspace_id', workspaceId);
+      // 13. Finally delete the workspace itself
+      const { error } = await supabase.from('workspaces').delete().eq('id', workspaceId);
+
+      if (error) throw error;
+
+      toast({
+        title: "Workspace удален",
+        description: `Workspace "${workspaceName}" и все связанные данные удалены`,
+      });
+
+      setDeleteWorkspaceDialog({ open: false, workspace: null });
+      setSelectedWorkspace(null);
+      fetchWorkspaces();
+    } catch (error) {
+      console.error('Error deleting workspace:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error instanceof Error ? error.message : "Не удалось удалить workspace",
+      });
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const getRoleBadgeVariant = (role: string) => {
     switch (role) {
       case 'workspace_admin':
@@ -544,11 +606,24 @@ const SuperAdminPanel = () => {
                       <Building2 className="w-5 h-5" />
                       {workspace.name}
                     </span>
-                    {workspace.is_active ? (
-                      <Badge variant="outline" className="text-green-500 border-green-500">Активен</Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-red-500 border-red-500">Неактивен</Badge>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {workspace.is_active ? (
+                        <Badge variant="outline" className="text-green-500 border-green-500">Активен</Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-red-500 border-red-500">Неактивен</Badge>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteWorkspaceDialog({ open: true, workspace });
+                        }}
+                      >
+                        <Trash2 className="w-4 h-4 text-destructive" />
+                      </Button>
+                    </div>
                   </CardTitle>
                   <CardDescription>{workspace.description || 'Нет описания'}</CardDescription>
                 </CardHeader>
@@ -936,6 +1011,45 @@ const SuperAdminPanel = () => {
                 </>
               ) : (
                 'Удалить'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Delete Workspace Confirmation Dialog */}
+      <AlertDialog open={deleteWorkspaceDialog.open} onOpenChange={(open) => !isDeleting && setDeleteWorkspaceDialog({ ...deleteWorkspaceDialog, open })}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Удалить workspace?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Вы собираетесь удалить workspace <strong>"{deleteWorkspaceDialog.workspace?.name}"</strong>.
+              <br /><br />
+              Это действие необратимо. Будут удалены:
+              <ul className="list-disc list-inside mt-2">
+                <li>Все задачи workspace</li>
+                <li>Все приглашения</li>
+                <li>Документация и embeddings</li>
+                <li>Настройки AI и KPI</li>
+                <li>Секреты и API ключи</li>
+                <li>Участники будут отвязаны от workspace</li>
+              </ul>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isDeleting}>Отмена</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteWorkspace}
+              disabled={isDeleting}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Удаление...
+                </>
+              ) : (
+                'Удалить workspace'
               )}
             </AlertDialogAction>
           </AlertDialogFooter>
