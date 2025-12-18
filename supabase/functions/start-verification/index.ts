@@ -42,6 +42,7 @@ async function logTokenUsage(
   supabaseKey: string,
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string,
 ): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
@@ -58,6 +59,7 @@ async function logTokenUsage(
         prompt_tokens: usage.prompt_tokens,
         completion_tokens: usage.completion_tokens,
         total_tokens: usage.total_tokens,
+        workspace_id: workspaceId || null,
       }),
     });
   } catch (error) {
@@ -567,7 +569,7 @@ Be meticulous but fair in deciding whether the code implements what is required 
         });
 
         // Log token usage
-        await logTokenUsage(supabaseUrl, supabaseServiceKey, modelName, tokenUsage);
+        await logTokenUsage(supabaseUrl, supabaseServiceKey, modelName, tokenUsage, workspaceId);
         console.log("[background] Token usage:", tokenUsage);
 
         // Update task if taskId provided

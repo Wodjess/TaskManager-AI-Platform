@@ -81,6 +81,7 @@ async function logTokenUsage(
   supabase: any,
   modelName: string,
   usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string,
 ) {
   try {
     await supabase.from("token_usage_logs").insert({
@@ -89,6 +90,7 @@ async function logTokenUsage(
       prompt_tokens: usage.prompt_tokens,
       completion_tokens: usage.completion_tokens,
       total_tokens: usage.total_tokens,
+      workspace_id: workspaceId || null,
     });
   } catch (e) {
     console.error("Failed to log token usage:", e);
@@ -474,6 +476,7 @@ async function estimateHoursWithAI(
   openaiKey: string,
   deepseekKey: string,
   supabase: any,
+  workspaceId?: string,
 ): Promise<{ hours: number; reasoning: string }> {
   if (userCommits.commits.length === 0) {
     return { hours: 0, reasoning: "Нет коммитов за этот день" };
@@ -655,7 +658,7 @@ ${c.files
       }
     }
 
-    await logTokenUsage(supabase, modelName, tokenUsage);
+    await logTokenUsage(supabase, modelName, tokenUsage, workspaceId);
     return { hours, reasoning };
   } catch (e) {
     console.error("Failed to parse AI response:", e);
@@ -821,6 +824,7 @@ serve(async (req) => {
           OPENAI_KEY,
           DEEPSEEK_API_KEY,
           supabase,
+          workspaceId,
         );
 
         console.log(`Estimated ${hours} hours for ${user.username}: ${reasoning}`);
