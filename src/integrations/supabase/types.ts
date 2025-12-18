@@ -1069,6 +1069,8 @@ export type Database = {
               similarity: number
             }[]
           }
+      run_auto_time_all_workspaces: { Args: never; Returns: undefined }
+      run_daily_summary_all_workspaces: { Args: never; Returns: undefined }
       update_ai_writer_cron: {
         Args: { is_enabled: boolean; new_days: number }
         Returns: undefined
