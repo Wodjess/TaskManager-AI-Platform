@@ -16,14 +16,33 @@ interface ModelSettings {
   api_endpoint: string;
 }
 
-async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
+async function getModelSettings(supabase: any, workspaceId?: string): Promise<ModelSettings | null> {
   try {
+    // First try workspace-specific settings
+    if (workspaceId) {
+      const { data: workspaceData, error: workspaceError } = await supabase
+        .from("ai_model_settings")
+        .select("model_name, api_provider, api_endpoint")
+        .eq("action_key", ACTION_KEY)
+        .eq("workspace_id", workspaceId)
+        .single();
+      
+      if (!workspaceError && workspaceData) {
+        console.log(`Using workspace-specific model settings for ${ACTION_KEY}`);
+        return workspaceData;
+      }
+    }
+
+    // Fallback to global settings
     const { data, error } = await supabase
       .from("ai_model_settings")
       .select("model_name, api_provider, api_endpoint")
       .eq("action_key", ACTION_KEY)
+      .is("workspace_id", null)
       .single();
+    
     if (error || !data) return null;
+    console.log(`Using global model settings for ${ACTION_KEY}`);
     return data;
   } catch (e) {
     console.error("Failed to fetch model settings:", e);
@@ -98,8 +117,8 @@ serve(async (req) => {
     // Get workspace secrets
     const secrets = await getWorkspaceSecrets(supabase, workspaceId);
 
-    // Get model settings
-    const modelSettings = await getModelSettings(supabase);
+    // Get model settings with workspace context
+    const modelSettings = await getModelSettings(supabase, workspaceId);
     const apiProvider = modelSettings?.api_provider || "openai";
     const modelName = modelSettings?.model_name || "gpt-5-mini";
 
