@@ -220,6 +220,7 @@ export type Database = {
           repo_name: string
           started_at: string | null
           status: string
+          workspace_id: string | null
         }
         Insert: {
           branch_name: string
@@ -234,6 +235,7 @@ export type Database = {
           repo_name: string
           started_at?: string | null
           status?: string
+          workspace_id?: string | null
         }
         Update: {
           branch_name?: string
@@ -248,8 +250,17 @@ export type Database = {
           repo_name?: string
           started_at?: string | null
           status?: string
+          workspace_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "documentation_queue_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       documentation_updates: {
         Row: {
@@ -263,6 +274,7 @@ export type Database = {
           run_date: string
           status: string | null
           total_files: number | null
+          workspace_id: string | null
         }
         Insert: {
           created_at?: string
@@ -275,6 +287,7 @@ export type Database = {
           run_date?: string
           status?: string | null
           total_files?: number | null
+          workspace_id?: string | null
         }
         Update: {
           created_at?: string
@@ -287,8 +300,17 @@ export type Database = {
           run_date?: string
           status?: string | null
           total_files?: number | null
+          workspace_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "documentation_updates_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       group_call_participants: {
         Row: {

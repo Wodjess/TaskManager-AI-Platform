@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getWorkspaceContextFromToken, fetchCommits } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -11,7 +12,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, branch = 'main', author } = await req.json();
+    const { repo, branch, author } = await req.json();
     
     if (!repo) {
       return new Response(
@@ -20,7 +21,47 @@ serve(async (req) => {
       );
     }
 
-    const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
+    const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+    
+    // Try to get workspace context from token
+    const authHeader = req.headers.get('Authorization') ?? '';
+    const token = authHeader.replace('Bearer ', '');
+    
+    let workspaceContext = null;
+    if (token && token !== SUPABASE_ANON_KEY) {
+      workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_ANON_KEY, token);
+    }
+
+    // Get GitHub token from workspace secrets or global env
+    let GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+    
+    if (workspaceContext?.secrets?.GITHUB_TOKEN) {
+      GITHUB_TOKEN = workspaceContext.secrets.GITHUB_TOKEN;
+    }
+
+    // If we have a git provider from workspace context, use it
+    if (workspaceContext?.gitProvider) {
+      console.log(`Fetching commits for repo: ${repo}, branch: ${branch || 'default'} using workspace ${workspaceContext.gitProvider.type}`);
+      
+      try {
+        const commits = await fetchCommits(workspaceContext.gitProvider, repo, branch || 'main', { author });
+        console.log(`Found ${commits.length} commits`);
+        
+        return new Response(
+          JSON.stringify({ commits }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      } catch (error) {
+        console.error('Error fetching commits via workspace-utils:', error);
+        return new Response(
+          JSON.stringify({ error: error instanceof Error ? error.message : 'Failed to fetch commits' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    // Fallback to direct GitHub API call
     if (!GITHUB_TOKEN) {
       console.error('GITHUB_TOKEN is not set');
       return new Response(
@@ -29,20 +70,24 @@ serve(async (req) => {
       );
     }
 
-    console.log(`Fetching commits for repo: ${repo}, branch: ${branch}, author: ${author || 'all'}`);
+    console.log(`Fetching commits for repo: ${repo}, branch: ${branch || 'default'} using direct GitHub API`);
 
-    // Fetch commits from GitHub API with optional author filter
-    const authorParam = author ? `&author=${author}` : '';
-    const response = await fetch(
-      `https://api.github.com/repos/${repo}/commits?sha=${branch}&per_page=20${authorParam}`,
-      {
-        headers: {
-          'Authorization': `Bearer ${GITHUB_TOKEN}`,
-          'Accept': 'application/vnd.github.v3+json',
-          'User-Agent': 'Lovable-Task-Manager',
-        },
-      }
-    );
+    // Build URL with query params
+    let url = `https://api.github.com/repos/${repo}/commits?per_page=100`;
+    if (branch) {
+      url += `&sha=${branch}`;
+    }
+    if (author) {
+      url += `&author=${author}`;
+    }
+
+    const response = await fetch(url, {
+      headers: {
+        'Authorization': `Bearer ${GITHUB_TOKEN}`,
+        'Accept': 'application/vnd.github.v3+json',
+        'User-Agent': 'Lovable-Task-Manager',
+      },
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -50,7 +95,7 @@ serve(async (req) => {
       
       let errorMessage = `GitHub API error: ${response.status}`;
       if (response.status === 404) {
-        errorMessage = `Репозиторий "${repo}" или ветка "${branch}" не найдены. Проверьте названия.`;
+        errorMessage = `Репозиторий "${repo}" не найден. Проверьте название репозитория и права доступа токена.`;
       } else if (response.status === 401) {
         errorMessage = 'GitHub токен недействителен или отсутствует';
       } else if (response.status === 403) {
@@ -63,21 +108,21 @@ serve(async (req) => {
       );
     }
 
-    const commits = await response.json();
+    const commitsData = await response.json();
     
     // Format commits for display
-    const formattedCommits = commits.map((commit: any) => ({
+    const commits = commitsData.map((commit: any) => ({
       sha: commit.sha,
       message: commit.commit.message,
-      author: commit.commit.author.name,
-      date: commit.commit.author.date,
-      url: commit.html_url,
+      author: commit.commit.author?.name || commit.author?.login || 'Unknown',
+      authorEmail: commit.commit.author?.email || '',
+      date: commit.commit.author?.date || '',
     }));
 
-    console.log(`Found ${formattedCommits.length} commits`);
+    console.log(`Found ${commits.length} commits`);
 
     return new Response(
-      JSON.stringify({ commits: formattedCommits }),
+      JSON.stringify({ commits }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (error) {
