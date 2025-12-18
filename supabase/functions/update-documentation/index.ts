@@ -63,6 +63,7 @@ serve(async (req) => {
 
   // Try to get workspace context from user token
   let gitProvider: GitProvider | null = null;
+  let workspaceId: string | null = null;
   const authHeader = req.headers.get('Authorization');
   
   if (authHeader) {
@@ -70,7 +71,8 @@ serve(async (req) => {
     const context = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
     if (context) {
       gitProvider = context.gitProvider;
-      console.log(`Using workspace Git provider: ${gitProvider?.type}`);
+      workspaceId = context.workspaceId || null;
+      console.log(`Using workspace Git provider: ${gitProvider?.type}, workspace: ${workspaceId}`);
     }
   }
 
@@ -121,7 +123,7 @@ serve(async (req) => {
 
   console.log(`Starting documentation scan for ${days} day(s) using ${gitProvider.type}`);
 
-  // Create job record
+  // Create job record with workspace_id
   const { data: jobRecord, error: jobError } = await supabase
     .from('documentation_updates')
     .insert({
@@ -131,6 +133,7 @@ serve(async (req) => {
       files_error: 0,
       status: 'scanning',
       details: [{ status: 'scanning', message: 'Сканирование репозиториев...' }],
+      workspace_id: workspaceId,
     })
     .select()
     .single();
@@ -229,7 +232,7 @@ serve(async (req) => {
       );
     }
 
-    // Populate the queue
+    // Populate the queue with workspace_id
     console.log('Populating documentation queue...');
     
     const queueItems = changedFiles.map(file => ({
@@ -238,6 +241,7 @@ serve(async (req) => {
       repo_name: file.repo,
       branch_name: file.branch,
       status: 'pending',
+      workspace_id: workspaceId,
     }));
 
     const { error: queueError } = await supabase

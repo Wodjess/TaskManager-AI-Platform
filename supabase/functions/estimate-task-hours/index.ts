@@ -34,7 +34,8 @@ async function getModelSettings(supabase: any): Promise<ModelSettings | null> {
 async function logTokenUsage(
   supabase: any,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string
 ) {
   try {
     await supabase.from("token_usage_logs").insert({
@@ -43,6 +44,7 @@ async function logTokenUsage(
       prompt_tokens: usage.prompt_tokens,
       completion_tokens: usage.completion_tokens,
       total_tokens: usage.total_tokens,
+      workspace_id: workspaceId || null,
     });
   } catch (e) {
     console.error("Failed to log token usage:", e);
@@ -344,8 +346,8 @@ ${description ? `Описание: ${description}` : ""}
       }
     }
 
-    // Log token usage
-    await logTokenUsage(supabase, modelName, tokenUsage);
+    // Log token usage with workspace_id
+    await logTokenUsage(supabase, modelName, tokenUsage, workspaceId);
 
     console.log("Estimated hours:", estimatedHours);
 
