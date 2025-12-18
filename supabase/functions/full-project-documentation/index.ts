@@ -133,7 +133,7 @@ async function processAllRepositories(
     for (const project of allProjects) {
       try {
         // Get branches
-        const branches = await fetchBranches(gitProvider, project.name);
+        const branches = await fetchBranches(gitProvider, project.full_name || project.name);
         const defaultBranch = branches.find(b => b.name === project.default_branch) || branches[0];
         const branchName = defaultBranch?.name || 'main';
         
