@@ -16,10 +16,28 @@ interface ModelSettings {
   api_endpoint: string;
 }
 
-async function getModelSettings(supabaseUrl: string, supabaseKey: string): Promise<ModelSettings | null> {
+async function getModelSettings(supabaseUrl: string, supabaseKey: string, workspaceId?: string): Promise<ModelSettings | null> {
   try {
+    // First try to find workspace-specific settings
+    if (workspaceId) {
+      const wsResponse = await fetch(
+        `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&workspace_id=eq.${workspaceId}&select=model_name,api_provider,api_endpoint`,
+        {
+          headers: {
+            Authorization: `Bearer ${supabaseKey}`,
+            apikey: supabaseKey,
+          },
+        }
+      );
+      if (wsResponse.ok) {
+        const wsData = await wsResponse.json();
+        if (wsData[0]) return wsData[0];
+      }
+    }
+
+    // Fallback to global settings (workspace_id IS NULL)
     const response = await fetch(
-      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&select=model_name,api_provider,api_endpoint`,
+      `${supabaseUrl}/rest/v1/ai_model_settings?action_key=eq.${ACTION_KEY}&workspace_id=is.null&select=model_name,api_provider,api_endpoint`,
       {
         headers: {
           Authorization: `Bearer ${supabaseKey}`,
@@ -111,8 +129,8 @@ serve(async (req) => {
       });
     }
 
-    // Get model settings from database
-    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    // Get model settings from database (workspace-specific or global fallback)
+    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, workspaceId);
     const apiProvider = modelSettings?.api_provider || "openai";
     const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
 
