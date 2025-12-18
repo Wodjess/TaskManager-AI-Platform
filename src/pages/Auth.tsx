@@ -26,19 +26,14 @@ const Auth = () => {
 
   const checkInvitation = async (email: string): Promise<boolean> => {
     const { data, error } = await supabase
-      .from('invitations')
-      .select('id, expires_at, used_at')
-      .eq('email', email.toLowerCase())
-      .is('used_at', null)
-      .gt('expires_at', new Date().toISOString())
-      .maybeSingle();
+      .rpc('check_invitation_exists', { check_email: email });
 
     if (error) {
       console.error('Error checking invitation:', error);
       return false;
     }
 
-    return !!data;
+    return data === true;
   };
 
   const handleSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
