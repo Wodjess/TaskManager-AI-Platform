@@ -1,5 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { getWorkspaceSecrets, getGitProvider, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -67,7 +69,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, commitSha, taskDescription, taskId } = await req.json();
+    const { repo, commitSha, taskDescription, taskId, workspaceId: requestWorkspaceId } = await req.json();
 
     if (!repo || !commitSha || !taskDescription) {
       return new Response(JSON.stringify({ error: "Repository, commit SHA, and task description are required" }), {
@@ -76,16 +78,32 @@ serve(async (req) => {
       });
     }
 
-    const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
-    const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-    const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    if (!GITLAB_TOKEN) {
-      console.error("Missing GITLAB_TOKEN");
-      return new Response(JSON.stringify({ error: "Server configuration error" }), {
+    // Get workspace ID from request or user context
+    let workspaceId = requestWorkspaceId;
+    if (!workspaceId) {
+      const authHeader = req.headers.get("authorization");
+      if (authHeader) {
+        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+      }
+    }
+
+    if (!workspaceId) {
+      return new Response(JSON.stringify({ error: "Workspace ID is required" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+    const gitProvider = getGitProvider(secrets);
+
+    if (!gitProvider) {
+      return new Response(JSON.stringify({ error: "No Git provider configured for this workspace" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -96,17 +114,21 @@ serve(async (req) => {
     const apiProvider = modelSettings?.api_provider || "openai";
     const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
 
-    console.log(`Using provider: ${apiProvider}, model: ${modelName}`);
+    console.log(`Using provider: ${apiProvider}, model: ${modelName}, git: ${gitProvider.type}`);
+
+    // Get API keys from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY;
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY;
 
     // Check for required API key
     if (apiProvider === "openai" && !OPENAI_KEY) {
-      return new Response(JSON.stringify({ error: "OPENAI_KEY not configured" }), {
+      return new Response(JSON.stringify({ error: "OPENAI_KEY not configured for this workspace" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
     if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) {
-      return new Response(JSON.stringify({ error: "DEEPSEEK_API_KEY not configured" }), {
+      return new Response(JSON.stringify({ error: "DEEPSEEK_API_KEY not configured for this workspace" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -114,10 +136,8 @@ serve(async (req) => {
 
     console.log(`Verifying code for repo: ${repo}, commit: ${commitSha}`);
 
-    const encodedRepo = encodeURIComponent(repo);
-
     // Load existing verification history if taskId provided
-    let verificationHistory = [];
+    let verificationHistory: any[] = [];
     if (taskId) {
       const taskResponse = await fetch(`${SUPABASE_URL}/rest/v1/tasks?id=eq.${taskId}&select=verification_history`, {
         headers: {
@@ -135,43 +155,79 @@ serve(async (req) => {
       }
     }
 
-    // Fetch commit details from GitLab
-    const commitResponse = await fetch(`${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`, {
-      headers: {
-        "PRIVATE-TOKEN": GITLAB_TOKEN,
-        "Content-Type": "application/json",
-      },
-    });
+    let commitData: any;
+    let diffs: any[];
+    const encodedRepo = encodeURIComponent(repo);
 
-    if (!commitResponse.ok) {
-      console.error("GitLab API error:", commitResponse.status);
-      return new Response(JSON.stringify({ error: "Failed to fetch commit from GitLab" }), {
-        status: commitResponse.status,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    const commitData = await commitResponse.json();
-
-    // Fetch commit diff
-    const diffResponse = await fetch(
-      `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
-      {
+    if (gitProvider.type === "gitlab") {
+      // Fetch commit details from GitLab
+      const commitResponse = await fetch(`${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`, {
         headers: {
-          "PRIVATE-TOKEN": GITLAB_TOKEN,
+          "PRIVATE-TOKEN": gitProvider.token,
           "Content-Type": "application/json",
         },
-      },
-    );
-
-    if (!diffResponse.ok) {
-      return new Response(JSON.stringify({ error: "Failed to fetch diff from GitLab" }), {
-        status: diffResponse.status,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
-    }
 
-    const diffs = await diffResponse.json();
+      if (!commitResponse.ok) {
+        console.error("GitLab API error:", commitResponse.status);
+        return new Response(JSON.stringify({ error: "Failed to fetch commit from GitLab" }), {
+          status: commitResponse.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      commitData = await commitResponse.json();
+
+      // Fetch commit diff
+      const diffResponse = await fetch(
+        `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+        {
+          headers: {
+            "PRIVATE-TOKEN": gitProvider.token,
+            "Content-Type": "application/json",
+          },
+        },
+      );
+
+      if (!diffResponse.ok) {
+        return new Response(JSON.stringify({ error: "Failed to fetch diff from GitLab" }), {
+          status: diffResponse.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      diffs = await diffResponse.json();
+    } else {
+      // Fetch from GitHub
+      const commitResponse = await fetch(`https://api.github.com/repos/${repo}/commits/${commitSha}`, {
+        headers: {
+          Authorization: `Bearer ${gitProvider.token}`,
+          Accept: "application/vnd.github.v3+json",
+        },
+      });
+
+      if (!commitResponse.ok) {
+        return new Response(JSON.stringify({ error: "Failed to fetch commit from GitHub" }), {
+          status: commitResponse.status,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const ghCommit = await commitResponse.json();
+      commitData = {
+        message: ghCommit.commit.message,
+        author_name: ghCommit.commit.author.name,
+        authored_date: ghCommit.commit.author.date,
+      };
+
+      diffs = (ghCommit.files || []).map((f: any) => ({
+        new_path: f.filename,
+        old_path: f.filename,
+        new_file: f.status === "added",
+        deleted_file: f.status === "removed",
+        diff: f.patch || "",
+      }));
+    }
 
     // Fetch full content for each changed file
     const fileContents = await Promise.all(
@@ -182,35 +238,63 @@ serve(async (req) => {
             return `File: ${filename}\nStatus: deleted\n`;
           }
 
-          const encodedPath = encodeURIComponent(filename);
-          const contentResponse = await fetch(
-            `${GITLAB_URL}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
-            {
-              headers: {
-                "PRIVATE-TOKEN": GITLAB_TOKEN,
-                "Content-Type": "application/json",
-              },
-            },
-          );
-
-          if (!contentResponse.ok) {
-            return `File: ${filename}\nStatus: ${diff.new_file ? "added" : "modified"}\nError: Could not fetch content\n`;
-          }
-
-          const fileData = await contentResponse.json();
-          // UTF-8 safe base64 decoding
           let content = "";
-          try {
-            const binary = atob(fileData.content.replace(/\n/g, ""));
-            const bytes = new Uint8Array(binary.length);
-            for (let i = 0; i < binary.length; i++) {
-              bytes[i] = binary.charCodeAt(i);
+
+          if (gitProvider.type === "gitlab") {
+            const encodedPath = encodeURIComponent(filename);
+            const contentResponse = await fetch(
+              `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
+              {
+                headers: {
+                  "PRIVATE-TOKEN": gitProvider.token,
+                  "Content-Type": "application/json",
+                },
+              },
+            );
+
+            if (contentResponse.ok) {
+              const fileData = await contentResponse.json();
+              // UTF-8 safe base64 decoding
+              try {
+                const binary = atob(fileData.content.replace(/\n/g, ""));
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) {
+                  bytes[i] = binary.charCodeAt(i);
+                }
+                content = new TextDecoder("utf-8").decode(bytes);
+              } catch (e) {
+                console.error(`Base64 decode error for ${filename}:`, e);
+              }
             }
-            content = new TextDecoder("utf-8").decode(bytes);
-          } catch (e) {
-            console.error(`Base64 decode error for ${filename}:`, e);
-            content = "";
+          } else {
+            // GitHub
+            const contentResponse = await fetch(
+              `https://api.github.com/repos/${repo}/contents/${filename}?ref=${commitSha}`,
+              {
+                headers: {
+                  Authorization: `Bearer ${gitProvider.token}`,
+                  Accept: "application/vnd.github.v3+json",
+                },
+              },
+            );
+
+            if (contentResponse.ok) {
+              const fileData = await contentResponse.json();
+              if (fileData.content) {
+                try {
+                  const binary = atob(fileData.content.replace(/\n/g, ""));
+                  const bytes = new Uint8Array(binary.length);
+                  for (let i = 0; i < binary.length; i++) {
+                    bytes[i] = binary.charCodeAt(i);
+                  }
+                  content = new TextDecoder("utf-8").decode(bytes);
+                } catch (e) {
+                  console.error(`Base64 decode error for ${filename}:`, e);
+                }
+              }
+            }
           }
+
           const additions = diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("+")).length : 0;
           const deletions = diff.diff ? diff.diff.split("\n").filter((l: string) => l.startsWith("-")).length : 0;
 
@@ -283,7 +367,7 @@ Respond with JSON:
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          model: modelName, // deepseek-chat or deepseek-reasoner
+          model: modelName,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: prompt },

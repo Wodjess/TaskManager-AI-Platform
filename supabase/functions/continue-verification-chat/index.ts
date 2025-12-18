@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { getWorkspaceSecrets, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -70,7 +71,7 @@ serve(async (req) => {
   }
 
   try {
-    const { messages, originalContext } = await req.json();
+    const { messages, originalContext, workspaceId: requestWorkspaceId } = await req.json();
     
     if (!messages || !Array.isArray(messages)) {
       return new Response(
@@ -81,6 +82,26 @@ serve(async (req) => {
 
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get workspace ID from request or user context
+    let workspaceId = requestWorkspaceId;
+    if (!workspaceId) {
+      const authHeader = req.headers.get("authorization");
+      if (authHeader) {
+        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+      }
+    }
+
+    if (!workspaceId) {
+      return new Response(
+        JSON.stringify({ error: 'Workspace ID is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
     
     // Get model settings from database
     const settings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
@@ -89,22 +110,22 @@ serve(async (req) => {
     
     console.log(`Using model: ${modelName}, provider: ${apiProvider}`);
 
-    // Get the appropriate API key
-    const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
-    const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
+    // Get the appropriate API key from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY;
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY;
 
     if (apiProvider === 'openai' && !OPENAI_KEY) {
-      console.error('Missing OPENAI_KEY environment variable');
+      console.error('Missing OPENAI_KEY in workspace secrets');
       return new Response(
-        JSON.stringify({ error: 'Server configuration error: OpenAI key not configured' }),
+        JSON.stringify({ error: 'Server configuration error: OpenAI key not configured for this workspace' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     if (apiProvider === 'deepseek' && !DEEPSEEK_API_KEY) {
-      console.error('Missing DEEPSEEK_API_KEY environment variable');
+      console.error('Missing DEEPSEEK_API_KEY in workspace secrets');
       return new Response(
-        JSON.stringify({ error: 'Server configuration error: DeepSeek key not configured' }),
+        JSON.stringify({ error: 'Server configuration error: DeepSeek key not configured for this workspace' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
