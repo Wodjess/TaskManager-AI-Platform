@@ -313,19 +313,21 @@ export async function callAI(
     DEEPSEEK_API_KEY?: string;
   },
   fallbackModel?: string,
-  fallbackProvider?: 'openai' | 'deepseek'
+  fallbackProvider?: 'openai' | 'deepseek',
+  workspaceId?: string
 ): Promise<AIResponse> {
-  // Get settings from database
+  // Get settings from database with workspace context
   const settings = await getModelSettings(
     env.SUPABASE_URL,
     env.SUPABASE_SERVICE_ROLE_KEY,
-    actionKey
+    actionKey,
+    workspaceId
   );
 
   const model = settings?.model_name || fallbackModel || 'gpt-5-mini';
   const provider = settings?.api_provider || fallbackProvider || 'openai';
 
-  console.log(`AI Request - Action: ${actionKey}, Provider: ${provider}, Model: ${model}`);
+  console.log(`AI Request - Action: ${actionKey}, Provider: ${provider}, Model: ${model}, Workspace: ${workspaceId || 'global'}`);
 
   // Validate model-provider compatibility
   if (provider === 'deepseek' && model.includes('codex')) {
@@ -354,14 +356,15 @@ export async function callAI(
     }
   }
 
-  // Log token usage if available
+  // Log token usage if available with workspace context
   if (result.usage) {
     await logTokenUsage(
       env.SUPABASE_URL,
       env.SUPABASE_SERVICE_ROLE_KEY,
       actionKey,
       model,
-      result.usage
+      result.usage,
+      workspaceId
     );
   }
 
