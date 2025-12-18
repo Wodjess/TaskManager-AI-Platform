@@ -194,18 +194,21 @@ const AdminPanel = () => {
     }
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
+  const handleRoleChange = async (userId: string, newRole: 'workspace_admin' | 'workspace_user') => {
+    if (!currentWorkspace) return;
+    
     try {
       const { error } = await supabase
-        .from('user_roles')
+        .from('workspace_members')
         .update({ role: newRole })
-        .eq('user_id', userId);
+        .eq('user_id', userId)
+        .eq('workspace_id', currentWorkspace.id);
 
       if (error) throw error;
 
       toast({
         title: "Роль изменена",
-        description: `Роль пользователя успешно изменена на ${newRole === 'admin' ? 'администратора' : 'пользователя'}`,
+        description: `Роль пользователя успешно изменена на ${newRole === 'workspace_admin' ? 'администратора' : 'пользователя'}`,
       });
 
       fetchUsers(); // Refresh users list
@@ -321,6 +324,13 @@ const AdminPanel = () => {
   const handleChangeUsername = async () => {
     if (!editUsernameDialogUser || !newUsername.trim()) return;
     
+    // Проверка: если ник не изменился
+    if (newUsername.trim() === editUsernameDialogUser.username) {
+      setEditUsernameDialogUser(null);
+      setNewUsername('');
+      return;
+    }
+    
     setIsLoading(true);
     try {
       const { error } = await supabase
@@ -328,7 +338,18 @@ const AdminPanel = () => {
         .update({ username: newUsername.trim() })
         .eq('user_id', editUsernameDialogUser.id);
 
-      if (error) throw error;
+      if (error) {
+        // Проверяем ошибку уникальности
+        if (error.code === '23505' || error.message?.includes('unique') || error.message?.includes('duplicate')) {
+          toast({
+            variant: "destructive",
+            title: "Ошибка",
+            description: "Этот ник уже занят",
+          });
+          return;
+        }
+        throw error;
+      }
 
       toast({
         title: "Никнейм изменен",
@@ -1408,10 +1429,10 @@ const AdminPanel = () => {
                               <TableCell>{user.email}</TableCell>
                               <TableCell>
                                 <Badge 
-                                  variant={user.role === 'admin' ? 'default' : 'secondary'}
-                                  className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
+                                  variant={user.role === 'workspace_admin' || user.role === 'admin' ? 'default' : 'secondary'}
+                                  className={user.role === 'workspace_admin' || user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
                                 >
-                                  {user.role === 'admin' ? (
+                                  {user.role === 'workspace_admin' || user.role === 'admin' ? (
                                     <>
                                       <Shield className="w-3 h-3 mr-1" />
                                       Администратор
@@ -1423,11 +1444,11 @@ const AdminPanel = () => {
                               </TableCell>
                               <TableCell>
                                 <div className="flex gap-2">
-                                  {user.role === 'user' ? (
+                                  {user.role === 'workspace_user' || user.role === 'user' ? (
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'admin')}
+                                      onClick={() => handleRoleChange(user.id, 'workspace_admin')}
                                       className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
                                     >
                                       <Shield className="w-3 h-3 mr-1" />
@@ -1437,7 +1458,7 @@ const AdminPanel = () => {
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'user')}
+                                      onClick={() => handleRoleChange(user.id, 'workspace_user')}
                                       className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
                                     >
                                       Убрать права админа
