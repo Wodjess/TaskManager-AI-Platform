@@ -1,5 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { getWorkspaceSecrets, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -83,7 +85,7 @@ serve(async (req) => {
   }
 
   try {
-    const { username, date, question, commits, chatHistory = [] } = await req.json();
+    const { username, date, question, commits, chatHistory = [], workspaceId: requestWorkspaceId } = await req.json();
 
     if (!username || !date || !question || !commits) {
       return new Response(
@@ -92,28 +94,52 @@ serve(async (req) => {
       );
     }
 
-    const OPENAI_KEY = Deno.env.get('OPENAI_KEY');
-    const DEEPSEEK_API_KEY = Deno.env.get('DEEPSEEK_API_KEY');
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-    // Get model settings from database
-    let modelSettings: ModelSettings | null = null;
-    if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
-      modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      throw new Error('Supabase credentials not configured');
     }
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get workspace ID from request or user context
+    let workspaceId = requestWorkspaceId;
+    if (!workspaceId) {
+      const authHeader = req.headers.get("authorization");
+      if (authHeader) {
+        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+      }
+    }
+
+    if (!workspaceId) {
+      return new Response(
+        JSON.stringify({ error: 'Workspace ID is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+
+    // Get model settings from database
+    const modelSettings = await getModelSettings(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
     const provider = modelSettings?.api_provider || 'openai';
     const model = modelSettings?.model_name || 'gpt-5-mini';
 
     console.log(`Using provider: ${provider}, model: ${model}`);
 
+    // Get API keys from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY;
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY;
+
     // Validate API key for selected provider
     if (provider === 'deepseek' && !DEEPSEEK_API_KEY) {
-      throw new Error('DEEPSEEK_API_KEY not configured');
+      throw new Error('DEEPSEEK_API_KEY not configured for this workspace');
     }
     if (provider === 'openai' && !OPENAI_KEY) {
-      throw new Error('OPENAI_KEY not configured');
+      throw new Error('OPENAI_KEY not configured for this workspace');
     }
 
     // Build context with commits and diffs
@@ -152,7 +178,6 @@ ${commitsContext}`;
     let usage: any = null;
 
     if (provider === 'deepseek') {
-      // Call DeepSeek API
       const response = await fetch('https://api.deepseek.com/chat/completions', {
         method: 'POST',
         headers: {
@@ -178,7 +203,6 @@ ${commitsContext}`;
       
       console.log('DeepSeek response received, tokens:', usage?.total_tokens);
     } else {
-      // Call OpenAI API
       const response = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -201,7 +225,6 @@ ${commitsContext}`;
       const data = await response.json();
       console.log('OpenAI response data:', JSON.stringify(data, null, 2));
       
-      // Log usage
       console.log('Token usage:', {
         prompt: data.usage?.prompt_tokens,
         completion: data.usage?.completion_tokens,
@@ -213,7 +236,6 @@ ${commitsContext}`;
       usage = data.usage;
       const finishReason = data.choices?.[0]?.finish_reason;
 
-      // Handle finish_reason: "length"
       if (finishReason === 'length' && (!answer || answer.trim() === '')) {
         console.warn('Response truncated due to token limit, reasoning exhausted all tokens');
         answer = 'Вопрос слишком сложный для текущего лимита. Попробуй разбить его на несколько более простых вопросов.';
@@ -226,7 +248,7 @@ ${commitsContext}`;
     }
 
     // Log token usage to database
-    if (usage && SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) {
+    if (usage) {
       await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, model, {
         prompt_tokens: usage.prompt_tokens || 0,
         completion_tokens: usage.completion_tokens || 0,

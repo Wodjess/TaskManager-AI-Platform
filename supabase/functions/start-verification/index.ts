@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
+import { getWorkspaceSecrets, getGitProvider, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -70,7 +71,7 @@ serve(async (req) => {
   }
 
   try {
-    const { repo, commitSha, taskDescription, taskId } = await req.json();
+    const { repo, commitSha, taskDescription, taskId, workspaceId: requestWorkspaceId } = await req.json();
 
     if (!repo || !commitSha || !taskDescription) {
       throw new Error("Missing required parameters: repo, commitSha, or taskDescription");
@@ -80,12 +81,33 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    // Get workspace ID from request or user context
+    let workspaceId = requestWorkspaceId;
+    if (!workspaceId) {
+      const authHeader = req.headers.get("authorization");
+      if (authHeader) {
+        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+      }
+    }
+
+    if (!workspaceId) {
+      throw new Error("Workspace ID is required");
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+    const gitProvider = getGitProvider(secrets);
+
+    if (!gitProvider) {
+      throw new Error("No Git provider configured for this workspace");
+    }
+
     // Get model settings from database
     const settings = await getModelSettings(supabaseUrl, supabaseServiceKey);
     const modelName = settings?.model_name || "gpt-5.1-codex-max";
     const apiProvider = settings?.api_provider || "openai";
 
-    console.log(`[start-verification] Using model: ${modelName}, provider: ${apiProvider}`);
+    console.log(`[start-verification] Using model: ${modelName}, provider: ${apiProvider}, git: ${gitProvider.type}`);
     console.log("[start-verification] Creating verification job for task:", taskId);
 
     // Create verification job
@@ -119,50 +141,78 @@ serve(async (req) => {
           .update({ status: "processing", updated_at: new Date().toISOString() })
           .eq("id", job.id);
 
-        // Get GitLab token
-        const gitlabToken = Deno.env.get("GITLAB_TOKEN");
-        const gitlabUrl = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-
-        if (!gitlabToken) {
-          throw new Error("GITLAB_TOKEN is not configured");
-        }
-
         const encodedRepo = encodeURIComponent(repo);
+        let commitData: any;
+        let diffs: any[];
 
-        // Fetch commit details from GitLab
-        console.log("[background] Fetching commit details...");
-        const commitResponse = await fetch(
-          `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
-          {
-            headers: {
-              "PRIVATE-TOKEN": gitlabToken,
-              "Content-Type": "application/json",
+        if (gitProvider.type === "gitlab") {
+          // Fetch commit details from GitLab
+          console.log("[background] Fetching commit details from GitLab...");
+          const commitResponse = await fetch(
+            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
+            {
+              headers: {
+                "PRIVATE-TOKEN": gitProvider.token,
+                "Content-Type": "application/json",
+              },
             },
-          },
-        );
+          );
 
-        if (!commitResponse.ok) {
-          throw new Error(`Failed to fetch commit: ${commitResponse.statusText}`);
+          if (!commitResponse.ok) {
+            throw new Error(`Failed to fetch commit: ${commitResponse.statusText}`);
+          }
+
+          commitData = await commitResponse.json();
+
+          // Fetch commit diff
+          const diffResponse = await fetch(
+            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+            {
+              headers: {
+                "PRIVATE-TOKEN": gitProvider.token,
+                "Content-Type": "application/json",
+              },
+            },
+          );
+
+          if (!diffResponse.ok) {
+            throw new Error(`Failed to fetch diff: ${diffResponse.statusText}`);
+          }
+
+          diffs = await diffResponse.json();
+        } else {
+          // Fetch commit details from GitHub
+          console.log("[background] Fetching commit details from GitHub...");
+          const commitResponse = await fetch(
+            `https://api.github.com/repos/${repo}/commits/${commitSha}`,
+            {
+              headers: {
+                Authorization: `Bearer ${gitProvider.token}`,
+                Accept: "application/vnd.github.v3+json",
+              },
+            },
+          );
+
+          if (!commitResponse.ok) {
+            throw new Error(`Failed to fetch commit: ${commitResponse.statusText}`);
+          }
+
+          const ghCommit = await commitResponse.json();
+          commitData = {
+            message: ghCommit.commit.message,
+            author_name: ghCommit.commit.author.name,
+            authored_date: ghCommit.commit.author.date,
+          };
+
+          diffs = (ghCommit.files || []).map((f: any) => ({
+            new_path: f.filename,
+            old_path: f.filename,
+            new_file: f.status === "added",
+            deleted_file: f.status === "removed",
+            diff: f.patch || "",
+          }));
         }
 
-        const commitData = await commitResponse.json();
-
-        // Fetch commit diff to get changed files
-        const diffResponse = await fetch(
-          `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
-          {
-            headers: {
-              "PRIVATE-TOKEN": gitlabToken,
-              "Content-Type": "application/json",
-            },
-          },
-        );
-
-        if (!diffResponse.ok) {
-          throw new Error(`Failed to fetch diff: ${diffResponse.statusText}`);
-        }
-
-        const diffs = await diffResponse.json();
         console.log("[background] Fetching file contents for", diffs.length, "files...");
 
         // Fetch full file content for each changed file
@@ -178,39 +228,61 @@ serve(async (req) => {
                 };
               }
 
-              const encodedPath = encodeURIComponent(filename);
-              const contentResponse = await fetch(
-                `${gitlabUrl}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
-                {
-                  headers: {
-                    "PRIVATE-TOKEN": gitlabToken,
-                    "Content-Type": "application/json",
-                  },
-                },
-              );
-
-              if (!contentResponse.ok) {
-                console.warn(`[background] Could not fetch content for ${filename}`);
-                return {
-                  filename,
-                  status: diff.new_file ? "added" : "modified",
-                  content: null,
-                };
-              }
-
-              const fileData = await contentResponse.json();
-              // UTF-8 safe base64 decoding
               let content = "";
-              try {
-                const binary = atob(fileData.content.replace(/\n/g, ""));
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                  bytes[i] = binary.charCodeAt(i);
+
+              if (gitProvider.type === "gitlab") {
+                const encodedPath = encodeURIComponent(filename);
+                const contentResponse = await fetch(
+                  `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
+                  {
+                    headers: {
+                      "PRIVATE-TOKEN": gitProvider.token,
+                      "Content-Type": "application/json",
+                    },
+                  },
+                );
+
+                if (contentResponse.ok) {
+                  const fileData = await contentResponse.json();
+                  // UTF-8 safe base64 decoding
+                  try {
+                    const binary = atob(fileData.content.replace(/\n/g, ""));
+                    const bytes = new Uint8Array(binary.length);
+                    for (let i = 0; i < binary.length; i++) {
+                      bytes[i] = binary.charCodeAt(i);
+                    }
+                    content = new TextDecoder("utf-8").decode(bytes);
+                  } catch (e) {
+                    console.error(`[background] Base64 decode error for ${filename}:`, e);
+                  }
                 }
-                content = new TextDecoder("utf-8").decode(bytes);
-              } catch (e) {
-                console.error(`[background] Base64 decode error for ${filename}:`, e);
-                content = "";
+              } else {
+                // GitHub
+                const contentResponse = await fetch(
+                  `https://api.github.com/repos/${repo}/contents/${filename}?ref=${commitSha}`,
+                  {
+                    headers: {
+                      Authorization: `Bearer ${gitProvider.token}`,
+                      Accept: "application/vnd.github.v3+json",
+                    },
+                  },
+                );
+
+                if (contentResponse.ok) {
+                  const fileData = await contentResponse.json();
+                  if (fileData.content) {
+                    try {
+                      const binary = atob(fileData.content.replace(/\n/g, ""));
+                      const bytes = new Uint8Array(binary.length);
+                      for (let i = 0; i < binary.length; i++) {
+                        bytes[i] = binary.charCodeAt(i);
+                      }
+                      content = new TextDecoder("utf-8").decode(bytes);
+                    } catch (e) {
+                      console.error(`[background] Base64 decode error for ${filename}:`, e);
+                    }
+                  }
+                }
               }
 
               return {
@@ -304,15 +376,15 @@ Analyze the code and provide a detailed assessment. You MUST respond with a vali
 
 Be meticulous but fair in deciding whether the code implements what is required in the task description.`;
 
-        // Get the appropriate API key
-        const openaiKey = Deno.env.get("OPENAI_KEY");
-        const deepseekKey = Deno.env.get("DEEPSEEK_API_KEY");
+        // Get the appropriate API key from workspace secrets
+        const openaiKey = secrets.OPENAI_KEY;
+        const deepseekKey = secrets.DEEPSEEK_API_KEY;
 
         if (apiProvider === "openai" && !openaiKey) {
-          throw new Error("OPENAI_KEY is not configured");
+          throw new Error("OPENAI_KEY is not configured for this workspace");
         }
         if (apiProvider === "deepseek" && !deepseekKey) {
-          throw new Error("DEEPSEEK_API_KEY is not configured");
+          throw new Error("DEEPSEEK_API_KEY is not configured for this workspace");
         }
 
         let verificationResult: any;
