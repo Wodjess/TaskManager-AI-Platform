@@ -61,12 +61,43 @@ serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  // Try to get workspace context from user token
+  // Try to get workspace context from user token or header
   let gitProvider: GitProvider | null = null;
   let workspaceId: string | null = null;
   const authHeader = req.headers.get('Authorization');
+  const workspaceIdHeader = req.headers.get('x-workspace-id');
   
-  if (authHeader) {
+  // Check for workspace ID from header (for cron job calls)
+  if (workspaceIdHeader) {
+    workspaceId = workspaceIdHeader;
+    console.log(`Using workspace ID from header: ${workspaceId}`);
+    
+    // Fetch Git provider for this workspace
+    const { data: secrets } = await supabase
+      .from('workspace_secrets')
+      .select('secret_key, secret_value')
+      .eq('workspace_id', workspaceId);
+    
+    if (secrets && secrets.length > 0) {
+      const secretMap: Record<string, string> = {};
+      secrets.forEach(s => { secretMap[s.secret_key] = s.secret_value; });
+      
+      if (secretMap['GITLAB_TOKEN'] && secretMap['GITLAB_URL']) {
+        gitProvider = {
+          type: 'gitlab',
+          token: secretMap['GITLAB_TOKEN'],
+          baseUrl: secretMap['GITLAB_URL'],
+        };
+      } else if (secretMap['GITHUB_TOKEN']) {
+        gitProvider = {
+          type: 'github',
+          token: secretMap['GITHUB_TOKEN'],
+          baseUrl: 'https://api.github.com',
+        };
+      }
+    }
+    console.log(`Using workspace Git provider: ${gitProvider?.type}, workspace: ${workspaceId}`);
+  } else if (authHeader) {
     const token = authHeader.replace('Bearer ', '');
     const context = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
     if (context) {
