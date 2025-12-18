@@ -717,6 +717,10 @@ export type Database = {
         Args: { check_email: string }
         Returns: boolean
       }
+      check_user_can_be_invited: {
+        Args: { check_email: string }
+        Returns: Json
+      }
       get_hours_multiplier:
         | { Args: never; Returns: number }
         | { Args: { _workspace_id?: string }; Returns: number }

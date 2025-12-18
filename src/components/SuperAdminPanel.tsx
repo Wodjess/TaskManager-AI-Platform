@@ -254,20 +254,26 @@ const SuperAdminPanel = () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
-      // Check if invitation already exists
-      const { data: existing } = await supabase
-        .from('invitations')
-        .select('id')
-        .eq('email', inviteEmail.toLowerCase())
-        .eq('workspace_id', inviteWorkspaceId)
-        .is('used_at', null)
-        .single();
+      // Check if user can be invited (not already invited or registered anywhere)
+      const { data: checkResult, error: checkError } = await supabase
+        .rpc('check_user_can_be_invited', { check_email: inviteEmail.toLowerCase().trim() });
 
-      if (existing) {
+      if (checkError) {
+        console.error('Error checking invitation:', checkError);
+        throw checkError;
+      }
+
+      const result = checkResult as { can_invite: boolean; reason?: string; workspace_name?: string } | null;
+      
+      if (result && !result.can_invite) {
+        const message = result.reason === 'already_invited'
+          ? `Пользователь уже приглашён в workspace "${result.workspace_name}"`
+          : `Пользователь уже зарегистрирован в workspace "${result.workspace_name}"`;
+        
         toast({
           variant: "destructive",
-          title: "Ошибка",
-          description: "Приглашение для этого email уже существует",
+          title: "Невозможно пригласить",
+          description: message,
         });
         return;
       }
