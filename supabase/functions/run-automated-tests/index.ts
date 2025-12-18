@@ -45,16 +45,16 @@ serve(async (req) => {
     const SSH_PASSWORD = Deno.env.get("SSH_PASSWORD");
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-    const SUPABASE_ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
     const authHeader = req.headers.get("Authorization") ?? "";
-    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       global: { headers: { Authorization: authHeader } },
     });
 
     const {
       data: { user },
-    } = await supabase.auth.getUser();
+    } = await supabase.auth.getUser(authHeader.replace("Bearer ", ""));
     if (!user) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
         status: 401,
@@ -64,7 +64,7 @@ serve(async (req) => {
 
     // Get workspace context from user token
     const token = authHeader.replace("Bearer ", "");
-    const workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_ANON_KEY, token);
+    const workspaceContext = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
     
     // Get secrets from workspace or fallback to global env
     let OPENAI_API_KEY = Deno.env.get("OPENAI_KEY");
