@@ -1,7 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getWorkspaceSecrets, getGitProvider } from "../_shared/workspace-utils.ts";
+import { getWorkspaceSecrets, determineGitProvider } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -716,8 +716,8 @@ serve(async (req) => {
     }
 
     // Get workspace secrets
-    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
-    const gitProvider = getGitProvider(secrets);
+    const secrets = await getWorkspaceSecrets(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, workspaceId);
+    const gitProvider = determineGitProvider(secrets);
 
     if (!gitProvider) {
       throw new Error("No Git provider configured for this workspace");
