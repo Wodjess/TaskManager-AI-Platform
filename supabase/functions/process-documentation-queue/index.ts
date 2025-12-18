@@ -119,24 +119,106 @@ serve(async (req) => {
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  // Get secrets (will fall back to global env for cron jobs)
   // For cron jobs, we need to get workspace from the first pending queue item
-  let workspaceId: string | null = null;
-  
-  // First, peek at pending items to get workspace context
-  const { data: peekItem } = await supabase
+  // Get next pending item from queue first - this determines the workspace context
+  const { data: queueItem, error: fetchError } = await supabase
     .from("documentation_queue")
-    .select("workspace_id")
+    .select("*")
     .eq("status", "pending")
     .order("created_at", { ascending: true })
     .limit(1)
     .single();
-  
-  if (peekItem?.workspace_id) {
-    workspaceId = peekItem.workspace_id;
+
+  if (fetchError || !queueItem) {
+    console.log("No pending items in queue");
+
+    // Check if any job is complete (all items processed)
+    const { data: runningJobs } = await supabase
+      .from("documentation_updates")
+      .select("id")
+      .eq("status", "processing")
+      .limit(10);
+
+    for (const job of runningJobs || []) {
+      const { data: pendingCount } = await supabase
+        .from("documentation_queue")
+        .select("id", { count: "exact", head: true })
+        .eq("job_id", job.id)
+        .eq("status", "pending");
+
+      const { data: processingCount } = await supabase
+        .from("documentation_queue")
+        .select("id", { count: "exact", head: true })
+        .eq("job_id", job.id)
+        .eq("status", "processing");
+
+      // If no pending or processing items, mark job as complete
+      if (!pendingCount && !processingCount) {
+        const { data: stats } = await supabase.from("documentation_queue").select("status").eq("job_id", job.id);
+
+        const successCount = stats?.filter((s: any) => s.status === "success").length || 0;
+        const errorCount = stats?.filter((s: any) => s.status === "error").length || 0;
+
+        await supabase
+          .from("documentation_updates")
+          .update({
+            status: "complete",
+            files_success: successCount,
+            files_error: errorCount,
+            current_file: null,
+            details: [
+              { status: "complete", message: `Завершено: ${successCount} успешно, ${errorCount} с ошибками` },
+            ],
+          })
+          .eq("id", job.id);
+
+        console.log(`Job ${job.id} marked as complete`);
+
+        // Trigger re-indexing if any success
+        if (successCount > 0) {
+          try {
+            await fetch(`${SUPABASE_URL}/functions/v1/index-documentation`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+                "Content-Type": "application/json",
+              },
+            });
+            console.log("Triggered documentation re-indexing");
+          } catch (e) {
+            console.error("Failed to trigger re-indexing:", e);
+          }
+        }
+      }
+    }
+
+    return new Response(JSON.stringify({ message: "No pending items" }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
-  const secrets = await getSecrets(supabase, workspaceId || undefined);
+  // Get workspace from the queue item
+  const workspaceId = queueItem.workspace_id;
+  
+  if (!workspaceId) {
+    console.error("Queue item has no workspace_id:", queueItem.id);
+    // Mark as error and continue
+    await supabase
+      .from("documentation_queue")
+      .update({
+        status: "error",
+        error_message: "No workspace_id assigned to queue item",
+        completed_at: new Date().toISOString(),
+      })
+      .eq("id", queueItem.id);
+    
+    return new Response(JSON.stringify({ error: "Queue item missing workspace_id" }), {
+      status: 400,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+
+  const secrets = await getSecrets(supabase, workspaceId);
   const gitProvider = getGitProvider(secrets);
 
   if (!gitProvider) {
@@ -169,83 +251,6 @@ serve(async (req) => {
   }
 
   try {
-    // Get next pending item from queue
-    const { data: queueItem, error: fetchError } = await supabase
-      .from("documentation_queue")
-      .select("*")
-      .eq("status", "pending")
-      .order("created_at", { ascending: true })
-      .limit(1)
-      .single();
-
-    if (fetchError || !queueItem) {
-      console.log("No pending items in queue");
-
-      // Check if any job is complete (all items processed)
-      const { data: runningJobs } = await supabase
-        .from("documentation_updates")
-        .select("id")
-        .eq("status", "processing")
-        .limit(10);
-
-      for (const job of runningJobs || []) {
-        const { data: pendingCount } = await supabase
-          .from("documentation_queue")
-          .select("id", { count: "exact", head: true })
-          .eq("job_id", job.id)
-          .eq("status", "pending");
-
-        const { data: processingCount } = await supabase
-          .from("documentation_queue")
-          .select("id", { count: "exact", head: true })
-          .eq("job_id", job.id)
-          .eq("status", "processing");
-
-        // If no pending or processing items, mark job as complete
-        if (!pendingCount && !processingCount) {
-          const { data: stats } = await supabase.from("documentation_queue").select("status").eq("job_id", job.id);
-
-          const successCount = stats?.filter((s: any) => s.status === "success").length || 0;
-          const errorCount = stats?.filter((s: any) => s.status === "error").length || 0;
-
-          await supabase
-            .from("documentation_updates")
-            .update({
-              status: "complete",
-              files_success: successCount,
-              files_error: errorCount,
-              current_file: null,
-              details: [
-                { status: "complete", message: `Завершено: ${successCount} успешно, ${errorCount} с ошибками` },
-              ],
-            })
-            .eq("id", job.id);
-
-          console.log(`Job ${job.id} marked as complete`);
-
-          // Trigger re-indexing if any success
-          if (successCount > 0) {
-            try {
-              await fetch(`${SUPABASE_URL}/functions/v1/index-documentation`, {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-                  "Content-Type": "application/json",
-                },
-              });
-              console.log("Triggered documentation re-indexing");
-            } catch (e) {
-              console.error("Failed to trigger re-indexing:", e);
-            }
-          }
-        }
-      }
-
-      return new Response(JSON.stringify({ message: "No pending items" }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
     console.log(`Processing queue item: ${queueItem.file_path}`);
 
     // Mark as processing

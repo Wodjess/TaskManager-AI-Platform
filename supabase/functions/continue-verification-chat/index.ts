@@ -41,7 +41,8 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string,
 ): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
@@ -58,6 +59,7 @@ async function logTokenUsage(
         prompt_tokens: usage.prompt_tokens,
         completion_tokens: usage.completion_tokens,
         total_tokens: usage.total_tokens,
+        workspace_id: workspaceId || null,
       }),
     });
   } catch (error) {
@@ -273,7 +275,7 @@ serve(async (req) => {
     }
 
     // Log token usage
-    await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, modelName, tokenUsage);
+    await logTokenUsage(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, modelName, tokenUsage, workspaceId);
     console.log('Token usage:', tokenUsage);
 
     return new Response(
