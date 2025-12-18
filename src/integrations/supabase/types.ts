@@ -322,20 +322,31 @@ export type Database = {
           hours_multiplier: number
           id: string
           updated_at: string
+          workspace_id: string
         }
         Insert: {
           created_at?: string
           hours_multiplier?: number
           id?: string
           updated_at?: string
+          workspace_id: string
         }
         Update: {
           created_at?: string
           hours_multiplier?: number
           id?: string
           updated_at?: string
+          workspace_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "kpi_settings_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       profiles: {
         Row: {
@@ -706,7 +717,9 @@ export type Database = {
         Args: { check_email: string }
         Returns: boolean
       }
-      get_hours_multiplier: { Args: never; Returns: number }
+      get_hours_multiplier:
+        | { Args: never; Returns: number }
+        | { Args: { _workspace_id?: string }; Returns: number }
       get_user_workspaces: { Args: { _user_id?: string }; Returns: string[] }
       has_role:
         | {
