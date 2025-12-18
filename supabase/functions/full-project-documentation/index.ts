@@ -44,18 +44,12 @@ serve(async (req) => {
       }
     }
 
-    // Fall back to global env if no workspace context
+    // No fallback to global tokens - require workspace context
     if (!gitProvider) {
-      const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-      const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
-      const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
-      
-      if (GITLAB_TOKEN) {
-        gitProvider = { type: 'gitlab', token: GITLAB_TOKEN, url: GITLAB_URL };
-      } else if (GITHUB_TOKEN) {
-        gitProvider = { type: 'github', token: GITHUB_TOKEN, url: 'https://api.github.com' };
-      }
-      console.log('Using global Git provider');
+      return new Response(
+        JSON.stringify({ error: 'No Git provider configured for this workspace. Please configure GITLAB_TOKEN+GITLAB_URL or GITHUB_TOKEN in workspace secrets.' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     if (!gitProvider) {

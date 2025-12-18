@@ -1,12 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { isSuperAdmin } from '../_shared/workspace-utils.ts'
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-}
+import { isSuperAdmin, getCorsHeaders } from '../_shared/workspace-utils.ts'
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
+  
   console.log('=== DELETE USER FUNCTION START ===')
   
   if (req.method === 'OPTIONS') {
