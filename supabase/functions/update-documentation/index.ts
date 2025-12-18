@@ -189,18 +189,18 @@ serve(async (req) => {
       console.log(`Scanning: ${repo.name}`);
       
       try {
-        const branches = await withRetry(() => fetchBranches(gitProvider!, repo.name));
+        const branches = await withRetry(() => fetchBranches(gitProvider!, repo.full_name || repo.name));
 
         for (const branch of branches) {
           try {
-            const commits = await fetchCommits(gitProvider!, repo.name, branch.name, { since: sinceDate });
+            const commits = await fetchCommits(gitProvider!, repo.full_name || repo.name, branch.name, { since: sinceDate });
             if (commits.length === 0) continue;
 
             console.log(`${repo.name}/${branch.name}: ${commits.length} commits`);
 
             for (const commit of commits) {
               try {
-                const diffs = await fetchCommitDiff(gitProvider!, repo.name, commit.sha);
+                const diffs = await fetchCommitDiff(gitProvider!, repo.full_name || repo.name, commit.sha);
                 
                 for (const file of diffs) {
                   const filename = file.new_path || file.filename || file.old_path;
