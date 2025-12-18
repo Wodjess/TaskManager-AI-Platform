@@ -31,7 +31,7 @@ verify_jwt = true
 verify_jwt = false
 
 [functions.summarize-daily-work]
-verify_jwt = true
+verify_jwt = false
 
 [functions.chat-about-commits]
 verify_jwt = true
@@ -71,3 +71,9 @@ verify_jwt = true
 
 [functions.get-github-commits]
 verify_jwt = true
+
+[functions.auto-time-scheduler]
+verify_jwt = false
+
+[functions.daily-summary-scheduler]
+verify_jwt = false
