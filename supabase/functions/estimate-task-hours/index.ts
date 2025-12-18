@@ -70,6 +70,8 @@ const FEW_SHOT_EXAMPLE = `Пример оценки:
 Оценка: 18 часов (API интеграции: 4ч, нормализация данных: 5ч, кэш: 4ч, FEFO-алгоритм: 6ч, тесты: 3ч)`;
 
 serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
+  
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
