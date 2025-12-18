@@ -58,7 +58,8 @@ async function logTokenUsage(
   supabaseUrl: string,
   supabaseKey: string,
   modelName: string,
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number },
+  workspaceId?: string
 ): Promise<void> {
   try {
     await fetch(`${supabaseUrl}/rest/v1/token_usage_logs`, {
@@ -75,6 +76,7 @@ async function logTokenUsage(
         prompt_tokens: usage.prompt_tokens,
         completion_tokens: usage.completion_tokens,
         total_tokens: usage.total_tokens,
+        workspace_id: workspaceId,
       }),
     });
   } catch (error) {
@@ -260,10 +262,34 @@ serve(async (req) => {
       }
     }
 
-    // Get all users from profiles
+    // Get all users from profiles that are workspace members
+    const { data: workspaceMembers, error: membersError } = await supabase
+      .from('workspace_members')
+      .select('user_id')
+      .eq('workspace_id', workspaceId);
+
+    if (membersError) throw membersError;
+
+    const memberUserIds = workspaceMembers?.map(m => m.user_id) || [];
+    
+    if (memberUserIds.length === 0) {
+      return new Response(
+        JSON.stringify({
+          date: targetDate,
+          users: [],
+          users_without_commits: [],
+          unmatched_commits: [],
+          cached: false,
+          updated_at: new Date().toISOString(),
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     const { data: profiles, error: profilesError } = await supabase
       .from('profiles')
-      .select('username, full_name, gitlab_username');
+      .select('username, full_name, gitlab_username')
+      .in('user_id', memberUserIds);
 
     if (profilesError) throw profilesError;
 
@@ -571,7 +597,7 @@ serve(async (req) => {
             prompt_tokens: result.usage.prompt_tokens || 0,
             completion_tokens: result.usage.completion_tokens || 0,
             total_tokens: result.usage.total_tokens || 0,
-          });
+          }, workspaceId);
         }
       } catch (error) {
         console.error(`AI error for ${username}:`, error);
