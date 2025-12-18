@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.56.0';
+import { getWorkspaceContextFromToken, fetchRepos, fetchBranches, type GitProvider } from '../_shared/workspace-utils.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -15,22 +16,54 @@ serve(async (req) => {
   }
 
   try {
-    const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
-    const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
     const SUPABASE_URL = Deno.env.get('SUPABASE_URL');
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 
-    if (!GITLAB_TOKEN || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      console.error('Missing required environment variables');
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      console.error('Missing Supabase environment variables');
       return new Response(
         JSON.stringify({ error: 'Server configuration error' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    console.log('Starting full project documentation scan...');
-    
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Try to get workspace context from user token
+    let gitProvider: GitProvider | null = null;
+    const authHeader = req.headers.get('Authorization');
+    
+    if (authHeader) {
+      const token = authHeader.replace('Bearer ', '');
+      const context = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
+      if (context) {
+        gitProvider = context.gitProvider;
+        console.log(`Using workspace Git provider: ${gitProvider?.type}`);
+      }
+    }
+
+    // Fall back to global env if no workspace context
+    if (!gitProvider) {
+      const GITLAB_TOKEN = Deno.env.get('GITLAB_TOKEN');
+      const GITLAB_URL = Deno.env.get('GITLAB_URL') || 'https://git.swifttask.ru';
+      const GITHUB_TOKEN = Deno.env.get('GITHUB_TOKEN');
+      
+      if (GITLAB_TOKEN) {
+        gitProvider = { type: 'gitlab', token: GITLAB_TOKEN, url: GITLAB_URL };
+      } else if (GITHUB_TOKEN) {
+        gitProvider = { type: 'github', token: GITHUB_TOKEN, url: 'https://api.github.com' };
+      }
+      console.log('Using global Git provider');
+    }
+
+    if (!gitProvider) {
+      return new Response(
+        JSON.stringify({ error: 'No Git provider configured' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log('Starting full project documentation scan...');
 
     // Create a job record
     const { data: jobData, error: jobError } = await supabase
@@ -54,9 +87,10 @@ serve(async (req) => {
     // Start background processing
     EdgeRuntime.waitUntil(processAllRepositories(
       jobId,
-      GITLAB_TOKEN,
-      GITLAB_URL,
-      supabase
+      gitProvider,
+      supabase,
+      SUPABASE_URL,
+      SUPABASE_SERVICE_ROLE_KEY
     ));
 
     return new Response(
@@ -78,43 +112,16 @@ serve(async (req) => {
 
 async function processAllRepositories(
   jobId: string,
-  gitlabToken: string,
-  gitlabUrl: string,
-  supabase: any
+  gitProvider: GitProvider,
+  supabase: any,
+  supabaseUrl: string,
+  supabaseKey: string
 ) {
   try {
-    console.log('Fetching all GitLab projects...');
+    console.log(`Fetching all projects from ${gitProvider.type}...`);
     
-    // Fetch all projects
-    let allProjects: any[] = [];
-    let page = 1;
-    const perPage = 100;
-
-    while (true) {
-      const response = await fetch(
-        `${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=${perPage}&page=${page}`,
-        {
-          headers: {
-            'PRIVATE-TOKEN': gitlabToken,
-            'Content-Type': 'application/json',
-          },
-        }
-      );
-
-      if (!response.ok) {
-        console.error('Failed to fetch projects:', await response.text());
-        break;
-      }
-
-      const projects = await response.json();
-      if (projects.length === 0) break;
-      
-      allProjects = [...allProjects, ...projects];
-      page++;
-      
-      if (projects.length < perPage) break;
-    }
-
+    // Fetch all projects using workspace-utils
+    const allProjects = await fetchRepos(gitProvider);
     console.log(`Found ${allProjects.length} projects`);
 
     // Collect all files from all repositories
@@ -122,31 +129,58 @@ async function processAllRepositories(
       repo_name: string;
       branch_name: string;
       file_path: string;
-      project_id: number;
     }> = [];
 
     for (const project of allProjects) {
       try {
-        // Get default branch
-        const branchName = project.default_branch || 'main';
+        // Get branches
+        const branches = await fetchBranches(gitProvider, project.name);
+        const defaultBranch = branches.find(b => b.name === project.default_branch) || branches[0];
+        const branchName = defaultBranch?.name || 'main';
         
         // Fetch repository tree
-        const treeResponse = await fetch(
-          `${gitlabUrl}/api/v4/projects/${project.id}/repository/tree?ref=${branchName}&recursive=true&per_page=1000`,
-          {
-            headers: {
-              'PRIVATE-TOKEN': gitlabToken,
-              'Content-Type': 'application/json',
-            },
+        let tree: any[] = [];
+        
+        if (gitProvider.type === 'gitlab') {
+          const treeResponse = await fetch(
+            `${gitProvider.url}/api/v4/projects/${encodeURIComponent(project.full_name || project.name)}/repository/tree?ref=${branchName}&recursive=true&per_page=1000`,
+            {
+              headers: {
+                'PRIVATE-TOKEN': gitProvider.token,
+                'Content-Type': 'application/json',
+              },
+            }
+          );
+
+          if (!treeResponse.ok) {
+            console.log(`Skipping project ${project.name}: ${treeResponse.status}`);
+            continue;
           }
-        );
 
-        if (!treeResponse.ok) {
-          console.log(`Skipping project ${project.name}: ${treeResponse.status}`);
-          continue;
+          tree = await treeResponse.json();
+        } else {
+          // GitHub
+          const treeResponse = await fetch(
+            `${gitProvider.url}/repos/${project.full_name}/git/trees/${branchName}?recursive=1`,
+            {
+              headers: {
+                'Authorization': `token ${gitProvider.token}`,
+                'Accept': 'application/vnd.github.v3+json',
+              },
+            }
+          );
+
+          if (!treeResponse.ok) {
+            console.log(`Skipping project ${project.name}: ${treeResponse.status}`);
+            continue;
+          }
+
+          const treeData = await treeResponse.json();
+          tree = (treeData.tree || []).map((item: any) => ({
+            path: item.path,
+            type: item.type === 'blob' ? 'blob' : 'tree',
+          }));
         }
-
-        const tree = await treeResponse.json();
         
         // Filter files by extension
         const supportedFiles = tree.filter((item: any) => {
@@ -161,7 +195,6 @@ async function processAllRepositories(
             repo_name: project.name,
             branch_name: branchName,
             file_path: file.path,
-            project_id: project.id
           });
         }
       } catch (error) {

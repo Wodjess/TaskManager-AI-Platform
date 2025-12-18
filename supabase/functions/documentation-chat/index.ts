@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.56.0";
+import { getWorkspaceContextFromToken } from '../_shared/workspace-utils.ts';
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -95,13 +96,42 @@ serve(async (req) => {
       });
     }
 
-    const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
-    if (!OPENAI_KEY || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      console.error("Missing required environment variables");
+    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+      console.error("Missing Supabase environment variables");
+      return new Response(JSON.stringify({ error: "Server configuration error" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Try to get workspace context from user token
+    let OPENAI_KEY: string | null = null;
+    let DEEPSEEK_API_KEY: string | null = null;
+    const authHeader = req.headers.get('Authorization');
+    
+    if (authHeader) {
+      const token = authHeader.replace('Bearer ', '');
+      const context = await getWorkspaceContextFromToken(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, token);
+      if (context) {
+        OPENAI_KEY = context.secrets.OPENAI_KEY || null;
+        DEEPSEEK_API_KEY = context.secrets.DEEPSEEK_API_KEY || null;
+        console.log('Using workspace secrets');
+      }
+    }
+
+    // Fall back to global env
+    if (!OPENAI_KEY) {
+      OPENAI_KEY = Deno.env.get("OPENAI_KEY") || null;
+    }
+    if (!DEEPSEEK_API_KEY) {
+      DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY") || null;
+    }
+
+    if (!OPENAI_KEY) {
+      console.error("Missing OPENAI_KEY (required for embeddings)");
       return new Response(JSON.stringify({ error: "Server configuration error" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
