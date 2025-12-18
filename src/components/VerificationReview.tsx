@@ -3,13 +3,13 @@ import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { Send, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useAuth } from '@/hooks/useAuth';
+import { useWorkspace } from '@/hooks/useWorkspace';
 
 interface User {
   id: string;
@@ -47,24 +47,52 @@ export const VerificationReview = () => {
   const { toast } = useToast();
   const { isAdmin } = useUserRole(user);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
 
   useEffect(() => {
-    const loadData = async () => {
-      setIsLoading(true);
-      await fetchUsers();
-      setIsLoading(false);
-    };
-    loadData();
-  }, []);
+    if (!workspaceLoading && currentWorkspaceId) {
+      const loadData = async () => {
+        setIsLoading(true);
+        await fetchUsers();
+        setIsLoading(false);
+      };
+      loadData();
+    }
+  }, [currentWorkspaceId, workspaceLoading]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const fetchUsers = async () => {
+    if (!currentWorkspaceId) return;
+
+    // First get workspace members
+    const { data: members, error: membersError } = await supabase
+      .from('workspace_members')
+      .select('user_id')
+      .eq('workspace_id', currentWorkspaceId);
+
+    if (membersError) {
+      toast({
+        title: 'Ошибка',
+        description: 'Не удалось загрузить членов workspace',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const userIds = members?.map(m => m.user_id) || [];
+    
+    if (userIds.length === 0) {
+      setUsers([]);
+      return;
+    }
+
     const { data: profilesData, error } = await supabase
       .from('profiles')
-      .select('id, username, full_name, user_id');
+      .select('id, username, full_name, user_id')
+      .in('user_id', userIds);
     
     if (error) {
       toast({
@@ -83,10 +111,13 @@ export const VerificationReview = () => {
   };
 
   const fetchUserTasks = async (userId: string) => {
+    if (!currentWorkspaceId) return;
+
     const { data, error } = await supabase
       .from('tasks')
       .select('id, title, description, ai_verification_context, ai_full_response, ai_reasoning_summary, verification_history')
       .eq('assigned_to', userId)
+      .eq('workspace_id', currentWorkspaceId)
       .not('ai_verification_context', 'is', null);
 
     if (error) {
