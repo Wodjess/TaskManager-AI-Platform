@@ -7,6 +7,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, BookOpen, Send, Loader2, Trash2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -71,6 +72,7 @@ const AdminKPI = () => {
   const { user, loading: authLoading } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole(user);
   const { toast } = useToast();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
     total: 0,
@@ -113,10 +115,28 @@ const AdminKPI = () => {
 
 
   const fetchUsers = async () => {
+    if (!currentWorkspaceId) return;
+
     try {
+      // First get workspace members
+      const { data: members, error: membersError } = await supabase
+        .from('workspace_members')
+        .select('user_id')
+        .eq('workspace_id', currentWorkspaceId);
+
+      if (membersError) throw membersError;
+
+      const userIds = members?.map(m => m.user_id) || [];
+      
+      if (userIds.length === 0) {
+        setUsers([]);
+        return;
+      }
+
       const { data, error } = await supabase
         .from('profiles')
         .select('user_id, username, salary, penalty_percentage, bonus_percentage, safety_score, safety_score_last_updated')
+        .in('user_id', userIds)
         .order('username');
 
       if (error) throw error;
@@ -212,22 +232,41 @@ const AdminKPI = () => {
   };
 
   const fetchEmployeeKPIs = async () => {
+    if (!currentWorkspaceId) return;
+
     try {
-      // Fetch all completed tasks (not filtering by date since completed_at might be null)
+      // First get workspace members
+      const { data: members, error: membersError } = await supabase
+        .from('workspace_members')
+        .select('user_id')
+        .eq('workspace_id', currentWorkspaceId);
+
+      if (membersError) throw membersError;
+
+      const userIds = members?.map(m => m.user_id) || [];
+      
+      if (userIds.length === 0) {
+        setEmployeeKPIs([]);
+        return;
+      }
+
+      // Fetch all completed tasks for this workspace
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select('assigned_to, estimated_hours, completed_at, updated_at, deadline')
         .eq('status', 'completed')
+        .eq('workspace_id', currentWorkspaceId)
         .not('assigned_to', 'is', null);
 
       if (tasksError) throw tasksError;
 
       console.log('Completed tasks:', tasksData);
 
-      // Fetch all users with their salaries
+      // Fetch users with their salaries (only workspace members)
       const { data: usersData, error: usersError } = await supabase
         .from('profiles')
-        .select('user_id, username, salary, penalty_percentage, bonus_percentage');
+        .select('user_id, username, salary, penalty_percentage, bonus_percentage')
+        .in('user_id', userIds);
 
       if (usersError) throw usersError;
 
@@ -289,6 +328,8 @@ const AdminKPI = () => {
   };
 
   const fetchEmployeeTasks = async (userId: string) => {
+    if (!currentWorkspaceId) return;
+
     try {
       // Get current month start and end dates for filtering
       const now = new Date();
@@ -309,6 +350,7 @@ const AdminKPI = () => {
           deadline
         `)
         .eq('assigned_to', userId)
+        .eq('workspace_id', currentWorkspaceId)
         .eq('status', 'completed')
         .order('completed_at', { ascending: false });
 
@@ -387,6 +429,8 @@ const AdminKPI = () => {
   };
 
   const fetchTaskStats = async () => {
+    if (!currentWorkspaceId) return;
+
     try {
       setLoading(true);
       const { data: tasksData, error: tasksError } = await supabase
@@ -400,6 +444,7 @@ const AdminKPI = () => {
           assigned_to,
           created_at
         `)
+        .eq('workspace_id', currentWorkspaceId)
         .order('created_at', { ascending: false });
 
       if (tasksError) throw tasksError;
@@ -769,18 +814,18 @@ const AdminKPI = () => {
   }, []);
 
   useEffect(() => {
-    if (user && isAdmin) {
+    if (user && isAdmin && !workspaceLoading && currentWorkspaceId) {
       fetchTaskStats();
       fetchUsers();
       fetchEmployeeKPIs();
     }
-  }, [user, isAdmin, hoursMultiplier]);
+  }, [user, isAdmin, hoursMultiplier, currentWorkspaceId, workspaceLoading]);
 
   useEffect(() => {
-    if (activeTab === 'employee-kpi') {
+    if (activeTab === 'employee-kpi' && currentWorkspaceId) {
       fetchEmployeeKPIs();
     }
-  }, [activeTab, hoursMultiplier]);
+  }, [activeTab, hoursMultiplier, currentWorkspaceId]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
