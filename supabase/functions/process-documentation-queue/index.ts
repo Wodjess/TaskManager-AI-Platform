@@ -100,10 +100,10 @@ async function getSecrets(supabase: any, workspaceId?: string): Promise<Workspac
 
 function getGitProvider(secrets: WorkspaceSecrets): GitProvider | null {
   if (secrets.GITLAB_TOKEN) {
-    return { type: 'gitlab', token: secrets.GITLAB_TOKEN, url: secrets.GITLAB_URL || 'https://git.swifttask.ru' };
+    return { type: 'gitlab', token: secrets.GITLAB_TOKEN, baseUrl: secrets.GITLAB_URL || 'https://git.swifttask.ru' };
   }
   if (secrets.GITHUB_TOKEN) {
-    return { type: 'github', token: secrets.GITHUB_TOKEN, url: 'https://api.github.com' };
+    return { type: 'github', token: secrets.GITHUB_TOKEN, baseUrl: 'https://api.github.com' };
   }
   return null;
 }
