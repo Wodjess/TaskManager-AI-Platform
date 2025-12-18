@@ -178,7 +178,7 @@ serve(async (req) => {
           // Fetch commit details from GitLab
           console.log("[background] Fetching commit details from GitLab...");
           const commitResponse = await fetch(
-            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
+            `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}`,
             {
               headers: {
                 "PRIVATE-TOKEN": gitProvider.token,
@@ -195,7 +195,7 @@ serve(async (req) => {
 
           // Fetch commit diff
           const diffResponse = await fetch(
-            `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
+            `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/commits/${commitSha}/diff`,
             {
               headers: {
                 "PRIVATE-TOKEN": gitProvider.token,
@@ -262,7 +262,7 @@ serve(async (req) => {
               if (gitProvider.type === "gitlab") {
                 const encodedPath = encodeURIComponent(filename);
                 const contentResponse = await fetch(
-                  `${gitProvider.url}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
+                  `${gitProvider.baseUrl}/api/v4/projects/${encodedRepo}/repository/files/${encodedPath}?ref=${commitSha}`,
                   {
                     headers: {
                       "PRIVATE-TOKEN": gitProvider.token,
