@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { getWorkspaceSecrets, getUserWorkspaceId } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,7 +49,6 @@ async function logTokenUsage(
   }
 }
 
-// Few-shot examples for task estimation (kept minimal for token efficiency)
 const FEW_SHOT_EXAMPLE = `Пример оценки:
 Задача: Создать микросервис для отслеживания просрочки товаров с интеграцией внешних API, FEFO-алгоритмом, кэшированием и тестами.
 Оценка: 18 часов (API интеграции: 4ч, нормализация данных: 5ч, кэш: 4ч, FEFO-алгоритм: 6ч, тесты: 3ч)`;
@@ -59,7 +59,7 @@ serve(async (req) => {
   }
 
   try {
-    const { title, description, taskId } = await req.json();
+    const { title, description, taskId, workspaceId: requestWorkspaceId } = await req.json();
 
     if (!title) {
       return new Response(
@@ -70,14 +70,31 @@ serve(async (req) => {
 
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
 
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
       throw new Error("Supabase credentials not configured");
     }
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get workspace ID from request or user context
+    let workspaceId = requestWorkspaceId;
+    if (!workspaceId) {
+      const authHeader = req.headers.get("authorization");
+      if (authHeader) {
+        workspaceId = await getUserWorkspaceId(supabase, authHeader);
+      }
+    }
+
+    if (!workspaceId) {
+      return new Response(
+        JSON.stringify({ error: "Workspace ID is required" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
 
     // Get model settings
     const modelSettings = await getModelSettings(supabase);
@@ -86,16 +103,20 @@ serve(async (req) => {
 
     console.log(`Estimating hours for task using ${apiProvider}/${modelName}:`, { title, description });
 
+    // Get API keys from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY;
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY;
+
     // Check for required API key
     if (apiProvider === "openai" && !OPENAI_KEY) {
       return new Response(
-        JSON.stringify({ error: "OPENAI_KEY not configured" }),
+        JSON.stringify({ error: "OPENAI_KEY not configured for this workspace" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
     if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) {
       return new Response(
-        JSON.stringify({ error: "DEEPSEEK_API_KEY not configured" }),
+        JSON.stringify({ error: "DEEPSEEK_API_KEY not configured for this workspace" }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -123,7 +144,6 @@ ${description ? `Описание: ${description}` : ""}
     let tokenUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
     if (apiProvider === "deepseek") {
-      // DeepSeek API with tool calling
       const response = await fetch("https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: {
@@ -178,8 +198,6 @@ ${description ? `Описание: ${description}` : ""}
       }
 
       const data = await response.json();
-      console.log("DeepSeek response:", JSON.stringify(data, null, 2));
-
       const toolCall = data.choices?.[0]?.message?.tool_calls?.[0];
       if (!toolCall || toolCall.function.name !== "estimate_hours") {
         throw new Error("Invalid AI response format");
@@ -196,9 +214,7 @@ ${description ? `Описание: ${description}` : ""}
         };
       }
     } else {
-      // OpenAI API
       if (modelName === "gpt-5.1-codex-max") {
-        // Use Responses API for codex (no tool calling, parse JSON response)
         const response = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: {
@@ -235,8 +251,6 @@ ${description ? `Описание: ${description}` : ""}
         }
 
         const data = await response.json();
-        console.log("OpenAI response:", JSON.stringify(data, null, 2));
-
         const messageOutput = data.output?.find((o: any) => o.type === "message");
         const content = messageOutput?.content?.[0]?.text || "{}";
         const parsed = JSON.parse(content);
@@ -250,7 +264,6 @@ ${description ? `Описание: ${description}` : ""}
           };
         }
       } else {
-        // Use Chat Completions API with tool calling for gpt-5-mini
         const response = await fetch("https://api.openai.com/v1/chat/completions", {
           method: "POST",
           headers: {
@@ -313,8 +326,6 @@ ${description ? `Описание: ${description}` : ""}
         }
 
         const data = await response.json();
-        console.log("OpenAI response:", JSON.stringify(data, null, 2));
-
         const toolCall = data.choices?.[0]?.message?.tool_calls?.[0];
         if (!toolCall || toolCall.function.name !== "estimate_hours") {
           throw new Error("Invalid AI response format");

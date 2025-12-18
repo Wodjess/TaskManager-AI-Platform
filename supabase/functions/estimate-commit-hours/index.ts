@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { getWorkspaceSecrets, getGitProvider } from "../_shared/workspace-utils.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -101,7 +102,6 @@ function truncatePatch(patch: string | undefined, filename: string): string {
   const isPrimary = PRIMARY_EXTENSIONS.includes(ext);
 
   if (isPrimary) {
-    // No limit for primary extensions, but cap at reasonable size
     const lines = patch.split("\n");
     if (lines.length > 500) {
       return lines.slice(0, 500).join("\n") + "\n... (truncated, too large)";
@@ -109,7 +109,6 @@ function truncatePatch(patch: string | undefined, filename: string): string {
     return patch;
   }
 
-  // Secondary extensions - 100 line limit
   const lines = patch.split("\n");
   if (lines.length > MAX_LINES_SECONDARY) {
     return lines.slice(0, MAX_LINES_SECONDARY).join("\n") + `\n... (truncated at ${MAX_LINES_SECONDARY} lines)`;
@@ -136,12 +135,11 @@ async function fetchWithRetry(url: string, options: RequestInit, retries = 3): P
   throw new Error("Max retries exceeded");
 }
 
-async function getProjects(gitlabToken: string, gitlabUrl: string): Promise<any[]> {
+async function getProjectsGitLab(gitlabToken: string, gitlabUrl: string): Promise<any[]> {
   const projects: any[] = [];
   let page = 1;
 
   while (true) {
-    // min_access_level=10 = Guest level, gets all accessible projects
     const response = await fetchWithRetry(
       `${gitlabUrl}/api/v4/projects?min_access_level=10&per_page=100&page=${page}`,
       {
@@ -168,7 +166,43 @@ async function getProjects(gitlabToken: string, gitlabUrl: string): Promise<any[
   return projects;
 }
 
-async function getProjectBranches(projectId: number, gitlabToken: string, gitlabUrl: string): Promise<string[]> {
+async function getProjectsGitHub(githubToken: string): Promise<any[]> {
+  const projects: any[] = [];
+  let page = 1;
+
+  while (true) {
+    const response = await fetchWithRetry(
+      `https://api.github.com/user/repos?per_page=100&page=${page}`,
+      {
+        headers: {
+          Authorization: `Bearer ${githubToken}`,
+          Accept: "application/vnd.github.v3+json",
+        },
+      },
+    );
+
+    if (!response.ok) {
+      console.error(`Failed to fetch repos from GitHub: ${response.status}`);
+      break;
+    }
+
+    const data = await response.json();
+    if (data.length === 0) break;
+
+    projects.push(...data.map((r: any) => ({
+      id: r.id,
+      name: r.name,
+      path_with_namespace: r.full_name,
+      default_branch: r.default_branch,
+    })));
+    page++;
+  }
+
+  console.log(`Fetched ${projects.length} repositories from GitHub`);
+  return projects;
+}
+
+async function getProjectBranchesGitLab(projectId: number, gitlabToken: string, gitlabUrl: string): Promise<string[]> {
   const response = await fetchWithRetry(`${gitlabUrl}/api/v4/projects/${projectId}/repository/branches?per_page=100`, {
     headers: {
       "PRIVATE-TOKEN": gitlabToken,
@@ -182,7 +216,21 @@ async function getProjectBranches(projectId: number, gitlabToken: string, gitlab
   return data.map((b: any) => b.name);
 }
 
-async function getCommitsForDate(
+async function getProjectBranchesGitHub(repoFullName: string, githubToken: string): Promise<string[]> {
+  const response = await fetchWithRetry(`https://api.github.com/repos/${repoFullName}/branches?per_page=100`, {
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: "application/vnd.github.v3+json",
+    },
+  });
+
+  if (!response.ok) return [];
+
+  const data = await response.json();
+  return data.map((b: any) => b.name);
+}
+
+async function getCommitsForDateGitLab(
   projectId: number,
   branch: string,
   date: string,
@@ -210,7 +258,34 @@ async function getCommitsForDate(
   return await response.json();
 }
 
-async function getCommitDiff(projectId: number, sha: string, gitlabToken: string, gitlabUrl: string): Promise<any[]> {
+async function getCommitsForDateGitHub(
+  repoFullName: string,
+  branch: string,
+  date: string,
+  githubToken: string,
+): Promise<any[]> {
+  const startDate = new Date(date);
+  startDate.setHours(0, 0, 0, 0);
+
+  const endDate = new Date(date);
+  endDate.setHours(23, 59, 59, 999);
+
+  const response = await fetchWithRetry(
+    `https://api.github.com/repos/${repoFullName}/commits?sha=${encodeURIComponent(branch)}&since=${startDate.toISOString()}&until=${endDate.toISOString()}&per_page=100`,
+    {
+      headers: {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: "application/vnd.github.v3+json",
+      },
+    },
+  );
+
+  if (!response.ok) return [];
+
+  return await response.json();
+}
+
+async function getCommitDiffGitLab(projectId: number, sha: string, gitlabToken: string, gitlabUrl: string): Promise<any[]> {
   const response = await fetchWithRetry(`${gitlabUrl}/api/v4/projects/${projectId}/repository/commits/${sha}/diff`, {
     headers: {
       "PRIVATE-TOKEN": gitlabToken,
@@ -223,98 +298,172 @@ async function getCommitDiff(projectId: number, sha: string, gitlabToken: string
   return await response.json();
 }
 
+async function getCommitDiffGitHub(repoFullName: string, sha: string, githubToken: string): Promise<any[]> {
+  const response = await fetchWithRetry(`https://api.github.com/repos/${repoFullName}/commits/${sha}`, {
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: "application/vnd.github.v3+json",
+    },
+  });
+
+  if (!response.ok) return [];
+
+  const data = await response.json();
+  return (data.files || []).map((f: any) => ({
+    new_path: f.filename,
+    old_path: f.filename,
+    new_file: f.status === "added",
+    deleted_file: f.status === "removed",
+    diff: f.patch || "",
+  }));
+}
+
 async function collectUserCommits(
-  gitlabUsername: string,
+  gitUsername: string,
   date: string,
-  gitlabToken: string,
-  gitlabUrl: string,
+  gitProvider: { type: string; token: string; url?: string },
 ): Promise<CommitData[]> {
   const commits: CommitData[] = [];
-  const projects = await getProjects(gitlabToken, gitlabUrl);
   const seenShas = new Set<string>();
+  const normalizedTarget = gitUsername.toLowerCase().trim();
 
-  console.log(`Collecting commits for GitLab user "${gitlabUsername}" on ${date} from ${projects.length} projects`);
+  if (gitProvider.type === "gitlab") {
+    const projects = await getProjectsGitLab(gitProvider.token, gitProvider.url!);
 
-  // Normalize for comparison
-  const normalizedTarget = gitlabUsername.toLowerCase().trim();
+    console.log(`Collecting commits for GitLab user "${gitUsername}" on ${date} from ${projects.length} projects`);
 
-  for (const project of projects) {
-    const branches = await getProjectBranches(project.id, gitlabToken, gitlabUrl);
+    for (const project of projects) {
+      const branches = await getProjectBranchesGitLab(project.id, gitProvider.token, gitProvider.url!);
 
-    for (const branch of branches) {
-      const branchCommits = await getCommitsForDate(project.id, branch, date, gitlabToken, gitlabUrl);
+      for (const branch of branches) {
+        const branchCommits = await getCommitsForDateGitLab(project.id, branch, date, gitProvider.token, gitProvider.url!);
 
-      for (const commit of branchCommits) {
-        // Filter by author with flexible matching
-        const authorName = (commit.author_name || "").toLowerCase().trim();
-        const authorEmail = (commit.author_email || "").toLowerCase().trim();
+        for (const commit of branchCommits) {
+          const authorName = (commit.author_name || "").toLowerCase().trim();
+          const authorEmail = (commit.author_email || "").toLowerCase().trim();
+          const emailPrefix = authorEmail.split("@")[0];
+          
+          const isMatch =
+            authorName === normalizedTarget ||
+            emailPrefix === normalizedTarget ||
+            authorName.includes(normalizedTarget) ||
+            normalizedTarget.includes(authorName);
 
-        // Match by author_name or email prefix (before @)
-        const emailPrefix = authorEmail.split("@")[0];
-        const isMatch =
-          authorName === normalizedTarget ||
-          emailPrefix === normalizedTarget ||
-          authorName.includes(normalizedTarget) ||
-          normalizedTarget.includes(authorName);
+          if (!isMatch) continue;
+          if (seenShas.has(commit.id)) continue;
+          seenShas.add(commit.id);
 
-        if (!isMatch) continue;
+          console.log(`Found commit by ${commit.author_name} in ${project.name}/${branch}`);
 
-        // Skip duplicates
-        if (seenShas.has(commit.id)) continue;
-        seenShas.add(commit.id);
+          const diffs = await getCommitDiffGitLab(project.id, commit.id, gitProvider.token, gitProvider.url!);
 
-        console.log(`Found commit by ${commit.author_name} (${commit.author_email}) in ${project.name}/${branch}`);
+          const relevantFiles = diffs.filter((d: any) => {
+            const filename = d.new_path || d.old_path;
+            const ext = filename.substring(filename.lastIndexOf(".")).toLowerCase();
+            return ALL_EXTENSIONS.includes(ext);
+          });
 
-        // Get commit diff
-        const diffs = await getCommitDiff(project.id, commit.id, gitlabToken, gitlabUrl);
+          if (relevantFiles.length === 0) continue;
 
-        // Filter files by extension
-        const relevantFiles = diffs.filter((d: any) => {
-          const filename = d.new_path || d.old_path;
-          const ext = filename.substring(filename.lastIndexOf(".")).toLowerCase();
-          return ALL_EXTENSIONS.includes(ext);
-        });
+          const stats = { additions: 0, deletions: 0, changedFiles: relevantFiles.length };
+          const files: CommitFile[] = relevantFiles.map((d: any) => {
+            const diffLines = (d.diff || "").split("\n");
+            const additions = diffLines.filter((l: string) => l.startsWith("+") && !l.startsWith("+++")).length;
+            const deletions = diffLines.filter((l: string) => l.startsWith("-") && !l.startsWith("---")).length;
+            stats.additions += additions;
+            stats.deletions += deletions;
 
-        if (relevantFiles.length === 0) continue;
+            return {
+              filename: d.new_path || d.old_path,
+              status: d.new_file ? "added" : d.deleted_file ? "removed" : "modified",
+              additions,
+              deletions,
+              patch: truncatePatch(d.diff, d.new_path || d.old_path),
+            };
+          });
 
-        const stats = {
-          additions: 0,
-          deletions: 0,
-          changedFiles: relevantFiles.length,
-        };
+          commits.push({
+            sha: commit.id,
+            message: commit.message || "",
+            timestamp: commit.authored_date || "",
+            repo: project.name,
+            branch,
+            stats,
+            files,
+          });
+        }
+      }
+    }
+  } else {
+    // GitHub
+    const projects = await getProjectsGitHub(gitProvider.token);
 
-        const files: CommitFile[] = relevantFiles.map((d: any) => {
-          const diffLines = (d.diff || "").split("\n");
-          const additions = diffLines.filter((l: string) => l.startsWith("+") && !l.startsWith("+++")).length;
-          const deletions = diffLines.filter((l: string) => l.startsWith("-") && !l.startsWith("---")).length;
-          stats.additions += additions;
-          stats.deletions += deletions;
+    console.log(`Collecting commits for GitHub user "${gitUsername}" on ${date} from ${projects.length} repositories`);
 
-          return {
-            filename: d.new_path || d.old_path,
-            status: d.new_file ? "added" : d.deleted_file ? "removed" : "modified",
-            additions,
-            deletions,
-            patch: truncatePatch(d.diff, d.new_path || d.old_path),
-          };
-        });
+    for (const project of projects) {
+      const branches = await getProjectBranchesGitHub(project.path_with_namespace, gitProvider.token);
 
-        commits.push({
-          sha: commit.id,
-          message: commit.message || "",
-          timestamp: commit.authored_date || "",
-          repo: project.name,
-          branch,
-          stats,
-          files,
-        });
+      for (const branch of branches) {
+        const branchCommits = await getCommitsForDateGitHub(project.path_with_namespace, branch, date, gitProvider.token);
+
+        for (const commit of branchCommits) {
+          const authorName = (commit.commit?.author?.name || "").toLowerCase().trim();
+          const authorLogin = (commit.author?.login || "").toLowerCase().trim();
+          
+          const isMatch =
+            authorName === normalizedTarget ||
+            authorLogin === normalizedTarget ||
+            authorName.includes(normalizedTarget) ||
+            normalizedTarget.includes(authorName);
+
+          if (!isMatch) continue;
+          if (seenShas.has(commit.sha)) continue;
+          seenShas.add(commit.sha);
+
+          console.log(`Found commit by ${commit.commit?.author?.name} in ${project.name}/${branch}`);
+
+          const diffs = await getCommitDiffGitHub(project.path_with_namespace, commit.sha, gitProvider.token);
+
+          const relevantFiles = diffs.filter((d: any) => {
+            const filename = d.new_path || d.old_path;
+            const ext = filename.substring(filename.lastIndexOf(".")).toLowerCase();
+            return ALL_EXTENSIONS.includes(ext);
+          });
+
+          if (relevantFiles.length === 0) continue;
+
+          const stats = { additions: 0, deletions: 0, changedFiles: relevantFiles.length };
+          const files: CommitFile[] = relevantFiles.map((d: any) => {
+            const diffLines = (d.diff || "").split("\n");
+            const additions = diffLines.filter((l: string) => l.startsWith("+") && !l.startsWith("+++")).length;
+            const deletions = diffLines.filter((l: string) => l.startsWith("-") && !l.startsWith("---")).length;
+            stats.additions += additions;
+            stats.deletions += deletions;
+
+            return {
+              filename: d.new_path || d.old_path,
+              status: d.new_file ? "added" : d.deleted_file ? "removed" : "modified",
+              additions,
+              deletions,
+              patch: truncatePatch(d.diff, d.new_path || d.old_path),
+            };
+          });
+
+          commits.push({
+            sha: commit.sha,
+            message: commit.commit?.message || "",
+            timestamp: commit.commit?.author?.date || "",
+            repo: project.name,
+            branch,
+            stats,
+            files,
+          });
+        }
       }
     }
   }
 
-  // Sort by timestamp
   commits.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
   return commits;
 }
 
@@ -330,7 +479,7 @@ async function estimateHoursWithAI(
     return { hours: 0, reasoning: "Нет коммитов за этот день" };
   }
 
-  const prompt = `Проанализируй коммиты разработчика ${userCommits.fullName} (GitLab: ${userCommits.gitlabUsername}) за ${userCommits.date}.
+  const prompt = `Проанализируй коммиты разработчика ${userCommits.fullName} (Git: ${userCommits.gitlabUsername}) за ${userCommits.date}.
 
 СТАТИСТИКА ДНЯ:
 - Всего коммитов: ${userCommits.totalStats.totalCommits}
@@ -388,7 +537,6 @@ ${c.files
 
   try {
     if (apiProvider === "deepseek") {
-      // DeepSeek API
       const response = await fetch("https://api.deepseek.com/chat/completions", {
         method: "POST",
         headers: {
@@ -427,9 +575,7 @@ ${c.files
         };
       }
     } else {
-      // OpenAI API
       if (modelName === "gpt-5.1-codex-max") {
-        // Use Responses API for codex
         const response = await fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           headers: {
@@ -455,9 +601,6 @@ ${c.files
         }
 
         const data = await response.json();
-        console.log("OpenAI response:", JSON.stringify(data));
-
-        // Extract message from output array
         const messageOutput = data.output?.find((o: any) => o.type === "message");
         const content = messageOutput?.content?.[0]?.text || "{}";
 
@@ -473,7 +616,6 @@ ${c.files
           };
         }
       } else {
-        // Use Chat Completions API for gpt-5-mini
         const response = await fetch("https://api.openai.com/v1/chat/completions", {
           method: "POST",
           headers: {
@@ -498,8 +640,6 @@ ${c.files
         }
 
         const data = await response.json();
-        console.log("OpenAI response:", JSON.stringify(data));
-
         const content = data.choices?.[0]?.message?.content || "{}";
         const parsed = JSON.parse(content);
         hours = parsed.estimated_hours || 0;
@@ -515,9 +655,7 @@ ${c.files
       }
     }
 
-    // Log token usage
     await logTokenUsage(supabase, modelName, tokenUsage);
-
     return { hours, reasoning };
   } catch (e) {
     console.error("Failed to parse AI response:", e);
@@ -547,31 +685,42 @@ serve(async (req) => {
       });
     }
 
-    const GITLAB_TOKEN = Deno.env.get("GITLAB_TOKEN");
-    const GITLAB_URL = Deno.env.get("GITLAB_URL") || "https://git.swifttask.ru";
-    const OPENAI_KEY = Deno.env.get("OPENAI_KEY");
-    const DEEPSEEK_API_KEY = Deno.env.get("DEEPSEEK_API_KEY");
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
     const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
-    if (!GITLAB_TOKEN) throw new Error("GITLAB_TOKEN not configured");
     if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) throw new Error("Supabase credentials not configured");
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+
+    const { date, userId, force, workspaceId } = await req.json();
+    const targetDate = date || new Date().toISOString().split("T")[0];
+
+    if (!workspaceId) {
+      throw new Error("workspaceId is required");
+    }
+
+    // Get workspace secrets
+    const secrets = await getWorkspaceSecrets(supabase, workspaceId);
+    const gitProvider = getGitProvider(secrets);
+
+    if (!gitProvider) {
+      throw new Error("No Git provider configured for this workspace");
+    }
 
     // Get model settings
     const modelSettings = await getModelSettings(supabase);
     const apiProvider = modelSettings?.api_provider || "openai";
     const modelName = modelSettings?.model_name || "gpt-5.1-codex-max";
 
-    console.log(`Using provider: ${apiProvider}, model: ${modelName}`);
+    console.log(`Using provider: ${apiProvider}, model: ${modelName}, git: ${gitProvider.type}`);
+
+    // Get API keys from workspace secrets
+    const OPENAI_KEY = secrets.OPENAI_KEY || "";
+    const DEEPSEEK_API_KEY = secrets.DEEPSEEK_API_KEY || "";
 
     // Check for required API key
-    if (apiProvider === "openai" && !OPENAI_KEY) throw new Error("OPENAI_KEY not configured");
-    if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) throw new Error("DEEPSEEK_API_KEY not configured");
-
-    const { date, userId, force } = await req.json();
-    const targetDate = date || new Date().toISOString().split("T")[0];
+    if (apiProvider === "openai" && !OPENAI_KEY) throw new Error("OPENAI_KEY not configured for this workspace");
+    if (apiProvider === "deepseek" && !DEEPSEEK_API_KEY) throw new Error("DEEPSEEK_API_KEY not configured for this workspace");
 
     console.log(`Starting estimate-commit-hours for date: ${targetDate}, userId: ${userId || "all"}`);
 
@@ -603,7 +752,6 @@ serve(async (req) => {
       try {
         console.log(`Processing user: ${user.username}`);
 
-        // Check if task already exists for this date
         const formattedDate = new Date(targetDate).toLocaleDateString("ru-RU", {
           day: "2-digit",
           month: "2-digit",
@@ -615,6 +763,7 @@ serve(async (req) => {
           .select("id")
           .eq("assigned_to", user.user_id)
           .eq("title", taskTitle)
+          .eq("workspace_id", workspaceId)
           .single();
 
         if (existingTask && !force) {
@@ -628,15 +777,12 @@ serve(async (req) => {
           continue;
         }
 
-        // Use gitlab_username if available, otherwise use username
-        // Remove @ prefix if present for API calls
-        let gitlabUsername = user.gitlab_username || user.username;
-        if (gitlabUsername && gitlabUsername.startsWith("@")) {
-          gitlabUsername = gitlabUsername.slice(1);
+        let gitUsername = user.gitlab_username || user.username;
+        if (gitUsername && gitUsername.startsWith("@")) {
+          gitUsername = gitUsername.slice(1);
         }
 
-        // Collect commits
-        const commits = await collectUserCommits(gitlabUsername, targetDate, GITLAB_TOKEN, GITLAB_URL);
+        const commits = await collectUserCommits(gitUsername, targetDate, gitProvider);
 
         if (commits.length === 0) {
           console.log(`No commits found for ${user.username}`);
@@ -649,7 +795,6 @@ serve(async (req) => {
           continue;
         }
 
-        // Calculate total stats
         const totalStats = {
           totalAdditions: commits.reduce((sum, c) => sum + c.stats.additions, 0),
           totalDeletions: commits.reduce((sum, c) => sum + c.stats.deletions, 0),
@@ -663,35 +808,34 @@ serve(async (req) => {
           userId: user.user_id,
           username: user.username,
           fullName: user.full_name || user.username,
-          gitlabUsername,
+          gitlabUsername: gitUsername,
           date: targetDate,
           commits,
           totalStats,
         };
 
-        // Estimate hours with AI
         const { hours, reasoning } = await estimateHoursWithAI(
           userCommits,
           apiProvider,
           modelName,
-          OPENAI_KEY || "",
-          DEEPSEEK_API_KEY || "",
+          OPENAI_KEY,
+          DEEPSEEK_API_KEY,
           supabase,
         );
 
         console.log(`Estimated ${hours} hours for ${user.username}: ${reasoning}`);
 
-        // Get admin user for assigned_by (first admin)
-        const { data: adminRole } = await supabase
-          .from("user_roles")
+        // Get workspace admin for assigned_by
+        const { data: adminMember } = await supabase
+          .from("workspace_members")
           .select("user_id")
-          .eq("role", "admin")
+          .eq("workspace_id", workspaceId)
+          .in("role", ["workspace_admin", "admin"])
           .limit(1)
           .single();
 
-        const assignedBy = adminRole?.user_id || user.user_id;
+        const assignedBy = adminMember?.user_id || user.user_id;
 
-        // Create or update task
         if (existingTask && force) {
           await supabase
             .from("tasks")
@@ -710,6 +854,7 @@ serve(async (req) => {
             assigned_by: assignedBy,
             estimated_hours: hours,
             completed_at: new Date().toISOString(),
+            workspace_id: workspaceId,
           });
         }
 
