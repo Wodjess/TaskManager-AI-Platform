@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer, Cpu } from 'lucide-react';
+import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer, Cpu, UserPlus, Mail } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
@@ -31,7 +31,7 @@ interface User {
   username: string;
   full_name: string;
   email: string;
-  role: 'admin' | 'user';
+  role: 'admin' | 'user' | 'workspace_admin' | 'workspace_user';
 }
 
 interface Task {
@@ -45,16 +45,23 @@ interface Task {
   assigned_to?: string;
   canvas_nodes?: any[];
   canvas_edges?: any[];
+  workspace_id?: string;
   profiles?: {
     username: string;
     full_name: string;
   };
 }
 
+interface Workspace {
+  id: string;
+  name: string;
+}
+
 const AdminPanel = () => {
   const navigate = useNavigate();
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [currentWorkspace, setCurrentWorkspace] = useState<Workspace | null>(null);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -75,6 +82,10 @@ const AdminPanel = () => {
   const [newTaskCanvas, setNewTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
   const [editTaskCanvas, setEditTaskCanvas] = useState<{ nodes: any[], edges: any[] }>({ nodes: [], edges: [] });
   
+  // Invitation state
+  const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  
   // Loading states for each tab
   const [isManagementLoading, setIsManagementLoading] = useState(true);
   const [isVerificationLoading, setIsVerificationLoading] = useState(true);
@@ -88,15 +99,43 @@ const AdminPanel = () => {
 
   const { toast } = useToast();
 
+  // Fetch current user's workspace first
+  const fetchCurrentWorkspace = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return null;
+
+      // Get user's workspace membership
+      const { data: membership, error } = await supabase
+        .from('workspace_members')
+        .select('workspace_id, workspaces(id, name)')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (membership && membership.workspaces) {
+        const workspace = membership.workspaces as unknown as Workspace;
+        setCurrentWorkspace(workspace);
+        return workspace.id;
+      }
+      return null;
+    } catch (error) {
+      console.error('Error fetching workspace:', error);
+      return null;
+    }
+  };
+
   // Preload all data when component mounts
   useEffect(() => {
     const loadAllData = async () => {
-      // Load management tab data
       setIsManagementLoading(true);
-      await Promise.all([fetchUsers(), fetchTasks()]);
+      const workspaceId = await fetchCurrentWorkspace();
+      if (workspaceId) {
+        await Promise.all([fetchUsers(workspaceId), fetchTasks(workspaceId)]);
+      }
       setIsManagementLoading(false);
-
-      // Trigger loading for other tabs (they will load their own data)
       setIsVerificationLoading(false);
       setIsKpiLoading(false);
     };
@@ -104,35 +143,43 @@ const AdminPanel = () => {
     loadAllData();
   }, []);
 
-  const fetchUsers = async () => {
+  const fetchUsers = async (workspaceId?: string) => {
+    const wsId = workspaceId || currentWorkspace?.id;
+    if (!wsId) return;
+    
     try {
-      // Сначала получаем все профили
+      // Get workspace members
+      const { data: members, error: membersError } = await supabase
+        .from('workspace_members')
+        .select('user_id, role')
+        .eq('workspace_id', wsId);
+
+      if (membersError) throw membersError;
+
+      if (!members || members.length === 0) {
+        setUsers([]);
+        return;
+      }
+
+      const userIds = members.map(m => m.user_id);
+
+      // Get profiles for workspace members
       const { data: profiles, error: profilesError } = await supabase
         .from('profiles')
-        .select(`
-          user_id,
-          username,
-          full_name
-        `);
+        .select('user_id, username, full_name')
+        .in('user_id', userIds);
 
       if (profilesError) throw profilesError;
 
-      // Затем получаем роли для всех пользователей
-      const { data: roles, error: rolesError } = await supabase
-        .from('user_roles')
-        .select('user_id, role');
-
-      if (rolesError) throw rolesError;
-
-      // Объединяем данные
-      const usersData = profiles.map((profile) => {
-        const userRole = roles.find(role => role.user_id === profile.user_id);
+      // Combine data
+      const usersData = members.map((member) => {
+        const profile = profiles?.find(p => p.user_id === member.user_id);
         return {
-          id: profile.user_id,
-          username: profile.username || 'Unknown',
-          full_name: profile.full_name || 'Unknown',
-          email: 'Hidden', // Email hidden for privacy
-          role: (userRole?.role || 'user') as 'admin' | 'user',
+          id: member.user_id,
+          username: profile?.username || 'Unknown',
+          full_name: profile?.full_name || 'Unknown',
+          email: 'Hidden',
+          role: member.role as 'admin' | 'user' | 'workspace_admin' | 'workspace_user',
         };
       });
 
@@ -303,9 +350,12 @@ const AdminPanel = () => {
     }
   };
 
-  const fetchTasks = async () => {
+  const fetchTasks = async (workspaceId?: string) => {
+    const wsId = workspaceId || currentWorkspace?.id;
+    if (!wsId) return;
+    
     try {
-      // Получаем все задачи
+      // Get tasks for this workspace
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select(`
@@ -318,8 +368,10 @@ const AdminPanel = () => {
           created_at,
           assigned_to,
           canvas_nodes,
-          canvas_edges
+          canvas_edges,
+          workspace_id
         `)
+        .eq('workspace_id', wsId)
         .order('priority', { ascending: false })
         .order('created_at', { ascending: false });
 
@@ -330,12 +382,12 @@ const AdminPanel = () => {
         return;
       }
 
-      // Получаем все уникальные ID назначенных пользователей
+      // Get unique assigned user IDs
       const assignedUserIds = [...new Set(tasksData
         .map(task => task.assigned_to)
         .filter(Boolean))] as string[];
 
-      // Если есть назначенные пользователи, получаем их профили одним запросом
+      // Get profiles for assigned users
       const profilesMap: Record<string, { username: string; full_name: string }> = {};
       
       if (assignedUserIds.length > 0) {
@@ -346,7 +398,6 @@ const AdminPanel = () => {
 
         if (profilesError) throw profilesError;
 
-        // Создаем карту профилей для быстрого доступа
         profiles?.forEach(profile => {
           profilesMap[profile.user_id] = {
             username: profile.username || 'Unknown',
@@ -355,7 +406,7 @@ const AdminPanel = () => {
         });
       }
 
-      // Объединяем задачи с профилями
+      // Combine tasks with profiles
       const tasksWithProfiles = tasksData.map(task => ({
         ...task,
         profiles: task.assigned_to ? profilesMap[task.assigned_to] : undefined,
@@ -374,6 +425,15 @@ const AdminPanel = () => {
 
   const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!currentWorkspace) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Workspace не найден",
+      });
+      return;
+    }
+    
     setIsLoading(true);
 
     const formData = new FormData(e.currentTarget);
@@ -397,6 +457,7 @@ const AdminPanel = () => {
           deadline,
           assigned_to: assignedTo || null,
           assigned_by: user.id,
+          workspace_id: currentWorkspace.id,
           canvas_nodes: newTaskCanvas.nodes.length > 0 ? newTaskCanvas.nodes : null,
           canvas_edges: newTaskCanvas.edges.length > 0 ? newTaskCanvas.edges : null,
         });
@@ -418,6 +479,62 @@ const AdminPanel = () => {
         variant: "destructive",
         title: "Ошибка",
         description: "Не удалось создать задачу",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+  
+  const handleInviteUser = async () => {
+    if (!currentWorkspace || !inviteEmail.trim()) return;
+    
+    setIsLoading(true);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Не авторизован');
+
+      // Check if invitation already exists
+      const { data: existing } = await supabase
+        .from('invitations')
+        .select('id')
+        .eq('email', inviteEmail.toLowerCase())
+        .eq('workspace_id', currentWorkspace.id)
+        .is('used_at', null)
+        .maybeSingle();
+
+      if (existing) {
+        toast({
+          variant: "destructive",
+          title: "Ошибка",
+          description: "Приглашение для этого email уже существует",
+        });
+        return;
+      }
+
+      const { error } = await supabase
+        .from('invitations')
+        .insert({
+          email: inviteEmail.toLowerCase(),
+          workspace_id: currentWorkspace.id,
+          role: 'workspace_user',
+          invited_by: user.id,
+        });
+
+      if (error) throw error;
+
+      toast({
+        title: "Приглашение отправлено",
+        description: `Приглашение для ${inviteEmail} создано. Пользователь может зарегистрироваться.`,
+      });
+
+      setIsInviteDialogOpen(false);
+      setInviteEmail('');
+    } catch (error) {
+      console.error('Error inviting user:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось создать приглашение",
       });
     } finally {
       setIsLoading(false);
@@ -635,9 +752,13 @@ const AdminPanel = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">Административная панель</h1>
-        <p className="text-muted-foreground">Управление задачами и пользователями</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold">Административная панель</h1>
+          <p className="text-muted-foreground">
+            {currentWorkspace ? `Workspace: ${currentWorkspace.name}` : 'Управление задачами и пользователями'}
+          </p>
+        </div>
       </div>
 
       <Tabs defaultValue="management" className="w-full">
@@ -655,6 +776,55 @@ const AdminPanel = () => {
           </TabsList>
 
           <div className="flex items-center gap-2 flex-shrink-0">
+            {/* Invite User Button */}
+            <Dialog open={isInviteDialogOpen} onOpenChange={setIsInviteDialogOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline">
+                  <UserPlus className="w-4 h-4 mr-2" />
+                  Пригласить
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Пригласить исполнителя</DialogTitle>
+                  <DialogDescription>
+                    Введите email пользователя для приглашения в workspace "{currentWorkspace?.name}"
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="inviteEmail">Email</Label>
+                    <Input
+                      id="inviteEmail"
+                      type="email"
+                      value={inviteEmail}
+                      onChange={(e) => setInviteEmail(e.target.value)}
+                      placeholder="example@mail.com"
+                      required
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button 
+                      variant="outline" 
+                      onClick={() => {
+                        setIsInviteDialogOpen(false);
+                        setInviteEmail('');
+                      }}
+                      disabled={isLoading}
+                    >
+                      Отмена
+                    </Button>
+                    <Button 
+                      onClick={handleInviteUser}
+                      disabled={isLoading || !inviteEmail.trim()}
+                    >
+                      <Mail className="w-4 h-4 mr-2" />
+                      {isLoading ? 'Отправка...' : 'Отправить приглашение'}
+                    </Button>
+                  </div>
+                </div>
+              </DialogContent>
+            </Dialog>
             
             <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
               <DialogTrigger asChild>
