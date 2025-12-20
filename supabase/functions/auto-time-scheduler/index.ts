@@ -7,7 +7,34 @@ const corsHeaders = {
 };
 
 serve(async (req) => {
+  // === DIAGNOSTIC LOGGING START ===
+  const requestStartTime = new Date();
+  const serverTimeUTC = requestStartTime.toISOString();
+  const serverTimestamp = requestStartTime.getTime();
+  
+  console.log('='.repeat(60));
+  console.log('AUTO-TIME-SCHEDULER INVOKED');
+  console.log('='.repeat(60));
+  console.log(`[TIMING] Server UTC time: ${serverTimeUTC}`);
+  console.log(`[TIMING] Server timestamp (ms): ${serverTimestamp}`);
+  console.log(`[TIMING] Request method: ${req.method}`);
+  console.log(`[TIMING] Request URL: ${req.url}`);
+  
+  // Log all incoming headers for debugging
+  const headersObj: Record<string, string> = {};
+  req.headers.forEach((value, key) => {
+    // Mask sensitive values
+    if (key.toLowerCase().includes('secret') || key.toLowerCase().includes('authorization')) {
+      headersObj[key] = value ? `***${value.slice(-4)}` : 'EMPTY';
+    } else {
+      headersObj[key] = value;
+    }
+  });
+  console.log(`[HEADERS] Received headers:`, JSON.stringify(headersObj, null, 2));
+  // === DIAGNOSTIC LOGGING END ===
+
   if (req.method === 'OPTIONS') {
+    console.log('[INFO] CORS preflight request, returning 200');
     return new Response(null, { headers: corsHeaders });
   }
 
@@ -15,31 +42,73 @@ serve(async (req) => {
   const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const CRON_SECRET = Deno.env.get('CRON_SECRET');
 
+  // Log environment variable presence (not values!)
+  console.log(`[ENV] SUPABASE_URL configured: ${!!SUPABASE_URL}`);
+  console.log(`[ENV] SUPABASE_SERVICE_ROLE_KEY configured: ${!!SUPABASE_SERVICE_ROLE_KEY}`);
+  console.log(`[ENV] CRON_SECRET configured: ${!!CRON_SECRET}`);
+  if (CRON_SECRET) {
+    console.log(`[ENV] CRON_SECRET length: ${CRON_SECRET.length}, last 4 chars: ***${CRON_SECRET.slice(-4)}`);
+  }
+
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.error('Missing Supabase environment variables');
+    console.error('[ERROR] Missing Supabase environment variables');
     return new Response(
       JSON.stringify({ error: 'Missing Supabase environment variables' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 
-  // Verify cron secret
+  // Verify cron secret with detailed logging
   const cronSecretHeader = req.headers.get('x-cron-secret');
-  if (!CRON_SECRET || cronSecretHeader !== CRON_SECRET) {
-    console.error('Invalid or missing cron secret');
+  console.log(`[AUTH] x-cron-secret header present: ${!!cronSecretHeader}`);
+  if (cronSecretHeader) {
+    console.log(`[AUTH] x-cron-secret header length: ${cronSecretHeader.length}, last 4 chars: ***${cronSecretHeader.slice(-4)}`);
+  }
+  
+  if (!CRON_SECRET) {
+    console.error('[AUTH] 401 Unauthorized - CRON_SECRET not configured in environment');
     return new Response(
-      JSON.stringify({ error: 'Unauthorized' }),
+      JSON.stringify({ error: 'Unauthorized', reason: 'CRON_SECRET not configured' }),
       { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
+  
+  if (!cronSecretHeader) {
+    console.error('[AUTH] 401 Unauthorized - x-cron-secret header missing from request');
+    return new Response(
+      JSON.stringify({ error: 'Unauthorized', reason: 'x-cron-secret header missing' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  if (cronSecretHeader !== CRON_SECRET) {
+    console.error('[AUTH] 401 Unauthorized - x-cron-secret header does NOT match CRON_SECRET');
+    console.error(`[AUTH] Header last 4: ***${cronSecretHeader.slice(-4)} vs ENV last 4: ***${CRON_SECRET.slice(-4)}`);
+    console.error(`[AUTH] Header length: ${cronSecretHeader.length} vs ENV length: ${CRON_SECRET.length}`);
+    return new Response(
+      JSON.stringify({ error: 'Unauthorized', reason: 'Secret mismatch' }),
+      { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+  
+  console.log('[AUTH] ✓ CRON_SECRET validation passed');
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-  console.log('Auto Time Scheduler started');
+  console.log('[INFO] Auto Time Scheduler started - authentication successful');
 
   try {
-    // Get current date
-    const targetDate = new Date().toISOString().split('T')[0];
+    // Get current date with timezone awareness logging
+    const now = new Date();
+    const targetDate = now.toISOString().split('T')[0];
+    const targetDateLocal = now.toLocaleDateString('en-CA'); // YYYY-MM-DD format
+    
+    console.log(`[DATE] Current Date object: ${now.toString()}`);
+    console.log(`[DATE] ISO string: ${now.toISOString()}`);
+    console.log(`[DATE] Target date (from ISO): ${targetDate}`);
+    console.log(`[DATE] Target date (local): ${targetDateLocal}`);
+    console.log(`[DATE] UTC hours: ${now.getUTCHours()}:${now.getUTCMinutes()}`);
+    console.log(`[DATE] Timezone offset (minutes): ${now.getTimezoneOffset()}`);
 
     // Fetch all active workspaces with Git credentials configured
     const { data: workspaces, error: workspacesError } = await supabase
@@ -99,7 +168,25 @@ serve(async (req) => {
               .eq('workspace_id', workspace.id)
           );
 
+        // Log auto_time users count
+        const autoTimeUserCount = autoTimeUsers?.length || 0;
+        console.log(`[WORKSPACE] ${workspace.name}: Found ${autoTimeUserCount} users with auto_time_enabled`);
+        
+        if (autoTimeUserCount === 0) {
+          console.log(`[WORKSPACE] ${workspace.name}: No users with auto_time_enabled, skipping`);
+          results.push({
+            workspace_id: workspace.id,
+            workspace_name: workspace.name,
+            status: 'skipped',
+            error: 'No users with auto_time_enabled'
+          });
+          continue;
+        }
+
         // Call estimate-commit-hours for this workspace
+        console.log(`[WORKSPACE] ${workspace.name}: Calling estimate-commit-hours with date=${targetDate}`);
+        const estimateStartTime = Date.now();
+        
         const response = await fetch(`${SUPABASE_URL}/functions/v1/estimate-commit-hours`, {
           method: 'POST',
           headers: {
@@ -112,18 +199,28 @@ serve(async (req) => {
           }),
         });
 
+        const estimateDuration = Date.now() - estimateStartTime;
+        console.log(`[WORKSPACE] ${workspace.name}: estimate-commit-hours response status: ${response.status} (took ${estimateDuration}ms)`);
+
         if (!response.ok) {
           const errorText = await response.text();
-          console.error(`Failed to trigger estimate-commit-hours for ${workspace.name}:`, errorText);
+          console.error(`[ERROR] Failed to trigger estimate-commit-hours for ${workspace.name}:`, errorText);
           results.push({
             workspace_id: workspace.id,
             workspace_name: workspace.name,
             status: 'error',
-            error: errorText
+            error: `HTTP ${response.status}: ${errorText}`
           });
         } else {
           const result = await response.json();
-          console.log(`Successfully triggered estimate-commit-hours for ${workspace.name}:`, result);
+          console.log(`[SUCCESS] ${workspace.name}: estimate-commit-hours result:`, JSON.stringify(result));
+          results.push({
+            workspace_id: workspace.id,
+            workspace_name: workspace.name,
+            status: 'success',
+            ...result
+          });
+        }
           results.push({
             workspace_id: workspace.id,
             workspace_name: workspace.name,
@@ -146,13 +243,24 @@ serve(async (req) => {
       }
     }
 
-    console.log('Auto Time Scheduler completed', results);
+    const totalDuration = Date.now() - requestStartTime.getTime();
+    console.log('='.repeat(60));
+    console.log(`[COMPLETE] Auto Time Scheduler finished`);
+    console.log(`[COMPLETE] Total duration: ${totalDuration}ms`);
+    console.log(`[COMPLETE] Processed ${workspaces.length} workspaces`);
+    console.log(`[COMPLETE] Results summary:`, JSON.stringify(results.map(r => ({ 
+      workspace: r.workspace_name, 
+      status: r.status 
+    }))));
+    console.log('='.repeat(60));
 
     return new Response(
       JSON.stringify({
         message: 'Auto Time Scheduler completed',
         date: targetDate,
+        server_time_utc: serverTimeUTC,
         total_workspaces: workspaces.length,
+        duration_ms: totalDuration,
         results
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
