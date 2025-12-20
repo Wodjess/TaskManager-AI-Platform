@@ -221,12 +221,6 @@ serve(async (req) => {
             ...result
           });
         }
-          results.push({
-            workspace_id: workspace.id,
-            workspace_name: workspace.name,
-            status: 'success'
-          });
-        }
 
         // Small delay between workspace processing to avoid rate limits
         await new Promise(resolve => setTimeout(resolve, 1000));
