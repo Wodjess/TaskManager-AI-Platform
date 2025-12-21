@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
@@ -9,38 +9,71 @@ export const useAuth = () => {
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
 
+  // Refs для предотвращения race conditions и token refresh loop
+  const hasReceivedAuthEventRef = useRef(false);
+  const lastTokenRefreshRef = useRef<number>(0);
+  const tokenRefreshCountRef = useRef(0);
+  const isMountedRef = useRef(true);
+
   useEffect(() => {
-    let isMounted = true;
-    let hasReceivedAuthEvent = false;
+    isMountedRef.current = true;
+    hasReceivedAuthEventRef.current = false;
+    tokenRefreshCountRef.current = 0;
     
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        console.log('Auth state change:', event, !!session);
-        hasReceivedAuthEvent = true;
-        if (isMounted) {
-          setSession(session);
-          setUser(session?.user ?? null);
+      (event, currentSession) => {
+        console.log('Auth state change:', event, !!currentSession);
+        
+        // Debounce TOKEN_REFRESHED events - ignore duplicates within 2 seconds
+        if (event === 'TOKEN_REFRESHED') {
+          const now = Date.now();
+          tokenRefreshCountRef.current++;
+          
+          if (now - lastTokenRefreshRef.current < 2000) {
+            console.log('Ignoring duplicate TOKEN_REFRESHED event');
+            return;
+          }
+          lastTokenRefreshRef.current = now;
+        }
+        
+        // Protect against SIGNED_OUT after token refresh loop (rate limit hit)
+        if (event === 'SIGNED_OUT') {
+          if (tokenRefreshCountRef.current > 3) {
+            console.warn('Ignoring SIGNED_OUT after token refresh loop - likely rate limit issue');
+            tokenRefreshCountRef.current = 0;
+            return;
+          }
+          tokenRefreshCountRef.current = 0;
+        }
+        
+        hasReceivedAuthEventRef.current = true;
+        
+        if (isMountedRef.current) {
+          setSession(currentSession);
+          setUser(currentSession?.user ?? null);
           setLoading(false);
         }
       }
     );
 
     // THEN check for existing session - but don't overwrite if already got auth event
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
+    supabase.auth.getSession().then(({ data: { session: existingSession }, error }) => {
       if (error) {
         console.error('getSession error:', error);
       }
-      console.log('getSession result:', !!session, 'hasReceivedAuthEvent:', hasReceivedAuthEvent);
-      if (isMounted && !hasReceivedAuthEvent) {
-        setSession(session);
-        setUser(session?.user ?? null);
+      console.log('getSession result:', !!existingSession, 'hasReceivedAuthEvent:', hasReceivedAuthEventRef.current);
+      
+      // Only use getSession result if we haven't received an auth event yet
+      if (isMountedRef.current && !hasReceivedAuthEventRef.current) {
+        setSession(existingSession);
+        setUser(existingSession?.user ?? null);
         setLoading(false);
       }
     });
 
     return () => {
-      isMounted = false;
+      isMountedRef.current = false;
       subscription.unsubscribe();
     };
   }, []);
