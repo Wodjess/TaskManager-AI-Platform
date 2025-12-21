@@ -1658,7 +1658,7 @@ const AdminPanel = () => {
             </div>
           ) : (
             <div className="min-h-[calc(100vh-200px)]">
-              <AdminKPI />
+              <AdminKPI embedded={true} />
             </div>
           )}
         </TabsContent>
