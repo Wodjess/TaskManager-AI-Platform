@@ -10,23 +10,39 @@ export const useAuth = () => {
   const { toast } = useToast();
 
   useEffect(() => {
+    let isMounted = true;
+    let hasReceivedAuthEvent = false;
+    
     // Set up auth state listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
+        console.log('Auth state change:', event, !!session);
+        hasReceivedAuthEvent = true;
+        if (isMounted) {
+          setSession(session);
+          setUser(session?.user ?? null);
+          setLoading(false);
+        }
+      }
+    );
+
+    // THEN check for existing session - but don't overwrite if already got auth event
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
+      if (error) {
+        console.error('getSession error:', error);
+      }
+      console.log('getSession result:', !!session, 'hasReceivedAuthEvent:', hasReceivedAuthEvent);
+      if (isMounted && !hasReceivedAuthEvent) {
         setSession(session);
         setUser(session?.user ?? null);
         setLoading(false);
       }
-    );
-
-    // THEN check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const signUp = async (email: string, password: string, username: string, fullName: string) => {
