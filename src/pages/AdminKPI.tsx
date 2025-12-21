@@ -807,26 +807,35 @@ const AdminKPI = () => {
     return <Badge variant={variant}>{label}</Badge>;
   };
 
+  // Объединяем все начальные загрузки в один эффект с последовательными запросами
   useEffect(() => {
-    // Load multiplier from database
-    if (currentWorkspaceId) {
-      fetchSettings();
-    }
-  }, [currentWorkspaceId]);
+    const loadInitialData = async () => {
+      if (!user || !isAdmin || workspaceLoading || !currentWorkspaceId) {
+        return;
+      }
+      
+      // Последовательная загрузка чтобы избежать rate limit
+      await fetchSettings();
+      await fetchTaskStats();
+      await fetchUsers();
+      await fetchEmployeeKPIs();
+    };
+    
+    loadInitialData();
+  }, [user, isAdmin, currentWorkspaceId, workspaceLoading]);
 
+  // Отдельный эффект для обновления при смене hoursMultiplier
   useEffect(() => {
-    if (user && isAdmin && !workspaceLoading && currentWorkspaceId) {
-      fetchTaskStats();
-      fetchUsers();
+    if (user && isAdmin && !workspaceLoading && currentWorkspaceId && hoursMultiplier !== 1) {
       fetchEmployeeKPIs();
     }
-  }, [user, isAdmin, hoursMultiplier, currentWorkspaceId, workspaceLoading]);
+  }, [hoursMultiplier]);
 
   useEffect(() => {
-    if (activeTab === 'employee-kpi' && currentWorkspaceId) {
+    if (activeTab === 'employee-kpi' && currentWorkspaceId && user && isAdmin) {
       fetchEmployeeKPIs();
     }
-  }, [activeTab, hoursMultiplier, currentWorkspaceId]);
+  }, [activeTab]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
