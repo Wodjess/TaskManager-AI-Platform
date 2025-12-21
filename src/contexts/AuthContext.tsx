@@ -55,6 +55,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           lastTokenRefreshRef.current = now;
         }
         
+        // On INITIAL_SESSION - this fires when there's an existing session on mount
+        if (event === 'INITIAL_SESSION') {
+          console.log('[AuthProvider] INITIAL_SESSION received, session is now stable');
+          if (isMountedRef.current) {
+            setIsSessionStable(true);
+          }
+        }
+        
         // On SIGNED_IN - clear recovery mode and mark session as stable
         if (event === 'SIGNED_IN') {
           console.log('[AuthProvider] SIGNED_IN received, clearing recovery mode, session is now stable');
