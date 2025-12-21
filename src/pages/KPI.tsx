@@ -255,13 +255,11 @@ const KPI = () => {
   if (!roleLoading && isAdmin) {
     return <Navigate to="/" replace />;
   }
-  if (authLoading || roleLoading || loading || workspaceLoading || !isSessionStable) {
+  if (authLoading || roleLoading || loading || workspaceLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">
-            {!isSessionStable ? 'Стабилизация сессии...' : 'Загрузка...'}
-          </p>
+          <p className="text-muted-foreground">Загрузка...</p>
         </div>
       </div>;
   }
