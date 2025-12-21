@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { User } from '@supabase/supabase-js';
 
@@ -7,11 +7,25 @@ type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace
 export const useUserRole = (user: User | null) => {
   const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
+  
+  // Cache to prevent re-fetching for the same user
+  const cachedUserIdRef = useRef<string | null>(null);
+  const cachedRoleRef = useRef<AppRole>(null);
 
   useEffect(() => {
     const fetchUserRole = async () => {
       if (!user) {
         setRole(null);
+        setLoading(false);
+        cachedUserIdRef.current = null;
+        cachedRoleRef.current = null;
+        return;
+      }
+
+      // If we already have the role cached for this user, use it immediately
+      if (user.id === cachedUserIdRef.current && cachedRoleRef.current !== null) {
+        console.log('Using cached role for user:', user.id);
+        setRole(cachedRoleRef.current);
         setLoading(false);
         return;
       }
@@ -28,12 +42,17 @@ export const useUserRole = (user: User | null) => {
         if (error) {
           console.error('Error fetching user role:', error);
           setRole('user');
+          cachedRoleRef.current = 'user';
         } else {
           setRole(data.role as AppRole);
+          cachedRoleRef.current = data.role as AppRole;
         }
+        cachedUserIdRef.current = user.id;
       } catch (error) {
         console.error('Error fetching user role:', error);
         setRole('user');
+        cachedRoleRef.current = 'user';
+        cachedUserIdRef.current = user.id;
       } finally {
         setLoading(false);
       }
