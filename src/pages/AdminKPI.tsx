@@ -113,6 +113,9 @@ const AdminKPI = () => {
   const [chatLoading, setChatLoading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
+  // Prevent repeated initial loads (incl. React StrictMode remounts within the same tab)
+  const lastInitializedWorkspaceRef = useRef<string | null>(null);
+
 
   const fetchUsers = async () => {
     if (!currentWorkspaceId) return;
@@ -428,11 +431,14 @@ const AdminKPI = () => {
     }
   };
 
-  const fetchTaskStats = async () => {
+  const fetchTaskStats = async (options?: { silent?: boolean }) => {
     if (!currentWorkspaceId) return;
 
+    const silent = options?.silent ?? false;
+
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
+
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select(`
@@ -495,7 +501,7 @@ const AdminKPI = () => {
         description: "Не удалось загрузить статистику",
       });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -807,22 +813,46 @@ const AdminKPI = () => {
     return <Badge variant={variant}>{label}</Badge>;
   };
 
-  // Объединяем все начальные загрузки в один эффект с последовательными запросами
+  // Объединяем все начальные загрузки в один эффект с защитой от повторных запусков
   useEffect(() => {
+    let cancelled = false;
+
+    // Даем роутеру возможность сделать redirect, если пользователь не подходит
+    if (!authLoading && !roleLoading && (!user || !isAdmin)) {
+      setLoading(false);
+      return;
+    }
+
+    if (!user || !isAdmin || workspaceLoading || !currentWorkspaceId) {
+      return;
+    }
+
+    // Не запускаем загрузку повторно для того же workspace
+    if (lastInitializedWorkspaceRef.current === currentWorkspaceId) {
+      return;
+    }
+
+    lastInitializedWorkspaceRef.current = currentWorkspaceId;
+
     const loadInitialData = async () => {
-      if (!user || !isAdmin || workspaceLoading || !currentWorkspaceId) {
-        return;
+      setLoading(true);
+      try {
+        // Последовательная загрузка чтобы избежать rate limit
+        await fetchSettings();
+        await fetchTaskStats({ silent: true });
+        await fetchUsers();
+        await fetchEmployeeKPIs();
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      
-      // Последовательная загрузка чтобы избежать rate limit
-      await fetchSettings();
-      await fetchTaskStats();
-      await fetchUsers();
-      await fetchEmployeeKPIs();
     };
-    
+
     loadInitialData();
-  }, [user, isAdmin, currentWorkspaceId, workspaceLoading]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, roleLoading, user?.id, isAdmin, currentWorkspaceId, workspaceLoading]);
 
   // Отдельный эффект для обновления при смене hoursMultiplier
   useEffect(() => {
