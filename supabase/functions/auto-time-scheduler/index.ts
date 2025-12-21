@@ -156,17 +156,55 @@ serve(async (req) => {
           continue;
         }
 
-        // Check if workspace has any users with auto_time_enabled
-        const { data: autoTimeUsers } = await supabase
+        // Step 1: Get workspace members user_ids
+        const { data: workspaceMembers, error: membersError } = await supabase
+          .from('workspace_members')
+          .select('user_id')
+          .eq('workspace_id', workspace.id);
+
+        if (membersError) {
+          console.error(`[WORKSPACE] ${workspace.name}: Error fetching members:`, membersError);
+          results.push({
+            workspace_id: workspace.id,
+            workspace_name: workspace.name,
+            status: 'error',
+            error: `Members fetch error: ${membersError.message}`
+          });
+          continue;
+        }
+
+        if (!workspaceMembers || workspaceMembers.length === 0) {
+          console.log(`[WORKSPACE] ${workspace.name}: No members found, skipping`);
+          results.push({
+            workspace_id: workspace.id,
+            workspace_name: workspace.name,
+            status: 'skipped',
+            error: 'No workspace members'
+          });
+          continue;
+        }
+
+        // Step 2: Extract user_id array
+        const memberUserIds = workspaceMembers.map(m => m.user_id);
+        console.log(`[WORKSPACE] ${workspace.name}: Found ${memberUserIds.length} members`);
+
+        // Step 3: Check if any members have auto_time_enabled
+        const { data: autoTimeUsers, error: autoTimeError } = await supabase
           .from('profiles')
           .select('user_id')
           .eq('auto_time_enabled', true)
-          .in('user_id', 
-            supabase
-              .from('workspace_members')
-              .select('user_id')
-              .eq('workspace_id', workspace.id)
-          );
+          .in('user_id', memberUserIds);
+
+        if (autoTimeError) {
+          console.error(`[WORKSPACE] ${workspace.name}: Error fetching auto_time users:`, autoTimeError);
+          results.push({
+            workspace_id: workspace.id,
+            workspace_name: workspace.name,
+            status: 'error',
+            error: `Auto time users fetch error: ${autoTimeError.message}`
+          });
+          continue;
+        }
 
         // Log auto_time users count
         const autoTimeUserCount = autoTimeUsers?.length || 0;
