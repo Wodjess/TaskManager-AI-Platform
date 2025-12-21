@@ -25,6 +25,7 @@ import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
 import { AutoTimeTab } from './AutoTimeTab';
 import { ModelsTab } from './ModelsTab';
+import AdminKPI from '@/pages/AdminKPI';
 
 interface User {
   id: string;
@@ -1656,11 +1657,9 @@ const AdminPanel = () => {
               </div>
             </div>
           ) : (
-            <iframe 
-              src="/admin/kpi" 
-              className="w-full h-[calc(100vh-200px)] border-0"
-              title="KPI Dashboard"
-            />
+            <div className="min-h-[calc(100vh-200px)]">
+              <AdminKPI />
+            </div>
           )}
         </TabsContent>
 
