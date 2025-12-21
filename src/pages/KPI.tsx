@@ -251,9 +251,9 @@ const KPI = () => {
     return <Navigate to="/auth" replace />;
   }
 
-  // Redirect admins to main page
+  // Redirect admins to admin KPI page
   if (!roleLoading && isAdmin) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/admin/kpi" replace />;
   }
   if (authLoading || roleLoading || loading || workspaceLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-background">
