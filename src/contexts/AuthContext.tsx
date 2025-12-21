@@ -7,6 +7,7 @@ interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
+  isSessionStable: boolean;
   signUp: (email: string, password: string, username: string, fullName: string) => Promise<{ error: any } | { error: null }>;
   signIn: (email: string, password: string) => Promise<{ error: any } | { error: null }>;
   signOut: () => Promise<void>;
@@ -18,6 +19,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isSessionStable, setIsSessionStable] = useState(false);
   const { toast } = useToast();
 
   // Refs для предотвращения race conditions и token refresh loop
@@ -53,14 +55,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           lastTokenRefreshRef.current = now;
         }
         
-        // On SIGNED_IN - clear recovery mode and accept the session
+        // On SIGNED_IN - clear recovery mode and mark session as stable
         if (event === 'SIGNED_IN') {
-          console.log('[AuthProvider] SIGNED_IN received, clearing recovery mode');
+          console.log('[AuthProvider] SIGNED_IN received, clearing recovery mode, session is now stable');
           isRecoveringFromRateLimitRef.current = false;
           tokenRefreshCountRef.current = 0;
           if (rateLimitRecoveryTimeoutRef.current) {
             clearTimeout(rateLimitRecoveryTimeoutRef.current);
             rateLimitRecoveryTimeoutRef.current = null;
+          }
+          // Mark session as stable after successful sign in
+          if (isMountedRef.current) {
+            setIsSessionStable(true);
           }
         }
         
@@ -76,15 +82,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             console.warn('[AuthProvider] Rate limit detected, entering recovery mode for 5 seconds');
             isRecoveringFromRateLimitRef.current = true;
             
+            // Mark session as unstable during rate limit recovery
+            if (isMountedRef.current) {
+              setIsSessionStable(false);
+            }
+            
             // Clear any existing timeout
             if (rateLimitRecoveryTimeoutRef.current) {
               clearTimeout(rateLimitRecoveryTimeoutRef.current);
             }
             
-            // Exit recovery mode after 5 seconds
+            // Exit recovery mode after 5 seconds and restore stability
             rateLimitRecoveryTimeoutRef.current = window.setTimeout(() => {
               isRecoveringFromRateLimitRef.current = false;
-              console.log('[AuthProvider] Exited rate limit recovery mode');
+              console.log('[AuthProvider] Exited rate limit recovery mode, session is now stable');
+              if (isMountedRef.current) {
+                setIsSessionStable(true);
+              }
             }, 5000);
             
             tokenRefreshCountRef.current = 0;
@@ -115,6 +129,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setSession(existingSession);
         setUser(existingSession?.user ?? null);
         setLoading(false);
+        // Mark session as stable after initial check
+        if (existingSession) {
+          setIsSessionStable(true);
+        }
       }
     });
 
@@ -237,7 +255,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [toast]);
 
   return (
-    <AuthContext.Provider value={{ user, session, loading, signUp, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, session, loading, isSessionStable, signUp, signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   );

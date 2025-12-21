@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { User } from '@supabase/supabase-js';
+import { useAuth } from '@/hooks/useAuth';
 
 type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace_user' | null;
 
 export const useUserRole = (user: User | null) => {
+  const { isSessionStable } = useAuth();
   const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
   
@@ -22,9 +24,15 @@ export const useUserRole = (user: User | null) => {
         return;
       }
 
+      // Don't fetch until session is stable
+      if (!isSessionStable) {
+        console.log('[useUserRole] Waiting for session to stabilize...');
+        return;
+      }
+
       // If we already have the role cached for this user, use it immediately
       if (user.id === cachedUserIdRef.current && cachedRoleRef.current !== null) {
-        console.log('Using cached role for user:', user.id);
+        console.log('[useUserRole] Using cached role for user:', user.id);
         setRole(cachedRoleRef.current);
         setLoading(false);
         return;
@@ -33,6 +41,7 @@ export const useUserRole = (user: User | null) => {
       setLoading(true);
 
       try {
+        console.log('[useUserRole] Fetching role for user:', user.id);
         const { data, error } = await supabase
           .from('user_roles')
           .select('role')
@@ -63,7 +72,7 @@ export const useUserRole = (user: User | null) => {
     };
 
     fetchUserRole();
-  }, [user?.id]);
+  }, [user?.id, isSessionStable]);
 
   const isSuperAdmin = role === 'super_admin';
   const isAdmin = role === 'admin' || role === 'workspace_admin' || role === 'super_admin';

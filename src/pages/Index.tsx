@@ -12,7 +12,7 @@ import { LogOut, User, Shield } from 'lucide-react';
 
 const Index = () => {
   console.log('Index component rendering...');
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, loading: authLoading, signOut, isSessionStable } = useAuth();
   const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
   const [initialCheckDone, setInitialCheckDone] = useState(false);
@@ -29,7 +29,8 @@ const Index = () => {
     isAdmin,
     isSuperAdmin,
     roleLoading,
-    initialCheckDone
+    initialCheckDone,
+    isSessionStable
   });
 
   // Delay initial auth check to allow session to be established
@@ -58,11 +59,12 @@ const Index = () => {
     }
   };
 
+  // Wait for session to be stable before fetching profile
   useEffect(() => {
-    if (user) {
+    if (user && isSessionStable) {
       fetchUserProfile();
     }
-  }, [user]);
+  }, [user, isSessionStable]);
 
   // Authentication redirect check - only after initial delay
   if (!authLoading && !user && initialCheckDone) {
@@ -70,12 +72,14 @@ const Index = () => {
     return <Navigate to="/auth" replace />;
   }
 
-  if (authLoading || roleLoading) {
+  if (authLoading || roleLoading || !isSessionStable) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Загрузка...</p>
+          <p className="text-muted-foreground">
+            {!isSessionStable ? 'Стабилизация сессии...' : 'Загрузка...'}
+          </p>
         </div>
       </div>
     );
