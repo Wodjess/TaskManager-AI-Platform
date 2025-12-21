@@ -86,27 +86,23 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             return;
           }
           
-          if (tokenRefreshCountRef.current > 3) {
-            console.warn('[AuthProvider] Rate limit detected, entering recovery mode for 5 seconds');
+          // Увеличиваем порог до 10 и НЕ сбрасываем isSessionStable
+          if (tokenRefreshCountRef.current > 10) {
+            console.warn('[AuthProvider] Rate limit detected, ignoring SIGNED_OUT but keeping session stable');
             isRecoveringFromRateLimitRef.current = true;
             
-            // Mark session as unstable during rate limit recovery
-            if (isMountedRef.current) {
-              setIsSessionStable(false);
-            }
+            // НЕ сбрасываем isSessionStable - это вызывало перезагрузки
+            // setIsSessionStable(false); // REMOVED
             
             // Clear any existing timeout
             if (rateLimitRecoveryTimeoutRef.current) {
               clearTimeout(rateLimitRecoveryTimeoutRef.current);
             }
             
-            // Exit recovery mode after 5 seconds and restore stability
+            // Exit recovery mode after 5 seconds
             rateLimitRecoveryTimeoutRef.current = window.setTimeout(() => {
               isRecoveringFromRateLimitRef.current = false;
-              console.log('[AuthProvider] Exited rate limit recovery mode, session is now stable');
-              if (isMountedRef.current) {
-                setIsSessionStable(true);
-              }
+              console.log('[AuthProvider] Exited rate limit recovery mode');
             }, 5000);
             
             tokenRefreshCountRef.current = 0;
