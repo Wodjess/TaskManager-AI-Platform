@@ -129,10 +129,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         setSession(existingSession);
         setUser(existingSession?.user ?? null);
         setLoading(false);
-        // Mark session as stable after initial check
-        if (existingSession) {
-          setIsSessionStable(true);
-        }
+        // ALWAYS mark session as stable after initial check (even if no session)
+        setIsSessionStable(true);
       }
     });
 
