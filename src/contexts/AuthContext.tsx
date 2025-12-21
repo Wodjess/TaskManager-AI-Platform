@@ -25,11 +25,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const lastTokenRefreshRef = useRef<number>(0);
   const tokenRefreshCountRef = useRef(0);
   const isMountedRef = useRef(true);
+  const isRecoveringFromRateLimitRef = useRef(false);
+  const rateLimitRecoveryTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     hasReceivedAuthEventRef.current = false;
     tokenRefreshCountRef.current = 0;
+    isRecoveringFromRateLimitRef.current = false;
     
     console.log('[AuthProvider] Setting up single auth listener');
     
@@ -50,22 +53,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           lastTokenRefreshRef.current = now;
         }
         
+        // On SIGNED_IN - clear recovery mode and accept the session
+        if (event === 'SIGNED_IN') {
+          console.log('[AuthProvider] SIGNED_IN received, clearing recovery mode');
+          isRecoveringFromRateLimitRef.current = false;
+          tokenRefreshCountRef.current = 0;
+          if (rateLimitRecoveryTimeoutRef.current) {
+            clearTimeout(rateLimitRecoveryTimeoutRef.current);
+            rateLimitRecoveryTimeoutRef.current = null;
+          }
+        }
+        
         // Protect against SIGNED_OUT after token refresh loop (rate limit hit)
         if (event === 'SIGNED_OUT') {
+          // If we're recovering from rate limit, ignore ALL SIGNED_OUT events
+          if (isRecoveringFromRateLimitRef.current) {
+            console.warn('[AuthProvider] Ignoring SIGNED_OUT during rate limit recovery');
+            return;
+          }
+          
           if (tokenRefreshCountRef.current > 3) {
-            // Verify if session is actually lost by checking getSession
-            console.warn('[AuthProvider] Checking if SIGNED_OUT is real after token refresh loop...');
-            supabase.auth.getSession().then(({ data: { session: actualSession } }) => {
-              if (actualSession && isMountedRef.current) {
-                console.warn('[AuthProvider] Session still valid, restoring state');
-                setSession(actualSession);
-                setUser(actualSession.user);
-              } else if (isMountedRef.current) {
-                console.log('[AuthProvider] Session actually lost');
-                setSession(null);
-                setUser(null);
-              }
-            });
+            console.warn('[AuthProvider] Rate limit detected, entering recovery mode for 5 seconds');
+            isRecoveringFromRateLimitRef.current = true;
+            
+            // Clear any existing timeout
+            if (rateLimitRecoveryTimeoutRef.current) {
+              clearTimeout(rateLimitRecoveryTimeoutRef.current);
+            }
+            
+            // Exit recovery mode after 5 seconds
+            rateLimitRecoveryTimeoutRef.current = window.setTimeout(() => {
+              isRecoveringFromRateLimitRef.current = false;
+              console.log('[AuthProvider] Exited rate limit recovery mode');
+            }, 5000);
+            
             tokenRefreshCountRef.current = 0;
             return;
           }
@@ -100,6 +121,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       console.log('[AuthProvider] Cleaning up auth listener');
       isMountedRef.current = false;
+      if (rateLimitRecoveryTimeoutRef.current) {
+        clearTimeout(rateLimitRecoveryTimeoutRef.current);
+      }
       subscription.unsubscribe();
     };
   }, []);
