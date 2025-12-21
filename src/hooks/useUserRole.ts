@@ -15,29 +15,31 @@ export const useUserRole = (user: User | null) => {
   const cachedRoleRef = useRef<AppRole>(null);
 
   useEffect(() => {
+    // Handle no user case immediately
+    if (!user) {
+      setRole(null);
+      setLoading(false);
+      cachedUserIdRef.current = null;
+      cachedRoleRef.current = null;
+      return;
+    }
+
+    // If session not stable yet, keep loading true but don't fetch
+    if (!isSessionStable) {
+      console.log('[useUserRole] Waiting for session to stabilize...');
+      setLoading(true);
+      return;
+    }
+
+    // If we already have the role cached for this user, use it immediately
+    if (user.id === cachedUserIdRef.current && cachedRoleRef.current !== null) {
+      console.log('[useUserRole] Using cached role for user:', user.id);
+      setRole(cachedRoleRef.current);
+      setLoading(false);
+      return;
+    }
+
     const fetchUserRole = async () => {
-      if (!user) {
-        setRole(null);
-        setLoading(false);
-        cachedUserIdRef.current = null;
-        cachedRoleRef.current = null;
-        return;
-      }
-
-      // Don't fetch until session is stable
-      if (!isSessionStable) {
-        console.log('[useUserRole] Waiting for session to stabilize...');
-        return;
-      }
-
-      // If we already have the role cached for this user, use it immediately
-      if (user.id === cachedUserIdRef.current && cachedRoleRef.current !== null) {
-        console.log('[useUserRole] Using cached role for user:', user.id);
-        setRole(cachedRoleRef.current);
-        setLoading(false);
-        return;
-      }
-
       setLoading(true);
 
       try {
