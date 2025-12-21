@@ -15,6 +15,7 @@ const Index = () => {
   const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
+  const [initialCheckDone, setInitialCheckDone] = useState(false);
   const navigate = useNavigate();
   
   const handleSignOut = async () => {
@@ -27,8 +28,18 @@ const Index = () => {
     authLoading,
     isAdmin,
     isSuperAdmin,
-    roleLoading
+    roleLoading,
+    initialCheckDone
   });
+
+  // Delay initial auth check to allow session to be established
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      console.log('Initial check timer completed');
+      setInitialCheckDone(true);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -52,9 +63,9 @@ const Index = () => {
     }
   }, [user]);
 
-  // Authentication redirect check
-  if (!authLoading && !user) {
-    console.log('Redirecting to auth...');
+  // Authentication redirect check - only after initial delay
+  if (!authLoading && !user && initialCheckDone) {
+    console.log('Redirecting to auth after initial check...');
     return <Navigate to="/auth" replace />;
   }
 
