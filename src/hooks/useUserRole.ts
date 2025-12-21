@@ -37,15 +37,19 @@ export const useUserRole = (user: User | null) => {
           .from('user_roles')
           .select('role')
           .eq('user_id', user.id)
-          .single();
+          .maybeSingle();
 
-        if (error) {
+        if (error && error.code !== 'PGRST116') {
           console.error('Error fetching user role:', error);
           setRole('user');
           cachedRoleRef.current = 'user';
-        } else {
+        } else if (data) {
           setRole(data.role as AppRole);
           cachedRoleRef.current = data.role as AppRole;
+        } else {
+          // No role found - fallback to user
+          setRole('user');
+          cachedRoleRef.current = 'user';
         }
         cachedUserIdRef.current = user.id;
       } catch (error) {

@@ -62,11 +62,12 @@ const KPI = () => {
       const {
         data,
         error
-      } = await supabase.from('profiles').select('*').eq('user_id', user.id).single();
-      if (error) throw error;
+      } = await supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
       setProfile(data);
     } catch (error) {
       console.error('Error fetching profile:', error);
+      setProfile(null);
     }
   };
 
