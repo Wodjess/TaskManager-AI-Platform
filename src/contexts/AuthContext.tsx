@@ -53,7 +53,19 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // Protect against SIGNED_OUT after token refresh loop (rate limit hit)
         if (event === 'SIGNED_OUT') {
           if (tokenRefreshCountRef.current > 3) {
-            console.warn('[AuthProvider] Ignoring SIGNED_OUT after token refresh loop - likely rate limit issue');
+            // Verify if session is actually lost by checking getSession
+            console.warn('[AuthProvider] Checking if SIGNED_OUT is real after token refresh loop...');
+            supabase.auth.getSession().then(({ data: { session: actualSession } }) => {
+              if (actualSession && isMountedRef.current) {
+                console.warn('[AuthProvider] Session still valid, restoring state');
+                setSession(actualSession);
+                setUser(actualSession.user);
+              } else if (isMountedRef.current) {
+                console.log('[AuthProvider] Session actually lost');
+                setSession(null);
+                setUser(null);
+              }
+            });
             tokenRefreshCountRef.current = 0;
             return;
           }
