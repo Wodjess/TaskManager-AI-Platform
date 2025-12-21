@@ -32,7 +32,8 @@ interface TaskStats {
 const KPI = () => {
   const {
     user,
-    loading: authLoading
+    loading: authLoading,
+    isSessionStable
   } = useAuth();
   const {
     isAdmin,
@@ -41,7 +42,7 @@ const KPI = () => {
   const {
     toast
   } = useToast();
-  const { currentWorkspaceId } = useWorkspace();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
   const [profile, setProfile] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
@@ -56,6 +57,7 @@ const KPI = () => {
   });
   const [loading, setLoading] = useState(true);
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
+  const [retryCount, setRetryCount] = useState(0);
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
@@ -187,22 +189,36 @@ const KPI = () => {
       setLoading(false);
     }
   };
+  // Wait for session to be stable before making any requests
   useEffect(() => {
-    if (user && !isAdmin) {
+    if (user && !isAdmin && isSessionStable) {
       fetchUserProfile();
     }
-  }, [user, isAdmin]);
+  }, [user, isAdmin, isSessionStable]);
   
   useEffect(() => {
-    if (user && !isAdmin && currentWorkspaceId) {
+    if (user && !isAdmin && currentWorkspaceId && isSessionStable) {
       fetchSettings();
     }
-  }, [user, isAdmin, currentWorkspaceId]);
+  }, [user, isAdmin, currentWorkspaceId, isSessionStable]);
+  
   useEffect(() => {
-    if (user && !isAdmin && profile) {
+    if (user && !isAdmin && profile && isSessionStable) {
       fetchTaskStats();
     }
-  }, [user, isAdmin, profile, hoursMultiplier]);
+  }, [user, isAdmin, profile, hoursMultiplier, isSessionStable]);
+
+  // Retry mechanism for empty data after session stabilizes
+  useEffect(() => {
+    if (isSessionStable && user && !isAdmin && !loading && tasks.length === 0 && retryCount < 2) {
+      const timer = setTimeout(() => {
+        console.log('[KPI] Retrying data fetch after empty result, attempt:', retryCount + 1);
+        setRetryCount(prev => prev + 1);
+        fetchUserProfile();
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+  }, [isSessionStable, user, isAdmin, loading, tasks.length, retryCount]);
 
   // Subscribe to task updates
   useEffect(() => {
@@ -239,11 +255,13 @@ const KPI = () => {
   if (!roleLoading && isAdmin) {
     return <Navigate to="/" replace />;
   }
-  if (authLoading || roleLoading || loading) {
+  if (authLoading || roleLoading || loading || workspaceLoading || !isSessionStable) {
     return <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Загрузка...</p>
+          <p className="text-muted-foreground">
+            {!isSessionStable ? 'Стабилизация сессии...' : 'Загрузка...'}
+          </p>
         </div>
       </div>;
   }
