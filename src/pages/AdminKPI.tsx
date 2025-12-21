@@ -68,7 +68,11 @@ interface TaskStats {
   estimatedTasks: number;
 }
 
-const AdminKPI = () => {
+interface AdminKPIProps {
+  embedded?: boolean;
+}
+
+const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
   const { user, loading: authLoading } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole(user);
   const { toast } = useToast();
@@ -817,13 +821,14 @@ const AdminKPI = () => {
   useEffect(() => {
     let cancelled = false;
 
-    // Даем роутеру возможность сделать redirect, если пользователь не подходит
-    if (!authLoading && !roleLoading && (!user || !isAdmin)) {
-      setLoading(false);
+    // Ждём завершения всех загрузок состояний авторизации
+    if (authLoading || roleLoading || workspaceLoading) {
       return;
     }
 
-    if (!user || !isAdmin || workspaceLoading || !currentWorkspaceId) {
+    // Проверяем права доступа после завершения загрузок
+    if (!user || !isAdmin || !currentWorkspaceId) {
+      setLoading(false);
       return;
     }
 
@@ -927,14 +932,21 @@ const AdminKPI = () => {
     );
   }
 
-  // Authentication redirect check
-  if (!user) {
-    return <Navigate to="/auth" replace />;
+  // Authentication redirect check - только для standalone режима
+  if (!embedded) {
+    if (!user) {
+      return <Navigate to="/auth" replace />;
+    }
+
+    // Redirect non-admins to their KPI page
+    if (!isAdmin) {
+      return <Navigate to="/kpi" replace />;
+    }
   }
 
-  // Redirect non-admins to their KPI page
-  if (!isAdmin) {
-    return <Navigate to="/kpi" replace />;
+  // Для embedded режима - если нет прав, показываем пустоту
+  if (embedded && (!user || !isAdmin)) {
+    return null;
   }
 
   return (
