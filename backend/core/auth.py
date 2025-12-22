@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import HTTPException, Request, status
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from backend import auth_sessions
+from backend.config import settings
+
+SESSION_TTL_SECONDS = settings.auth_session_ttl_seconds
+COOKIE_NAME = "session_id"
+COOKIE_ALIASES = ("session_id", "auth_token")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def get_cookie_settings() -> dict:
+    cookie_settings: dict[str, Optional[str] | bool] = {
+        "httponly": True,
+        "secure": settings.auth_cookie_secure,
+        "samesite": settings.auth_cookie_samesite,
+    }
+    if settings.auth_cookie_domain:
+        cookie_settings["domain"] = settings.auth_cookie_domain
+    return cookie_settings
+
+
+class AuthContextMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        auth_header = request.headers.get("authorization")
+        token = None
+        if auth_header and auth_header.lower().startswith("bearer "):
+            token = auth_header.split(" ", 1)[1]
+
+        session_token = get_auth_cookie(request)
+
+        request.state.auth_header = auth_header
+        request.state.auth_token = token
+        request.state.session_token = session_token
+        return await call_next(request)
+
+
+def get_auth_cookie(request: Request) -> Optional[str]:
+    for cookie_name in COOKIE_ALIASES:
+        value = request.cookies.get(cookie_name)
+        if value:
+            return value
+    return None
+
+
+def get_auth_token(request: Request) -> Optional[str]:
+    return getattr(request.state, "auth_token", None)
+
+
+def get_current_session(request: Request) -> auth_sessions.AuthSession:
+    session_token = getattr(request.state, "session_token", None) or get_auth_token(request)
+    if not session_token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing session")
+    auth_sessions.delete_expired_sessions()
+    session = auth_sessions.get_session(session_token)
+    if not session:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
+    if session.expires_at <= _utc_now():
+        auth_sessions.delete_session(session_token)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
+    return session
+
+
+def get_current_user(request: Request) -> dict[str, str]:
+    session = get_current_session(request)
+    return {"user_id": session.user_id, "session_id": session.token}
