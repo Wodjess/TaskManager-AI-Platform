@@ -27,7 +27,7 @@ class UpdateDocumentationRequest(BaseModel):
 @router.post("/documentation-chat")
 async def documentation_chat(payload: DocumentationChatRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    answer = llm_service.answer_documentation_chat()
+    answer = await llm_service.answer_documentation_chat(payload.question, payload.chatHistory)
     return {"answer": answer}
 
 

@@ -3,11 +3,13 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.config import settings
 from app.core.auth import AuthContextMiddleware
 from app.routers import (
     admin,
     ai_estimations,
     auth,
+    db_proxy,
     documentation,
     git,
     knowledge,
@@ -22,7 +24,7 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=[origin.strip() for origin in settings.frontend_origin.split(",") if origin.strip()],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -31,6 +33,7 @@ def create_app() -> FastAPI:
 
     app.include_router(admin.router)
     app.include_router(auth.router)
+    app.include_router(db_proxy.router)
     app.include_router(git.router)
     app.include_router(documentation.router)
     app.include_router(verification.router)

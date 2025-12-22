@@ -1,4 +1,4 @@
-from . import admin, auth_sessions, documentation, verification
+from . import admin, auth_sessions, documentation, users, verification
 from .base import Base
 from .session import SessionLocal, close_engine, engine, get_session
 
@@ -11,5 +11,6 @@ __all__ = [
     "documentation",
     "engine",
     "get_session",
+    "users",
     "verification",
 ]

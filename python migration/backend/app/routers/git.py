@@ -45,41 +45,45 @@ class ChatAboutCommitsRequest(BaseModel):
 
 @router.post("/get-github-branches")
 async def get_github_branches(payload: RepoRequest):
-    branches = [branch.__dict__ for branch in git_service.list_branches(payload.repo)]
+    branches = [branch.__dict__ for branch in await git_service.list_branches(payload.repo)]
     return {"branches": branches}
 
 
 @router.post("/get-github-commits")
 async def get_github_commits(payload: GithubCommitsRequest):
-    commits = [commit.__dict__ for commit in git_service.list_commits(payload.repo, payload.branch, payload.author)]
+    commits = [
+        commit.__dict__ for commit in await git_service.list_commits(payload.repo, payload.branch, payload.author)
+    ]
     return {"commits": commits}
 
 
 @router.post("/get-gitlab-branches")
 async def get_gitlab_branches(payload: RepoRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    branches = [branch.__dict__ for branch in git_service.list_branches(payload.repo)]
+    branches = [branch.__dict__ for branch in await git_service.list_branches(payload.repo)]
     return {"branches": branches, "provider": "gitlab"}
 
 
 @router.post("/get-gitlab-commits")
 async def get_gitlab_commits(payload: GitlabCommitsRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    commits = [commit.__dict__ for commit in git_service.list_commits(payload.repo, payload.branch, payload.author)]
+    commits = [
+        commit.__dict__ for commit in await git_service.list_commits(payload.repo, payload.branch, payload.author)
+    ]
     return {"commits": commits, "provider": "gitlab"}
 
 
 @router.post("/get-gitlab-repos")
 async def get_gitlab_repos(token: str | None = Depends(get_auth_token)):
     _ = token
-    repos = [repo.__dict__ for repo in git_service.list_repos()]
+    repos = [repo.__dict__ for repo in await git_service.list_repos()]
     return {"repos": repos, "provider": "gitlab"}
 
 
 @router.post("/get-commit-files")
 async def get_commit_files(payload: CommitFilesRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    response = git_service.get_commit_files(payload.repo, payload.commitSha, payload.branch)
+    response = await git_service.get_commit_files(payload.repo, payload.commitSha, payload.branch)
     return {
         "files": [file.__dict__ for file in response.files],
         "commit": response.commit.__dict__,
@@ -91,5 +95,5 @@ async def get_commit_files(payload: CommitFilesRequest, token: str | None = Depe
 @router.post("/chat-about-commits")
 async def chat_about_commits(payload: ChatAboutCommitsRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    answer = llm_service.answer_commits_chat()
+    answer = await llm_service.answer_commits_chat(payload.question, payload.commits, payload.chatHistory)
     return {"answer": answer}
