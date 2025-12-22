@@ -22,93 +22,35 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isSessionStable, setIsSessionStable] = useState(false);
   const { toast } = useToast();
 
-  // Refs для предотвращения race conditions и token refresh loop
+  // Refs для предотвращения race conditions
   const hasReceivedAuthEventRef = useRef(false);
-  const lastTokenRefreshRef = useRef<number>(0);
-  const tokenRefreshCountRef = useRef(0);
   const isMountedRef = useRef(true);
-  const isRecoveringFromRateLimitRef = useRef(false);
-  const rateLimitRecoveryTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
     hasReceivedAuthEventRef.current = false;
-    tokenRefreshCountRef.current = 0;
-    isRecoveringFromRateLimitRef.current = false;
     
-    console.log('[AuthProvider] Setting up single auth listener');
+    console.log('[AuthProvider] Setting up auth listener (autoRefreshToken: false)');
     
-    // Set up auth state listener FIRST - ЕДИНСТВЕННЫЙ listener для всего приложения
+    // Единственный listener для всего приложения
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, currentSession) => {
         console.log('[AuthProvider] Auth state change:', event, !!currentSession);
         
-        // Debounce TOKEN_REFRESHED events - ignore duplicates within 2 seconds
-        if (event === 'TOKEN_REFRESHED') {
-          const now = Date.now();
-          tokenRefreshCountRef.current++;
-          
-          if (now - lastTokenRefreshRef.current < 2000) {
-            console.log('[AuthProvider] Ignoring duplicate TOKEN_REFRESHED event');
-            return;
-          }
-          lastTokenRefreshRef.current = now;
-        }
-        
-        // On INITIAL_SESSION - this fires when there's an existing session on mount
+        // INITIAL_SESSION - сессия загружена при старте
         if (event === 'INITIAL_SESSION') {
-          console.log('[AuthProvider] INITIAL_SESSION received, session is now stable');
+          console.log('[AuthProvider] INITIAL_SESSION received');
           if (isMountedRef.current) {
             setIsSessionStable(true);
           }
         }
         
-        // On SIGNED_IN - clear recovery mode and mark session as stable
+        // SIGNED_IN - пользователь вошёл
         if (event === 'SIGNED_IN') {
-          console.log('[AuthProvider] SIGNED_IN received, clearing recovery mode, session is now stable');
-          isRecoveringFromRateLimitRef.current = false;
-          tokenRefreshCountRef.current = 0;
-          if (rateLimitRecoveryTimeoutRef.current) {
-            clearTimeout(rateLimitRecoveryTimeoutRef.current);
-            rateLimitRecoveryTimeoutRef.current = null;
-          }
-          // Mark session as stable after successful sign in
+          console.log('[AuthProvider] SIGNED_IN received');
           if (isMountedRef.current) {
             setIsSessionStable(true);
           }
-        }
-        
-        // Protect against SIGNED_OUT after token refresh loop (rate limit hit)
-        if (event === 'SIGNED_OUT') {
-          // If we're recovering from rate limit, ignore ALL SIGNED_OUT events
-          if (isRecoveringFromRateLimitRef.current) {
-            console.warn('[AuthProvider] Ignoring SIGNED_OUT during rate limit recovery');
-            return;
-          }
-          
-          // Увеличиваем порог до 10 и НЕ сбрасываем isSessionStable
-          if (tokenRefreshCountRef.current > 10) {
-            console.warn('[AuthProvider] Rate limit detected, ignoring SIGNED_OUT but keeping session stable');
-            isRecoveringFromRateLimitRef.current = true;
-            
-            // НЕ сбрасываем isSessionStable - это вызывало перезагрузки
-            // setIsSessionStable(false); // REMOVED
-            
-            // Clear any existing timeout
-            if (rateLimitRecoveryTimeoutRef.current) {
-              clearTimeout(rateLimitRecoveryTimeoutRef.current);
-            }
-            
-            // Exit recovery mode after 5 seconds
-            rateLimitRecoveryTimeoutRef.current = window.setTimeout(() => {
-              isRecoveringFromRateLimitRef.current = false;
-              console.log('[AuthProvider] Exited rate limit recovery mode');
-            }, 5000);
-            
-            tokenRefreshCountRef.current = 0;
-            return;
-          }
-          tokenRefreshCountRef.current = 0;
         }
         
         hasReceivedAuthEventRef.current = true;
@@ -121,19 +63,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     );
 
-    // THEN check for existing session - but don't overwrite if already got auth event
+    // Проверяем существующую сессию
     supabase.auth.getSession().then(({ data: { session: existingSession }, error }) => {
       if (error) {
         console.error('[AuthProvider] getSession error:', error);
       }
-      console.log('[AuthProvider] getSession result:', !!existingSession, 'hasReceivedAuthEvent:', hasReceivedAuthEventRef.current);
+      console.log('[AuthProvider] getSession result:', !!existingSession);
       
-      // Only use getSession result if we haven't received an auth event yet
       if (isMountedRef.current && !hasReceivedAuthEventRef.current) {
         setSession(existingSession);
         setUser(existingSession?.user ?? null);
         setLoading(false);
-        // ALWAYS mark session as stable after initial check (even if no session)
         setIsSessionStable(true);
       }
     });
@@ -141,12 +81,53 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => {
       console.log('[AuthProvider] Cleaning up auth listener');
       isMountedRef.current = false;
-      if (rateLimitRecoveryTimeoutRef.current) {
-        clearTimeout(rateLimitRecoveryTimeoutRef.current);
-      }
       subscription.unsubscribe();
     };
   }, []);
+
+  // Проверка истечения сессии каждые 5 минут
+  useEffect(() => {
+    if (!session?.expires_at) return;
+
+    const checkSessionExpiry = () => {
+      if (!session?.expires_at) return;
+      
+      const expiresAt = session.expires_at * 1000; // в миллисекунды
+      const now = Date.now();
+      const msUntilExpiry = expiresAt - now;
+      const hoursUntilExpiry = msUntilExpiry / (1000 * 60 * 60);
+      
+      console.log('[AuthProvider] Session expires in:', hoursUntilExpiry.toFixed(2), 'hours');
+      
+      // Предупреждение за 1 час до истечения
+      if (hoursUntilExpiry <= 1 && hoursUntilExpiry > 0) {
+        toast({
+          title: "Сессия скоро истечёт",
+          description: "Рекомендуем перелогиниться для продолжения работы",
+          duration: 10000,
+        });
+      }
+      
+      // Сессия истекла - разлогиниваем
+      if (hoursUntilExpiry <= 0) {
+        console.log('[AuthProvider] Session expired, signing out');
+        toast({
+          variant: "destructive",
+          title: "Сессия истекла",
+          description: "Пожалуйста, войдите снова",
+        });
+        signOut();
+      }
+    };
+
+    // Проверяем сразу при монтировании
+    checkSessionExpiry();
+    
+    // Затем каждые 5 минут
+    const interval = setInterval(checkSessionExpiry, 5 * 60 * 1000);
+    
+    return () => clearInterval(interval);
+  }, [session?.expires_at, toast]);
 
   const signUp = useCallback(async (email: string, password: string, username: string, fullName: string) => {
     try {
