@@ -71,3 +71,16 @@ Yes, you can!
 To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/tips-tricks/custom-domain#step-by-step-guide)
+
+## Backend (FastAPI)
+
+The backend lives in the `backend/` directory.
+
+```sh
+python -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+
+export DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/taskmanager"
+uvicorn backend.main:app --reload
+```
