@@ -32,13 +32,17 @@ const fetchJson = async <T>(path: string, body: any): Promise<DbResponse<T>> => 
   } catch {
     data = null;
   }
+  const payload = data && typeof data === 'object' ? data : {};
+  const errorMessage =
+    payload.error || payload.detail || (response.status === 401 ? 'Unauthorized' : 'Request failed');
   if (!response.ok) {
-    if (response.status === 401) {
-      return { data: null as T, error: 'Unauthorized' };
-    }
-    return { data: null as T, error: data?.detail || 'Request failed' };
+    return { data: (payload.data ?? null) as T, error: errorMessage, count: payload.count ?? null };
   }
-  return data;
+  return {
+    data: (payload.data ?? null) as T,
+    error: payload.error ?? null,
+    count: payload.count ?? null,
+  };
 };
 
 class QueryBuilder<T = any> implements PromiseLike<DbResponse<T>> {
