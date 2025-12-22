@@ -28,13 +28,12 @@ class EstimateTaskHoursRequest(BaseModel):
 @router.post("/estimate-commit-hours")
 async def estimate_commit_hours(payload: EstimateCommitHoursRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    results = llm_service.estimate_commit_hours()
+    results = await llm_service.estimate_commit_hours([])
     return {"success": True, "date": payload.date or "", "results": results}
 
 
 @router.post("/estimate-task-hours")
 async def estimate_task_hours(payload: EstimateTaskHoursRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    _ = payload
-    hours = llm_service.estimate_task_hours()
+    hours = await llm_service.estimate_task_hours(payload.title, payload.description)
     return {"hours": hours, "taskId": payload.taskId}
