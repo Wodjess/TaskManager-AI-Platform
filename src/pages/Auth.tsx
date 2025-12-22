@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,19 @@ const Auth = () => {
     signUp
   } = useAuth();
   const { toast } = useToast();
+  const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
+
+  // Очистка старых сессий при загрузке страницы
+  useEffect(() => {
+    const cleanupOldSession = async () => {
+      await supabase.auth.signOut();
+    };
+    
+    if (!user) {
+      cleanupOldSession();
+    }
+  }, []);
 
   // Redirect if already authenticated
   if (user) {
@@ -42,8 +54,15 @@ const Auth = () => {
     const formData = new FormData(e.currentTarget);
     const email = formData.get('email') as string;
     const password = formData.get('password') as string;
-    await signIn(email, password);
-    setIsLoading(false);
+    
+    const { error } = await signIn(email, password);
+    
+    if (error) {
+      setIsLoading(false);
+    } else {
+      // Явный редирект после успешного входа
+      navigate('/');
+    }
   };
 
   const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
