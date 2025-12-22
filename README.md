@@ -84,3 +84,49 @@ pip install -r backend/requirements.txt
 export DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/taskmanager"
 uvicorn backend.main:app --reload
 ```
+
+### Change user password (edge function parity)
+
+Selected Edge Function: `supabase/functions/change-user-password/index.ts`
+
+**Contract**
+
+- **Path:** `POST /admin/users/change-password`
+- **Headers:** `Authorization: Bearer <SUPABASE_JWT>`
+- **Body (JSON):**
+
+```json
+{
+  "userId": "<target-user-id>",
+  "newPassword": "<new-password>"
+}
+```
+
+- **Success (200):**
+
+```json
+{
+  "message": "Пароль успешно изменен",
+  "userId": "<target-user-id>"
+}
+```
+
+- **Errors (JSON schema):**
+
+```json
+{
+  "error": {
+    "code": "unauthorized | forbidden | validation_error | config_error | supabase_error",
+    "message": "<human-readable message>"
+  }
+}
+```
+
+**Sanity check (curl)**
+
+```sh
+curl -X POST "http://localhost:8000/admin/users/change-password" \\
+  -H "Authorization: Bearer <SUPABASE_JWT>" \\
+  -H "Content-Type: application/json" \\
+  -d '{\"userId\":\"<TARGET_USER_ID>\",\"newPassword\":\"newpass123\"}'
+```
