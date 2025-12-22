@@ -341,7 +341,7 @@ async def insert_rows(
     result = await db.execute(stmt)
     await db.commit()
     rows = _rows_to_dicts(result.fetchall())
-    return {"data": rows, "error": None}
+    return {"data": rows, "error": None, "count": len(rows)}
 
 
 @router.post("/update")
@@ -363,7 +363,7 @@ async def update_rows(
     result = await db.execute(stmt)
     await db.commit()
     rows = _rows_to_dicts(result.fetchall())
-    return {"data": rows, "error": None}
+    return {"data": rows, "error": None, "count": len(rows)}
 
 
 @router.post("/delete")
@@ -386,7 +386,8 @@ async def delete_rows(
     result = await db.execute(stmt)
     await db.commit()
     rows = _rows_to_dicts(result.fetchall()) if payload.returning else []
-    return {"data": rows, "error": None}
+    count_value = result.rowcount if result.rowcount is not None else len(rows)
+    return {"data": rows, "error": None, "count": count_value}
 
 
 @router.post("/rpc")
@@ -400,4 +401,4 @@ async def rpc_call(
     stmt = text(f"select * from {payload.function}({placeholders})")
     result = await db.execute(stmt, payload.params)
     rows = _rows_to_dicts(result.fetchall())
-    return {"data": rows, "error": None}
+    return {"data": rows, "error": None, "count": len(rows)}
