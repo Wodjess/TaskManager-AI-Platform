@@ -17,8 +17,8 @@ interface AuthContextType {
   session: AuthSession | null;
   loading: boolean;
   isSessionStable: boolean;
-  signUp: (userId: string) => Promise<{ error: any } | { error: null }>;
-  signIn: (userId: string) => Promise<{ error: any } | { error: null }>;
+  signUp: (userId: string, password: string) => Promise<{ error: any } | { error: null }>;
+  signIn: (userId: string, password: string) => Promise<{ error: any } | { error: null }>;
   signOut: () => Promise<void>;
 }
 
@@ -118,19 +118,69 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => clearInterval(interval);
   }, [session?.expires_at, toast]);
 
-  const signUp = useCallback(async (_userId: string) => {
-    toast({
-      variant: 'destructive',
-      title: 'Регистрация недоступна',
-      description: 'Создание аккаунтов недоступно в текущей версии.',
-    });
+  const resolveAuthErrorMessage = useCallback((error: unknown) => {
+    if (error instanceof ApiError) {
+      const details = error.details;
+      if (typeof details === 'string' && details.trim().length > 0) {
+        return details;
+      }
+      if (details && typeof details === 'object') {
+        if ('detail' in details) {
+          const detail = (details as { detail?: unknown }).detail;
+          if (typeof detail === 'string' && detail.trim().length > 0) {
+            return detail;
+          }
+          if (Array.isArray(detail) && detail.length > 0) {
+            const firstError = detail[0];
+            if (firstError && typeof firstError === 'object' && 'msg' in firstError) {
+              const message = (firstError as { msg?: unknown }).msg;
+              if (typeof message === 'string' && message.trim().length > 0) {
+                return message;
+              }
+            }
+          }
+        }
+        if ('error' in details) {
+          const errorDetail = (details as { error?: { message?: unknown } }).error;
+          if (errorDetail && typeof errorDetail.message === 'string' && errorDetail.message.trim().length > 0) {
+            return errorDetail.message;
+          }
+        }
+      }
+      return error.message;
+    }
+    if (error instanceof Error) {
+      return error.message;
+    }
+    return 'Неизвестная ошибка';
+  }, []);
 
-    return { error: { message: 'Registration disabled' } };
-  }, [toast]);
-
-  const signIn = useCallback(async (userId: string) => {
+  const signUp = useCallback(async (userId: string, password: string) => {
     try {
-      const data = await apiPost<AuthSession>('/auth/login', { user_id: userId });
+      const data = await apiPost<AuthSession>('/auth/login', { user_id: userId, password });
+      applySession(data);
+      setIsSessionStable(true);
+
+      toast({
+        title: 'Регистрация выполнена',
+        description: 'Добро пожаловать!',
+      });
+
+      return { error: null };
+    } catch (error) {
+      const errorMessage = resolveAuthErrorMessage(error);
+      toast({
+        variant: 'destructive',
+        title: 'Ошибка регистрации',
+        description: errorMessage,
+      });
+      return { error: { message: errorMessage } };
+    }
+  }, [applySession, resolveAuthErrorMessage, toast]);
+
+  const signIn = useCallback(async (userId: string, password: string) => {
+    try {
+      const data = await apiPost<AuthSession>('/auth/login', { user_id: userId, password });
       applySession(data);
       setIsSessionStable(true);
 
@@ -141,7 +191,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
       return { error: null };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
+      const errorMessage = resolveAuthErrorMessage(error);
       toast({
         variant: 'destructive',
         title: 'Ошибка входа',
@@ -149,7 +199,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       });
       return { error: { message: errorMessage } };
     }
-  }, [applySession, toast]);
+  }, [applySession, resolveAuthErrorMessage, toast]);
 
   const signOut = useCallback(async () => {
     try {
