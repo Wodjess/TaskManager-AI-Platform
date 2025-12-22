@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { supabase } from '@/integrations/supabase/client';
 const Auth = () => {
   const {
     user,
+    loading,
     signIn,
     signUp
   } = useAuth();
@@ -20,16 +21,14 @@ const Auth = () => {
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
 
-  // Очистка старых сессий при загрузке страницы
-  useEffect(() => {
-    const cleanupOldSession = async () => {
-      await supabase.auth.signOut();
-    };
-    
-    if (!user) {
-      cleanupOldSession();
-    }
-  }, []);
+  // Ждём пока AuthContext загрузит сессию
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
 
   // Redirect if already authenticated
   if (user) {
