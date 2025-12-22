@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { apiPost } from "@/lib/apiClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -158,17 +159,11 @@ export function AutoTimeTab() {
     setRunning(true);
     setResults([]);
     try {
-      const {
-        data,
-        error
-      } = await supabase.functions.invoke("estimate-commit-hours", {
-        body: {
-          date: selectedDate,
-          force,
-          workspaceId: currentWorkspaceId
-        }
+      const data = await apiPost<{ results?: EstimationResult[] }>('/estimate-commit-hours', {
+        date: selectedDate,
+        force,
+        workspaceId: currentWorkspaceId,
       });
-      if (error) throw error;
       if (data.results) {
         setResults(data.results);
       }
