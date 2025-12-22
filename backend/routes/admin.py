@@ -5,7 +5,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from backend.services.admin import DeleteUserService, IncrementSafetyScoresService
-from backend.services.change_user_password import ChangeUserPasswordService, ServiceError
+from backend.services.change_user_password import ChangeUserPasswordService
+from backend.services.errors import ServiceError
 
 router = APIRouter(tags=["admin"])
 
