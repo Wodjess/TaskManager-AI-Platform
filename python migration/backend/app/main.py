@@ -7,6 +7,7 @@ from app.core.auth import AuthContextMiddleware
 from app.routers import (
     admin,
     ai_estimations,
+    auth,
     documentation,
     git,
     knowledge,
@@ -29,6 +30,7 @@ def create_app() -> FastAPI:
     app.add_middleware(AuthContextMiddleware)
 
     app.include_router(admin.router)
+    app.include_router(auth.router)
     app.include_router(git.router)
     app.include_router(documentation.router)
     app.include_router(verification.router)
