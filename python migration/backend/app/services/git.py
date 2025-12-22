@@ -74,6 +74,15 @@ def determine_git_provider() -> Optional[GitProvider]:
     return None
 
 
+def require_git_provider() -> GitProvider:
+    provider = determine_git_provider()
+    if not provider:
+        raise RuntimeError(
+            "Git provider credentials are not configured. Set GITLAB_TOKEN and GITLAB_URL or GITHUB_TOKEN."
+        )
+    return provider
+
+
 async def _fetch_json(url: str, headers: dict) -> list | dict:
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.get(url, headers=headers)
@@ -82,9 +91,7 @@ async def _fetch_json(url: str, headers: dict) -> list | dict:
 
 
 async def list_repos() -> List[Repo]:
-    provider = determine_git_provider()
-    if not provider:
-        return []
+    provider = require_git_provider()
     if provider.type == "gitlab":
         data = await _fetch_json(
             f"{provider.base_url}/api/v4/projects?min_access_level=10&per_page=100&order_by=last_activity_at",
@@ -103,9 +110,7 @@ async def list_repos() -> List[Repo]:
 
 
 async def list_branches(repo: str) -> List[Branch]:
-    provider = determine_git_provider()
-    if not provider:
-        return []
+    provider = require_git_provider()
     if provider.type == "gitlab":
         encoded_repo = quote(repo, safe="")
         data = await _fetch_json(
@@ -125,9 +130,7 @@ async def list_branches(repo: str) -> List[Branch]:
 
 
 async def list_commits(repo: str, branch: Optional[str] = None, author: Optional[str] = None) -> List[Commit]:
-    provider = determine_git_provider()
-    if not provider:
-        return []
+    provider = require_git_provider()
     if provider.type == "gitlab":
         encoded_repo = quote(repo, safe="")
         ref = branch or "main"
@@ -185,6 +188,23 @@ async def _fetch_commit_diff(provider: GitProvider, repo: str, commit_sha: str) 
     return data.get("files", [])
 
 
+async def _fetch_commit_metadata(provider: GitProvider, repo: str, commit_sha: str) -> dict:
+    if provider.type == "gitlab":
+        encoded_repo = quote(repo, safe="")
+        return await _fetch_json(
+            f"{provider.base_url}/api/v4/projects/{encoded_repo}/repository/commits/{commit_sha}",
+            {"PRIVATE-TOKEN": provider.token},
+        )
+    return await _fetch_json(
+        f"{provider.base_url}/repos/{repo}/commits/{commit_sha}",
+        {
+            "Authorization": f"Bearer {provider.token}",
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "Task-Manager",
+        },
+    )
+
+
 async def _fetch_file_content(provider: GitProvider, repo: str, file_path: str, ref: str) -> Optional[str]:
     if provider.type == "gitlab":
         encoded_repo = quote(repo, safe="")
@@ -224,22 +244,9 @@ async def _fetch_file_content(provider: GitProvider, repo: str, file_path: str, 
 
 
 async def get_commit_files(repo: str, commit_sha: str, branch: Optional[str]) -> CommitFilesResponse:
-    provider = determine_git_provider()
-    if not provider:
-        return CommitFilesResponse(
-            files=[],
-            commit=CommitInfo(
-                sha=commit_sha,
-                message="",
-                author="",
-                date="",
-                url="",
-                branch=branch or "unknown",
-            ),
-            buildScript=None,
-            provider="unknown",
-        )
+    provider = require_git_provider()
     diffs = await _fetch_commit_diff(provider, repo, commit_sha)
+    metadata = await _fetch_commit_metadata(provider, repo, commit_sha)
     files: List[CommitFile] = []
     for diff in diffs:
         if provider.type == "gitlab":
@@ -266,12 +273,22 @@ async def get_commit_files(repo: str, commit_sha: str, branch: Optional[str]) ->
                 patch=patch,
             )
         )
+    if provider.type == "gitlab":
+        message = metadata.get("message", "")
+        author = metadata.get("author_name", "")
+        date = metadata.get("authored_date", "")
+        url = metadata.get("web_url", "")
+    else:
+        message = metadata.get("commit", {}).get("message", "")
+        author = metadata.get("commit", {}).get("author", {}).get("name", "")
+        date = metadata.get("commit", {}).get("author", {}).get("date", "")
+        url = metadata.get("html_url", "")
     commit_info = CommitInfo(
         sha=commit_sha,
-        message="",
-        author="",
-        date="",
-        url="",
+        message=message,
+        author=author,
+        date=date,
+        url=url,
         branch=branch or "unknown",
     )
     return CommitFilesResponse(files=files, commit=commit_info, buildScript=None, provider=provider.type)
