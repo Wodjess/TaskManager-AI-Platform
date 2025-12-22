@@ -6,7 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/lib/apiClient';
+import { apiPost } from '@/api/client';
 import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
 import { format } from 'date-fns';
 
