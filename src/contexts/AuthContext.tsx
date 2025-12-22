@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
 import { useToast } from '@/hooks/use-toast';
-import { apiGet, apiPost, ApiError } from '@/lib/apiClient';
+import { apiGet, apiPost, ApiError } from '@/api/client';
 
 export interface AuthUser {
   id: string;

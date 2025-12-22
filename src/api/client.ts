@@ -1,8 +1,11 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL as string | undefined;
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL) as string | undefined;
 
 if (!API_BASE_URL) {
   // eslint-disable-next-line no-console
-  console.warn('[apiClient] VITE_API_URL is not set; requests may fail.');
+  console.warn(
+    '[apiClient] VITE_API_BASE_URL (or legacy VITE_API_URL) is not set; requests may fail.',
+  );
 }
 
 const buildUrl = (path: string) => {
