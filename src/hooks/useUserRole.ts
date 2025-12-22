@@ -1,15 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { User } from '@supabase/supabase-js';
-import { useAuth } from '@/hooks/useAuth';
+import { useAuth, AuthUser } from '@/contexts/AuthContext';
 
 type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace_user' | null;
 
-export const useUserRole = (user: User | null) => {
+export const useUserRole = (user: AuthUser | null) => {
   const { isSessionStable } = useAuth();
   const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
-  
+
   // Cache to prevent re-fetching for the same user
   const cachedUserIdRef = useRef<string | null>(null);
   const cachedRoleRef = useRef<AppRole>(null);

@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
+import { apiPost } from '@/lib/apiClient';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
@@ -518,15 +519,11 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
         description: `Оцениваем задачу "${task.title}"...`,
       });
 
-      const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
-        body: {
-          title: task.title,
-          description: task.description,
-          taskId: task.id
-        }
+      const data = await apiPost<{ hours: number }>('/estimate-task-hours', {
+        title: task.title,
+        description: task.description,
+        taskId: task.id,
       });
-
-      if (error) throw error;
 
       // Update task in database
       const { error: updateError } = await supabase
@@ -595,15 +592,11 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
       setEstimationProgress({ current: i + 1, total: tasksToEstimate.length });
       
       try {
-        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
-          body: {
-            title: task.title,
-            description: task.description,
-            taskId: task.id
-          }
+        const data = await apiPost<{ hours: number }>('/estimate-task-hours', {
+          title: task.title,
+          description: task.description,
+          taskId: task.id,
         });
-
-        if (error) throw error;
 
         // Update task in database
         await supabase
@@ -885,15 +878,10 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
     setChatLoading(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke('tasks-knowledge-chat', {
-        body: {
-          question: chatInput,
-          chatHistory: chatMessages
-        }
+      const data = await apiPost<{ answer: string }>('/tasks-knowledge-chat', {
+        question: chatInput,
+        chatHistory: chatMessages,
       });
-
-      if (error) throw error;
-
       const assistantMessage = { 
         role: 'assistant' as const, 
         content: data.answer 
