@@ -5,11 +5,15 @@ SELECT cron.schedule(
   '0 23 * * *',
   $$
   SELECT net.http_post(
-    url := 'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/estimate-commit-hours',
-    headers := jsonb_build_object(
+    url := COALESCE(current_setting('app.backend_url', true), 'http://localhost:8000') || '/estimate-commit-hours',
+    headers := jsonb_strip_nulls(jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpscWtlYWdnYWJmdXF6c2thZHRvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTYxMTQxOTgsImV4cCI6MjA3MTY5MDE5OH0.6IYu4aythlXVM_MLyG9TbdD8oSiSm2PuwJkI4y-i2TA'
-    ),
+      'Authorization', CASE
+        WHEN current_setting('app.backend_auth_token', true) IS NULL
+          OR current_setting('app.backend_auth_token', true) = '' THEN NULL
+        ELSE 'Bearer ' || current_setting('app.backend_auth_token', true)
+      END
+    )),
     body := jsonb_build_object('date', CURRENT_DATE::text)
   ) AS request_id;
   $$
