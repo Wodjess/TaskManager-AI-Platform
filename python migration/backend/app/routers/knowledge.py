@@ -22,6 +22,5 @@ class TasksKnowledgeChatRequest(BaseModel):
 @router.post("/tasks-knowledge-chat")
 async def tasks_knowledge_chat(payload: TasksKnowledgeChatRequest, token: str | None = Depends(get_auth_token)):
     _ = token
-    _ = payload
-    answer = llm_service.answer_tasks_knowledge()
+    answer = await llm_service.answer_tasks_knowledge(payload.question, payload.chatHistory)
     return {"answer": answer}
