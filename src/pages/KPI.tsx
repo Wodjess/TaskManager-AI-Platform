@@ -220,31 +220,18 @@ const KPI = () => {
     }
   }, [isSessionStable, user, isAdmin, loading, tasks.length, retryCount]);
 
-  // Subscribe to task updates
+  // Poll task updates
   useEffect(() => {
-    if (!user || isAdmin) return;
+    if (!user || isAdmin || !profile || !isSessionStable) return;
 
-    const channel = supabase
-      .channel('kpi-task-updates')
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'tasks',
-          filter: `assigned_to=eq.${user.id}`
-        },
-        () => {
-          // Refetch stats when any task is updated
-          fetchTaskStats();
-        }
-      )
-      .subscribe();
+    const intervalId = window.setInterval(() => {
+      fetchTaskStats();
+    }, 45000);
 
     return () => {
-      supabase.removeChannel(channel);
+      window.clearInterval(intervalId);
     };
-  }, [user, isAdmin, profile, hoursMultiplier]);
+  }, [user, isAdmin, profile, hoursMultiplier, isSessionStable]);
 
   // Authentication redirect check
   if (!authLoading && !user) {
