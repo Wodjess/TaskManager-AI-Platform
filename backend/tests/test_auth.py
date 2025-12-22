@@ -1,23 +1,22 @@
+import importlib
 import os
-import tempfile
 import unittest
 
 import httpx
 
-from backend.main import app
-
 
 class AuthFlowTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        self.temp_dir = tempfile.TemporaryDirectory()
-        os.environ["AUTH_DB_PATH"] = os.path.join(self.temp_dir.name, "auth_sessions.db")
-        os.environ["USERS_DB_PATH"] = os.path.join(self.temp_dir.name, "users.db")
-        transport = httpx.ASGITransport(app=app)
+        os.environ.setdefault(
+            "DATABASE_URL",
+            "postgresql+asyncpg://postgres:postgres@localhost:5432/taskmanager_test",
+        )
+        app_module = importlib.import_module("backend.main")
+        transport = httpx.ASGITransport(app=app_module.app)
         self.client = httpx.AsyncClient(transport=transport, base_url="http://test")
 
     async def asyncTearDown(self) -> None:
         await self.client.aclose()
-        self.temp_dir.cleanup()
 
     async def test_register_and_login_success(self) -> None:
         payload = {"user_id": "alice", "password": "password123"}

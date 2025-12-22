@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import bcrypt
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from backend.db import auth_sessions
+from backend.db.session import get_session
 from backend.config import settings
 
 SESSION_TTL_SECONDS = settings.auth_session_ttl_seconds
@@ -58,22 +59,25 @@ def get_auth_token(request: Request) -> Optional[str]:
     return getattr(request.state, "auth_token", None)
 
 
-def get_current_session(request: Request) -> auth_sessions.AuthSession:
+async def get_current_session(
+    request: Request,
+    db=Depends(get_session),
+) -> auth_sessions.AuthSession:
     session_token = getattr(request.state, "session_token", None) or get_auth_token(request)
     if not session_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing session")
-    auth_sessions.delete_expired_sessions()
-    session = auth_sessions.get_session(session_token)
+    await auth_sessions.delete_expired_sessions(db)
+    session = await auth_sessions.get_session(db, session_token)
     if not session:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
     if session.expires_at <= _utc_now():
-        auth_sessions.delete_session(session_token)
+        await auth_sessions.delete_session(db, session_token)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
     return session
 
 
-def get_current_user(request: Request) -> dict[str, str]:
-    session = get_current_session(request)
+async def get_current_user(request: Request) -> dict[str, str]:
+    session = await get_current_session(request)
     return {"user_id": session.user_id, "session_id": session.token}
 
 
