@@ -7,6 +7,7 @@ from backend.routes import (
     admin,
     ai_estimations,
     auth,
+    db_proxy,
     documentation,
     git,
     knowledge,
@@ -35,6 +36,7 @@ app.include_router(ai_estimations.router)
 app.include_router(summaries.router)
 app.include_router(schedulers.router)
 app.include_router(knowledge.router)
+app.include_router(db_proxy.router)
 
 
 @app.get("/health")
