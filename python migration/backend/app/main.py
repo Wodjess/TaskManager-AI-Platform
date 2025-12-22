@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
@@ -30,6 +34,25 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(AuthContextMiddleware)
+
+    @app.exception_handler(HTTPException)
+    async def db_proxy_http_exception_handler(request: Request, exc: HTTPException):
+        if request.url.path.startswith("/db"):
+            detail = exc.detail if isinstance(exc.detail, str) else "Request failed"
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"data": None, "error": detail, "count": None},
+            )
+        return await http_exception_handler(request, exc)
+
+    @app.exception_handler(RequestValidationError)
+    async def db_proxy_validation_exception_handler(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/db"):
+            return JSONResponse(
+                status_code=422,
+                content={"data": None, "error": "Invalid request payload", "count": None, "detail": exc.errors()},
+            )
+        return await request_validation_exception_handler(request, exc)
 
     app.include_router(admin.router)
     app.include_router(auth.router)
