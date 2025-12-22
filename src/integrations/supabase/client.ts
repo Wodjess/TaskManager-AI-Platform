@@ -26,9 +26,17 @@ const fetchJson = async <T>(path: string, body: any): Promise<DbResponse<T>> => 
     credentials: 'include',
     body: JSON.stringify(body),
   });
-  const data = await response.json();
+  let data: any = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
   if (!response.ok) {
-    return { data: null as T, error: data.detail || 'Request failed' };
+    if (response.status === 401) {
+      return { data: null as T, error: 'Unauthorized' };
+    }
+    return { data: null as T, error: data?.detail || 'Request failed' };
   }
   return data;
 };
