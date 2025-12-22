@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -63,6 +64,114 @@ def _parse_columns(columns: Optional[str]) -> List[str]:
     for col in parsed:
         _validate_identifier(col, "column")
     return parsed
+
+
+def _split_select_items(columns: str) -> List[str]:
+    items: List[str] = []
+    buffer: List[str] = []
+    depth = 0
+    for char in columns:
+        if char == "," and depth == 0:
+            item = "".join(buffer).strip()
+            if item:
+                items.append(item)
+            buffer = []
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid select syntax: unbalanced parentheses.",
+                )
+        buffer.append(char)
+    if depth != 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid select syntax: unbalanced parentheses.",
+        )
+    item = "".join(buffer).strip()
+    if item:
+        items.append(item)
+    return items
+
+
+@dataclass(frozen=True)
+class NestedSelect:
+    table: str
+    columns: List[str]
+
+
+def _parse_select_columns(columns: Optional[str]) -> Tuple[List[str], List[NestedSelect]]:
+    if not columns or columns.strip() == "*":
+        return [], []
+    items = _split_select_items(columns)
+    base_columns: List[str] = []
+    nested: List[NestedSelect] = []
+    saw_star = False
+    for item in items:
+        if "(" in item:
+            table_name, _, remainder = item.partition("(")
+            if not remainder.endswith(")"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid nested select syntax.",
+                )
+            table_name = table_name.strip()
+            if not table_name:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid nested select syntax.",
+                )
+            _validate_identifier(table_name, "table")
+            columns_part = remainder[:-1]
+            nested_columns = [col.strip() for col in columns_part.split(",") if col.strip()]
+            if not nested_columns:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Nested select requires columns.",
+                )
+            for col in nested_columns:
+                _validate_identifier(col, "column")
+            nested.append(NestedSelect(table=table_name, columns=nested_columns))
+            continue
+        item = item.strip()
+        if item == "*":
+            if base_columns or saw_star:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Wildcard select cannot be combined with explicit columns.",
+                )
+            saw_star = True
+            continue
+        if saw_star:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Wildcard select cannot be combined with explicit columns.",
+            )
+        _validate_identifier(item, "column")
+        base_columns.append(item)
+    if saw_star:
+        base_columns = []
+    return base_columns, nested
+
+
+def _apply_nested_rows(rows: List[Dict[str, Any]], nested: NestedSelect) -> List[Dict[str, Any]]:
+    nested_prefix = f"{nested.table}__"
+    processed: List[Dict[str, Any]] = []
+    for row in rows:
+        nested_payload: Dict[str, Any] = {}
+        has_value = False
+        for col in nested.columns:
+            value = row.pop(f"{nested_prefix}{col}", None)
+            nested_payload[col] = value
+            if value is not None:
+                has_value = True
+        row[nested.table] = nested_payload if has_value else None
+        processed.append(row)
+    return processed
 
 
 class Filter(BaseModel):
@@ -138,12 +247,43 @@ async def select_rows(
 ) -> Dict[str, Any]:
     table = _get_table(payload.table)
     filters_clause = _build_filters(table, payload.filters)
-    columns = _parse_columns(payload.columns)
+    columns, nested = _parse_select_columns(payload.columns)
 
-    if columns:
-        stmt = select(*(table.c[col] for col in columns))
+    nested_select = None
+    if nested:
+        if len(nested) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Only one nested select is supported.",
+            )
+        nested_select = nested[0]
+        if payload.table != "workspace_members" or nested_select.table != "workspaces":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Nested select is only supported for workspace_members -> workspaces.",
+            )
+        nested_table = _get_table(nested_select.table)
+        if "workspace_id" not in table.c or "id" not in nested_table.c:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Nested select requires workspace_id and id columns.",
+            )
+        select_columns = []
+        if columns:
+            select_columns.extend(table.c[col] for col in columns)
+        else:
+            select_columns.append(table)
+        select_columns.extend(
+            nested_table.c[col].label(f"{nested_select.table}__{col}") for col in nested_select.columns
+        )
+        stmt = select(*select_columns).select_from(
+            table.outerjoin(nested_table, table.c.workspace_id == nested_table.c.id)
+        )
     else:
-        stmt = select(table)
+        if columns:
+            stmt = select(*(table.c[col] for col in columns))
+        else:
+            stmt = select(table)
 
     if filters_clause is not None:
         stmt = stmt.where(filters_clause)
@@ -173,6 +313,8 @@ async def select_rows(
 
     result = await db.execute(stmt)
     rows = _rows_to_dicts(result.fetchall())
+    if nested_select:
+        rows = _apply_nested_rows(rows, nested_select)
 
     if payload.single == "single" and not rows:
         return {"data": None, "error": "No rows returned", "count": count_value}
