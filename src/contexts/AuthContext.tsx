@@ -1,89 +1,78 @@
 import { createContext, useContext, useState, useEffect, useRef, ReactNode, useCallback } from 'react';
-import { User, Session } from '@supabase/supabase-js';
-import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
+import { apiGet, apiPost, ApiError } from '@/lib/apiClient';
+
+export interface AuthUser {
+  id: string;
+}
+
+export interface AuthSession {
+  user_id: string;
+  session_id: string;
+  expires_at: string;
+}
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: AuthUser | null;
+  session: AuthSession | null;
   loading: boolean;
   isSessionStable: boolean;
-  signUp: (email: string, password: string, username: string, fullName: string) => Promise<{ error: any } | { error: null }>;
-  signIn: (email: string, password: string) => Promise<{ error: any } | { error: null }>;
+  signUp: (userId: string) => Promise<{ error: any } | { error: null }>;
+  signIn: (userId: string) => Promise<{ error: any } | { error: null }>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
   const [loading, setLoading] = useState(true);
   const [isSessionStable, setIsSessionStable] = useState(false);
   const { toast } = useToast();
 
   // Refs для предотвращения race conditions
-  const hasReceivedAuthEventRef = useRef(false);
+  const hasResolvedSessionRef = useRef(false);
   const isMountedRef = useRef(true);
+
+  const applySession = useCallback((nextSession: AuthSession | null) => {
+    setSession(nextSession);
+    setUser(nextSession ? { id: nextSession.user_id } : null);
+  }, []);
+
+  const fetchSession = useCallback(async () => {
+    try {
+      const data = await apiGet<AuthSession>('/auth/me');
+      if (isMountedRef.current) {
+        applySession(data);
+        setIsSessionStable(true);
+      }
+    } catch (error) {
+      if (isMountedRef.current) {
+        applySession(null);
+        setIsSessionStable(true);
+      }
+      if (error instanceof ApiError && error.status !== 401) {
+        console.error('[AuthProvider] getSession error:', error);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setLoading(false);
+        hasResolvedSessionRef.current = true;
+      }
+    }
+  }, [applySession]);
 
   useEffect(() => {
     isMountedRef.current = true;
-    hasReceivedAuthEventRef.current = false;
-    
-    console.log('[AuthProvider] Setting up auth listener (autoRefreshToken: false)');
-    
-    // Единственный listener для всего приложения
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, currentSession) => {
-        console.log('[AuthProvider] Auth state change:', event, !!currentSession);
-        
-        // INITIAL_SESSION - сессия загружена при старте
-        if (event === 'INITIAL_SESSION') {
-          console.log('[AuthProvider] INITIAL_SESSION received');
-          if (isMountedRef.current) {
-            setIsSessionStable(true);
-          }
-        }
-        
-        // SIGNED_IN - пользователь вошёл
-        if (event === 'SIGNED_IN') {
-          console.log('[AuthProvider] SIGNED_IN received');
-          if (isMountedRef.current) {
-            setIsSessionStable(true);
-          }
-        }
-        
-        hasReceivedAuthEventRef.current = true;
-        
-        if (isMountedRef.current) {
-          setSession(currentSession);
-          setUser(currentSession?.user ?? null);
-          setLoading(false);
-        }
-      }
-    );
-
-    // Проверяем существующую сессию
-    supabase.auth.getSession().then(({ data: { session: existingSession }, error }) => {
-      if (error) {
-        console.error('[AuthProvider] getSession error:', error);
-      }
-      console.log('[AuthProvider] getSession result:', !!existingSession);
-      
-      if (isMountedRef.current && !hasReceivedAuthEventRef.current) {
-        setSession(existingSession);
-        setUser(existingSession?.user ?? null);
-        setLoading(false);
-        setIsSessionStable(true);
-      }
-    });
+    if (!hasResolvedSessionRef.current) {
+      fetchSession();
+    }
 
     return () => {
-      console.log('[AuthProvider] Cleaning up auth listener');
       isMountedRef.current = false;
-      subscription.unsubscribe();
     };
-  }, []);
+  }, [fetchSession]);
 
   // Проверка истечения сессии каждые 5 минут
   useEffect(() => {
@@ -91,30 +80,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const checkSessionExpiry = () => {
       if (!session?.expires_at) return;
-      
-      const expiresAt = session.expires_at * 1000; // в миллисекунды
+
+      const expiresAt = new Date(session.expires_at).getTime();
       const now = Date.now();
       const msUntilExpiry = expiresAt - now;
       const hoursUntilExpiry = msUntilExpiry / (1000 * 60 * 60);
-      
+
       console.log('[AuthProvider] Session expires in:', hoursUntilExpiry.toFixed(2), 'hours');
-      
+
       // Предупреждение за 1 час до истечения
       if (hoursUntilExpiry <= 1 && hoursUntilExpiry > 0) {
         toast({
-          title: "Сессия скоро истечёт",
-          description: "Рекомендуем перелогиниться для продолжения работы",
+          title: 'Сессия скоро истечёт',
+          description: 'Рекомендуем перелогиниться для продолжения работы',
           duration: 10000,
         });
       }
-      
+
       // Сессия истекла - разлогиниваем
       if (hoursUntilExpiry <= 0) {
         console.log('[AuthProvider] Session expired, signing out');
         toast({
-          variant: "destructive",
-          title: "Сессия истекла",
-          description: "Пожалуйста, войдите снова",
+          variant: 'destructive',
+          title: 'Сессия истекла',
+          description: 'Пожалуйста, войдите снова',
         });
         signOut();
       }
@@ -122,117 +111,58 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     // Проверяем сразу при монтировании
     checkSessionExpiry();
-    
+
     // Затем каждые 5 минут
     const interval = setInterval(checkSessionExpiry, 5 * 60 * 1000);
-    
+
     return () => clearInterval(interval);
   }, [session?.expires_at, toast]);
 
-  const signUp = useCallback(async (email: string, password: string, username: string, fullName: string) => {
-    try {
-      const redirectUrl = `${window.location.origin}/`;
-      
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: redirectUrl,
-          data: {
-            username,
-            full_name: fullName,
-          }
-        }
-      });
+  const signUp = useCallback(async (_userId: string) => {
+    toast({
+      variant: 'destructive',
+      title: 'Регистрация недоступна',
+      description: 'Создание аккаунтов недоступно в текущей версии.',
+    });
 
-      if (error) {
-        toast({
-          variant: "destructive",
-          title: "Ошибка регистрации",
-          description: error.message,
-        });
-        return { error };
-      }
+    return { error: { message: 'Registration disabled' } };
+  }, [toast]);
+
+  const signIn = useCallback(async (userId: string) => {
+    try {
+      const data = await apiPost<AuthSession>('/auth/login', { user_id: userId });
+      applySession(data);
+      setIsSessionStable(true);
 
       toast({
-        title: "Регистрация успешна",
-        description: "Проверьте email для подтверждения аккаунта",
+        title: 'Вход выполнен',
+        description: 'Добро пожаловать!',
       });
 
       return { error: null };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
       toast({
-        variant: "destructive",
-        title: "Ошибка",
+        variant: 'destructive',
+        title: 'Ошибка входа',
         description: errorMessage,
       });
       return { error: { message: errorMessage } };
     }
-  }, [toast]);
-
-  const signIn = useCallback(async (email: string, password: string) => {
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (error) {
-        const isEmailNotConfirmed = error.message.includes('Email not confirmed');
-        toast({
-          variant: "destructive",
-          title: "Ошибка входа",
-          description: isEmailNotConfirmed 
-            ? "Пожалуйста, подтвердите ваш email перед входом. Проверьте почту."
-            : error.message,
-        });
-        return { error };
-      }
-
-      toast({
-        title: "Вход выполнен",
-        description: "Добро пожаловать!",
-      });
-
-      return { error: null };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
-      toast({
-        variant: "destructive",
-        title: "Ошибка",
-        description: errorMessage,
-      });
-      return { error: { message: errorMessage } };
-    }
-  }, [toast]);
+  }, [applySession, toast]);
 
   const signOut = useCallback(async () => {
     try {
-      // Очищаем состояние локально сразу
-      setUser(null);
-      setSession(null);
-      
-      // Очищаем localStorage принудительно
-      localStorage.removeItem('sb-jlqkeaggabfuqzskadto-auth-token');
-      
-      // Вызываем signOut в Supabase
-      await supabase.auth.signOut();
-      
-      toast({
-        title: "Выход выполнен",
-        description: "До свидания!",
-      });
+      await apiPost('/auth/logout');
     } catch (error) {
       console.error('Sign out error:', error);
-      // Даже при ошибке очищаем состояние
+    } finally {
       setUser(null);
       setSession(null);
-      localStorage.clear();
-      
+
       toast({
-        title: "Выход выполнен",
-        description: "До свидания!",
+        title: 'Выход выполнен',
+        description: 'До свидания!',
       });
     }
   }, [toast]);

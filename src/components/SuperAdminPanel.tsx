@@ -11,7 +11,9 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { supabase } from '@/integrations/supabase/client';
+import { apiPost } from '@/lib/apiClient';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/hooks/useAuth';
 import { Plus, Building2, Users, Key, Mail, Trash2, Edit, Shield, Settings, Loader2 } from 'lucide-react';
 
 interface Workspace {
@@ -87,6 +89,7 @@ const SuperAdminPanel = () => {
   const [newSecretValue, setNewSecretValue] = useState('');
 
   const { toast } = useToast();
+  const { user } = useAuth();
 
   useEffect(() => {
     fetchWorkspaces();
@@ -212,7 +215,6 @@ const SuperAdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
       const { error } = await supabase
@@ -251,7 +253,6 @@ const SuperAdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
 
       // Check if user can be invited (not already invited or registered anywhere)
@@ -404,16 +405,7 @@ const SuperAdminPanel = () => {
     setIsDeleting(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Not authenticated');
-
-      const response = await supabase.functions.invoke('delete-user', {
-        body: { userId: deleteUserDialog.userId },
-      });
-
-      if (response.error) {
-        throw new Error(response.error.message || 'Failed to delete user');
-      }
+      await apiPost('/delete-user', { userId: deleteUserDialog.userId });
 
       toast({
         title: "Пользователь удален",
