@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, List, Optional
 
@@ -8,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import MetaData, Table, and_, delete, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import get_current_session
 from app.db.session import engine, get_session
 
 router = APIRouter(prefix="/db", tags=["db"])
@@ -15,6 +17,24 @@ router = APIRouter(prefix="/db", tags=["db"])
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _metadata = MetaData()
 _table_cache: Dict[str, Table] = {}
+_allowed_tables: Optional[set[str]] = None
+
+
+def _get_allowed_tables() -> Optional[set[str]]:
+    global _allowed_tables
+    if _allowed_tables is None:
+        value = os.getenv("DB_PROXY_ALLOWED_TABLES", "").strip()
+        if not value:
+            _allowed_tables = set()
+        else:
+            _allowed_tables = {item.strip() for item in value.split(",") if item.strip()}
+    return _allowed_tables or None
+
+
+def _ensure_table_allowed(name: str) -> None:
+    allowed = _get_allowed_tables()
+    if allowed is not None and name not in allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Table is not allowed")
 
 
 def _validate_identifier(value: str, label: str) -> None:
@@ -26,6 +46,7 @@ def _validate_identifier(value: str, label: str) -> None:
 
 def _get_table(name: str) -> Table:
     _validate_identifier(name, "table")
+    _ensure_table_allowed(name)
     if name in _table_cache:
         return _table_cache[name]
     table = Table(name, _metadata, autoload_with=engine.sync_engine)
@@ -110,7 +131,11 @@ def _rows_to_dicts(rows) -> List[Dict[str, Any]]:
 
 
 @router.post("/select")
-async def select_rows(payload: SelectRequest, db: AsyncSession = Depends(get_session)) -> Dict[str, Any]:
+async def select_rows(
+    payload: SelectRequest,
+    db: AsyncSession = Depends(get_session),
+    _session=Depends(get_current_session),
+) -> Dict[str, Any]:
     table = _get_table(payload.table)
     filters_clause = _build_filters(table, payload.filters)
     columns = _parse_columns(payload.columns)
@@ -158,7 +183,11 @@ async def select_rows(payload: SelectRequest, db: AsyncSession = Depends(get_ses
 
 
 @router.post("/insert")
-async def insert_rows(payload: InsertRequest, db: AsyncSession = Depends(get_session)) -> Dict[str, Any]:
+async def insert_rows(
+    payload: InsertRequest,
+    db: AsyncSession = Depends(get_session),
+    _session=Depends(get_current_session),
+) -> Dict[str, Any]:
     table = _get_table(payload.table)
     values = payload.values
     stmt = insert(table).values(values)
@@ -174,7 +203,11 @@ async def insert_rows(payload: InsertRequest, db: AsyncSession = Depends(get_ses
 
 
 @router.post("/update")
-async def update_rows(payload: UpdateRequest, db: AsyncSession = Depends(get_session)) -> Dict[str, Any]:
+async def update_rows(
+    payload: UpdateRequest,
+    db: AsyncSession = Depends(get_session),
+    _session=Depends(get_current_session),
+) -> Dict[str, Any]:
     table = _get_table(payload.table)
     filters_clause = _build_filters(table, payload.filters)
     if filters_clause is None:
@@ -192,7 +225,11 @@ async def update_rows(payload: UpdateRequest, db: AsyncSession = Depends(get_ses
 
 
 @router.post("/delete")
-async def delete_rows(payload: DeleteRequest, db: AsyncSession = Depends(get_session)) -> Dict[str, Any]:
+async def delete_rows(
+    payload: DeleteRequest,
+    db: AsyncSession = Depends(get_session),
+    _session=Depends(get_current_session),
+) -> Dict[str, Any]:
     table = _get_table(payload.table)
     filters_clause = _build_filters(table, payload.filters)
     if filters_clause is None:
@@ -211,7 +248,11 @@ async def delete_rows(payload: DeleteRequest, db: AsyncSession = Depends(get_ses
 
 
 @router.post("/rpc")
-async def rpc_call(payload: RpcRequest, db: AsyncSession = Depends(get_session)) -> Dict[str, Any]:
+async def rpc_call(
+    payload: RpcRequest,
+    db: AsyncSession = Depends(get_session),
+    _session=Depends(get_current_session),
+) -> Dict[str, Any]:
     _validate_identifier(payload.function, "function")
     placeholders = ", ".join([f":{key}" for key in payload.params.keys()])
     stmt = text(f"select * from {payload.function}({placeholders})")
