@@ -3,8 +3,17 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import settings
 from backend.core.auth import AuthContextMiddleware
-from backend.routes.auth import router as auth_router
-from backend.routes.change_user_password import router as change_user_password_router
+from backend.routes import (
+    admin,
+    ai_estimations,
+    auth,
+    documentation,
+    git,
+    knowledge,
+    schedulers,
+    summaries,
+    verification,
+)
 
 app = FastAPI(title="Task Manager Backend")
 
@@ -17,8 +26,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(auth_router)
-app.include_router(change_user_password_router)
+app.include_router(admin.router)
+app.include_router(auth.router)
+app.include_router(git.router)
+app.include_router(documentation.router)
+app.include_router(verification.router)
+app.include_router(ai_estimations.router)
+app.include_router(summaries.router)
+app.include_router(schedulers.router)
+app.include_router(knowledge.router)
 
 
 @app.get("/health")
