@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Loader2, Send, Trash2 } from "lucide-react";
-import { apiPost } from "@/lib/apiClient";
+import { apiPost } from "@/api/client";
 import { toast } from "sonner";
 
 interface ChatMessage {
