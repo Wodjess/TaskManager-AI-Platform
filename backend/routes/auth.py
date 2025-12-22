@@ -2,18 +2,34 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Response
+import sqlite3
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
-from backend.core.auth import COOKIE_NAME, SESSION_TTL_SECONDS, get_cookie_settings, get_current_session
-from backend.db import auth_sessions
+from backend.core.auth import (
+    COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    get_cookie_settings,
+    get_current_session,
+    hash_password,
+    validate_password,
+    verify_password,
+)
+from backend.db import auth_sessions, users
 from backend.schemas.common import MessageResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+class RegisterRequest(BaseModel):
+    user_id: str
+    password: str
+
+
 class LoginRequest(BaseModel):
     user_id: str
+    password: str
 
 
 class SessionResponse(BaseModel):
@@ -24,7 +40,37 @@ class SessionResponse(BaseModel):
 
 @router.post("/login", response_model=SessionResponse)
 async def login(payload: LoginRequest, response: Response) -> SessionResponse:
-    session = auth_sessions.create_session(payload.user_id, SESSION_TTL_SECONDS)
+    user_id = payload.user_id.strip()
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User ID is required")
+    user = users.get_user(user_id)
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    session = auth_sessions.create_session(user_id, SESSION_TTL_SECONDS)
+    cookie_settings = get_cookie_settings()
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=session.token,
+        max_age=SESSION_TTL_SECONDS,
+        expires=SESSION_TTL_SECONDS,
+        **cookie_settings,
+    )
+    return SessionResponse(user_id=session.user_id, session_id=session.token, expires_at=session.expires_at)
+
+
+@router.post("/register", response_model=SessionResponse, status_code=status.HTTP_201_CREATED)
+async def register(payload: RegisterRequest, response: Response) -> SessionResponse:
+    user_id = payload.user_id.strip()
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User ID is required")
+    validate_password(payload.password)
+    if users.get_user(user_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists")
+    try:
+        users.create_user(user_id, hash_password(payload.password))
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="User already exists") from exc
+    session = auth_sessions.create_session(user_id, SESSION_TTL_SECONDS)
     cookie_settings = get_cookie_settings()
     response.set_cookie(
         key=COOKIE_NAME,
