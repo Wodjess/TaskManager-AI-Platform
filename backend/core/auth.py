@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from backend import auth_sessions
+from backend.db import auth_sessions
 from backend.config import settings
 
 SESSION_TTL_SECONDS = settings.auth_session_ttl_seconds
