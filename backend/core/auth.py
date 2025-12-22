@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+import bcrypt
 from fastapi import HTTPException, Request, status
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -12,6 +13,7 @@ from backend.config import settings
 SESSION_TTL_SECONDS = settings.auth_session_ttl_seconds
 COOKIE_NAME = "session_id"
 COOKIE_ALIASES = ("session_id", "auth_token")
+MIN_PASSWORD_LENGTH = 8
 
 
 def _utc_now() -> datetime:
@@ -73,3 +75,23 @@ def get_current_session(request: Request) -> auth_sessions.AuthSession:
 def get_current_user(request: Request) -> dict[str, str]:
     session = get_current_session(request)
     return {"user_id": session.user_id, "session_id": session.token}
+
+
+def validate_password(password: str) -> None:
+    if not password or len(password.strip()) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters long",
+        )
+
+
+def hash_password(password: str) -> str:
+    hashed = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt())
+    return hashed.decode("utf-8")
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:
+        return False

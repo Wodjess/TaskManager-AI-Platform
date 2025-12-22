@@ -157,7 +157,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signUp = useCallback(async (userId: string, password: string) => {
     try {
-      const data = await apiPost<AuthSession>('/auth/login', { user_id: userId, password });
+      const data = await apiPost<AuthSession>('/auth/register', { user_id: userId, password });
       applySession(data);
       setIsSessionStable(true);
 
