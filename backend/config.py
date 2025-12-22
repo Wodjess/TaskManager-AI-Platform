@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     db_pool_recycle: int = 1800
     db_echo: bool = False
     supabase_url: str = ""
-    supabase_service_role_key: str = ""
+    supabase_jwt_secret: str = ""
     cron_secret: str | None = None
     frontend_origin: str = "http://localhost:8080"
     auth_cookie_domain: str | None = None
