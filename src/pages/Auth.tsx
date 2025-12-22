@@ -17,6 +17,7 @@ const Auth = () => {
   } = useAuth();
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   // Ждём пока AuthContext загрузит сессию
   if (loading) {
@@ -35,12 +36,15 @@ const Auth = () => {
   const handleSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
+    setAuthError(null);
     const formData = new FormData(e.currentTarget);
     const userId = formData.get('userId') as string;
+    const password = formData.get('password') as string;
 
-    const { error } = await signIn(userId);
+    const { error } = await signIn(userId, password);
 
     if (error) {
+      setAuthError(error.message ?? 'Неизвестная ошибка');
       setIsLoading(false);
     } else {
       // Явный редирект после успешного входа
@@ -51,11 +55,18 @@ const Auth = () => {
   const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
+    setAuthError(null);
     const formData = new FormData(e.currentTarget);
     const userId = formData.get('userId') as string;
+    const password = formData.get('password') as string;
 
-    await signUp(userId);
-    setIsLoading(false);
+    const { error } = await signUp(userId, password);
+    if (error) {
+      setAuthError(error.message ?? 'Неизвестная ошибка');
+      setIsLoading(false);
+    } else {
+      navigate('/');
+    }
   };
   return (
     <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
@@ -80,9 +91,22 @@ const Auth = () => {
                   <Label htmlFor="signin-userid">User ID</Label>
                   <Input id="signin-userid" name="userId" type="text" placeholder="user-123" required />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signin-password">Пароль</Label>
+                  <Input
+                    id="signin-password"
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                  />
+                </div>
                 <Button type="submit" className="w-full" disabled={isLoading}>
                   {isLoading ? 'Входим...' : 'Войти'}
                 </Button>
+                {authError ? (
+                  <p className="text-sm text-destructive">{authError}</p>
+                ) : null}
               </form>
             </TabsContent>
 
@@ -92,9 +116,22 @@ const Auth = () => {
                   <Label htmlFor="signup-userid">User ID</Label>
                   <Input id="signup-userid" name="userId" type="text" placeholder="user-123" required />
                 </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signup-password">Пароль</Label>
+                  <Input
+                    id="signup-password"
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    required
+                  />
+                </div>
                 <Button type="submit" className="w-full" disabled={isLoading}>
                   {isLoading ? 'Регистрируемся...' : 'Зарегистрироваться'}
                 </Button>
+                {authError ? (
+                  <p className="text-sm text-destructive">{authError}</p>
+                ) : null}
               </form>
             </TabsContent>
           </Tabs>
