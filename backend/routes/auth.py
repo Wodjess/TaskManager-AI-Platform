@@ -5,8 +5,9 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from backend import auth_sessions
 from backend.core.auth import COOKIE_NAME, SESSION_TTL_SECONDS, get_cookie_settings, get_current_session
+from backend.db import auth_sessions
+from backend.schemas.common import MessageResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -19,10 +20,6 @@ class SessionResponse(BaseModel):
     user_id: str
     session_id: str
     expires_at: datetime
-
-
-class MessageResponse(BaseModel):
-    message: str
 
 
 @router.post("/login", response_model=SessionResponse)
