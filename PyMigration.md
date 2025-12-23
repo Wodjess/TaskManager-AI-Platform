@@ -59,6 +59,11 @@ backend/
 # [x] backend/app/schemas/profile.py — схемы профилей.
 # [x] backend/app/api/v1/routers/workspace_secrets.py — запись и получение workspace секретов.
 # [x] backend/app/schemas/workspace_secret.py — схемы запросов для workspace секретов.
+# [x] backend/app/services/ai_client.py — клиент LLM (OpenAI/DeepSeek) с логированием токенов.
+# [x] backend/app/api/v1/routers/ai_client.py — endpoints /chat и /changeModel для работы с LLM настройками.
+# [x] backend/app/db/models/ai_model_setting.py — модель ai_model_settings.
+# [x] backend/app/db/models/token_usage_log.py — модель token_usage_logs.
+# [x] backend/app/schemas/ai.py — схемы запросов для AI endpoints.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
