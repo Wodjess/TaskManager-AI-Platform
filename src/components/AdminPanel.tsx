@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer, Cpu, UserPlus, Mail } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -26,8 +25,6 @@ import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
 import { AutoTimeTab } from './AutoTimeTab';
 import { ModelsTab } from './ModelsTab';
-import AdminKPI from '@/pages/AdminKPI';
-import { useAuth } from '@/hooks/useAuth';
 
 interface User {
   id: string;
@@ -100,12 +97,12 @@ const AdminPanel = () => {
   const [deadline, setDeadline] = useState<Date | undefined>();
   const [assignedTo, setAssignedTo] = useState('');
 
-  const { user } = useAuth();
   const { toast } = useToast();
 
   // Fetch current user's workspace first
   const fetchCurrentWorkspace = async () => {
     try {
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return null;
 
       // Get user's workspace membership
@@ -232,11 +229,28 @@ const AdminPanel = () => {
     try {
       console.log('Attempting to delete user:', deleteDialogUser.id);
       
-      console.log('Calling delete-user API');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Не авторизован');
 
-      const data = await apiPost<{ message?: string }>('/delete-user', { userId: deleteDialogUser.id });
+      console.log('Session found, calling delete-user function');
+      
+      const { data, error } = await supabase.functions.invoke('delete-user', {
+        body: { userId: deleteDialogUser.id },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
 
-      console.log('API success, response data:', data);
+      console.log('Function response:', { data, error });
+
+      if (error) {
+        console.error('Function returned error:', error);
+        // Show the actual response data to debug
+        console.log('Response data:', data);
+        throw error;
+      }
+
+      console.log('Function success, response data:', data);
 
       toast({
         title: "Пользователь удален",
@@ -265,14 +279,28 @@ const AdminPanel = () => {
     try {
       console.log('Attempting to change password for user:', passwordDialogUser.id);
       
-      console.log('Calling change-user-password API');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error('Не авторизован');
 
-      const data = await apiPost<{ message?: string }>('/change-user-password', {
-        userId: passwordDialogUser.id,
-        newPassword,
+      console.log('Session found, calling change-user-password function');
+      
+      const { data, error } = await supabase.functions.invoke('change-user-password', {
+        body: { userId: passwordDialogUser.id, newPassword },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
       });
 
-      console.log('API success, response data:', data);
+      console.log('Function response:', { data, error });
+
+      if (error) {
+        console.error('Function returned error:', error);
+        // Show the actual response data to debug
+        console.log('Response data:', data);
+        throw error;
+      }
+
+      console.log('Function success, response data:', data);
 
       toast({
         title: "Пароль изменен",
@@ -438,6 +466,7 @@ const AdminPanel = () => {
     const deadline = deadlineStr ? new Date(deadlineStr).toISOString() : null;
 
     try {
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Пользователь не авторизован');
 
       const { error } = await supabase
@@ -482,6 +511,7 @@ const AdminPanel = () => {
     
     setIsLoading(true);
     try {
+      const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Не авторизован');
 
       // Check if invitation already exists
@@ -1626,9 +1656,11 @@ const AdminPanel = () => {
               </div>
             </div>
           ) : (
-            <div className="min-h-[calc(100vh-200px)]">
-              <AdminKPI embedded={true} />
-            </div>
+            <iframe 
+              src="/admin/kpi" 
+              className="w-full h-[calc(100vh-200px)] border-0"
+              title="KPI Dashboard"
+            />
           )}
         </TabsContent>
 

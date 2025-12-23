@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Loader2, Send, Trash2 } from "lucide-react";
-import { apiPost } from "@/api/client";
+import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 interface ChatMessage {
@@ -51,13 +51,18 @@ export const UserCommitsChat = ({ username, fullName, date, commits }: UserCommi
     setIsLoading(true);
 
     try {
-      const data = await apiPost<{ answer: string }>('/chat-about-commits', {
-        username,
-        date,
-        question: input,
-        commits,
-        chatHistory: messages,
+      const { data, error } = await supabase.functions.invoke('chat-about-commits', {
+        body: {
+          username,
+          date,
+          question: input,
+          commits,
+          chatHistory: messages
+        }
       });
+
+      if (error) throw error;
+
       const assistantMessage: ChatMessage = { 
         role: 'assistant', 
         content: data.answer 

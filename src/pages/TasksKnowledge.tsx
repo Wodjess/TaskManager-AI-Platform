@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useWorkspace } from '@/hooks/useWorkspace';
@@ -69,9 +68,10 @@ const TasksKnowledge = () => {
   const handleIndexDocumentation = async () => {
     setIndexingLoading(true);
     try {
-      const data = await apiPost<{ summary: { total: number; indexed: number; updated: number; deleted: number } }>(
-        '/index-documentation'
-      );
+      const { data, error } = await supabase.functions.invoke('index-documentation');
+      
+      if (error) throw error;
+
       toast({
         title: "Индексация завершена",
         description: `Обработано: ${data.summary.total} файлов. Новых: ${data.summary.indexed}, Обновлено: ${data.summary.updated}, Удалено: ${data.summary.deleted}`
@@ -105,11 +105,17 @@ const TasksKnowledge = () => {
     setChatInput("");
     setChatLoading(true);
     try {
-      const data = await apiPost<{ answer: string }>('/documentation-chat', {
-        question: chatInput,
-        chatHistory: chatMessages,
-        workspaceId: currentWorkspaceId,
+      const {
+        data,
+        error
+      } = await supabase.functions.invoke('documentation-chat', {
+        body: {
+          question: chatInput,
+          chatHistory: chatMessages,
+          workspaceId: currentWorkspaceId
+        }
       });
+      if (error) throw error;
       const assistantMessage: ChatMessage = {
         role: 'assistant',
         content: data.answer

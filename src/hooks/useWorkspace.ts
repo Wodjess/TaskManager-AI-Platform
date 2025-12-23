@@ -5,7 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 const CURRENT_WORKSPACE_KEY = 'current_workspace_id';
 
 export const useWorkspace = () => {
-  const { user, isSessionStable } = useAuth();
+  const { user } = useAuth();
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string | null>(() => {
     return localStorage.getItem(CURRENT_WORKSPACE_KEY);
   });
@@ -13,13 +13,10 @@ export const useWorkspace = () => {
 
   useEffect(() => {
     const initWorkspace = async () => {
-      // Don't fetch until session is stable
-      if (!user || !isSessionStable) {
+      if (!user) {
         setLoading(false);
         return;
       }
-
-      setLoading(true);
 
       // If we have a workspace in localStorage, verify it's still valid
       const savedId = localStorage.getItem(CURRENT_WORKSPACE_KEY);
@@ -57,7 +54,7 @@ export const useWorkspace = () => {
     };
 
     initWorkspace();
-  }, [user, isSessionStable]);
+  }, [user]);
 
   const setWorkspace = (workspaceId: string) => {
     localStorage.setItem(CURRENT_WORKSPACE_KEY, workspaceId);

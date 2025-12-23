@@ -32,8 +32,7 @@ interface TaskStats {
 const KPI = () => {
   const {
     user,
-    loading: authLoading,
-    isSessionStable
+    loading: authLoading
   } = useAuth();
   const {
     isAdmin,
@@ -42,7 +41,7 @@ const KPI = () => {
   const {
     toast
   } = useToast();
-  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
+  const { currentWorkspaceId } = useWorkspace();
   const [profile, setProfile] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
@@ -57,19 +56,17 @@ const KPI = () => {
   });
   const [loading, setLoading] = useState(true);
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
-  const [retryCount, setRetryCount] = useState(0);
   const fetchUserProfile = async () => {
     if (!user) return;
     try {
       const {
         data,
         error
-      } = await supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle();
-      if (error && error.code !== 'PGRST116') throw error;
+      } = await supabase.from('profiles').select('*').eq('user_id', user.id).single();
+      if (error) throw error;
       setProfile(data);
     } catch (error) {
       console.error('Error fetching profile:', error);
-      setProfile(null);
     }
   };
 
@@ -189,60 +186,59 @@ const KPI = () => {
       setLoading(false);
     }
   };
-  // Wait for session to be stable before making any requests
   useEffect(() => {
-    if (user && !isAdmin && isSessionStable) {
+    if (user && !isAdmin) {
       fetchUserProfile();
     }
-  }, [user, isAdmin, isSessionStable]);
+  }, [user, isAdmin]);
   
   useEffect(() => {
-    if (user && !isAdmin && currentWorkspaceId && isSessionStable) {
+    if (user && !isAdmin && currentWorkspaceId) {
       fetchSettings();
     }
-  }, [user, isAdmin, currentWorkspaceId, isSessionStable]);
-  
+  }, [user, isAdmin, currentWorkspaceId]);
   useEffect(() => {
-    if (user && !isAdmin && profile && isSessionStable) {
+    if (user && !isAdmin && profile) {
       fetchTaskStats();
     }
-  }, [user, isAdmin, profile, hoursMultiplier, isSessionStable]);
+  }, [user, isAdmin, profile, hoursMultiplier]);
 
-  // Retry mechanism for empty data after session stabilizes
+  // Subscribe to task updates
   useEffect(() => {
-    if (isSessionStable && user && !isAdmin && !loading && tasks.length === 0 && retryCount < 2) {
-      const timer = setTimeout(() => {
-        console.log('[KPI] Retrying data fetch after empty result, attempt:', retryCount + 1);
-        setRetryCount(prev => prev + 1);
-        fetchUserProfile();
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [isSessionStable, user, isAdmin, loading, tasks.length, retryCount]);
+    if (!user || isAdmin) return;
 
-  // Poll task updates
-  useEffect(() => {
-    if (!user || isAdmin || !profile || !isSessionStable) return;
-
-    const intervalId = window.setInterval(() => {
-      fetchTaskStats();
-    }, 45000);
+    const channel = supabase
+      .channel('kpi-task-updates')
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'tasks',
+          filter: `assigned_to=eq.${user.id}`
+        },
+        () => {
+          // Refetch stats when any task is updated
+          fetchTaskStats();
+        }
+      )
+      .subscribe();
 
     return () => {
-      window.clearInterval(intervalId);
+      supabase.removeChannel(channel);
     };
-  }, [user, isAdmin, profile, hoursMultiplier, isSessionStable]);
+  }, [user, isAdmin, profile, hoursMultiplier]);
 
   // Authentication redirect check
   if (!authLoading && !user) {
     return <Navigate to="/auth" replace />;
   }
 
-  // Redirect admins to admin KPI page
+  // Redirect admins to main page
   if (!roleLoading && isAdmin) {
-    return <Navigate to="/admin/kpi" replace />;
+    return <Navigate to="/" replace />;
   }
-  if (authLoading || roleLoading || loading || workspaceLoading) {
+  if (authLoading || roleLoading || loading) {
     return <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>

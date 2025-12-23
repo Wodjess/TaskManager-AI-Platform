@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -220,13 +219,18 @@ export const VerificationReview = () => {
     setIsSending(true);
 
     try {
-      const data = await apiPost<{ response: string }>('/continue-verification-chat', {
-        messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
-          role: m.role,
-          content: m.content,
-        })),
-        originalContext: selectedTask.ai_verification_context,
+      const { data, error } = await supabase.functions.invoke('continue-verification-chat', {
+        body: {
+          messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
+            role: m.role,
+            content: m.content,
+          })),
+          originalContext: selectedTask.ai_verification_context,
+        },
       });
+
+      if (error) throw error;
+
       setMessages(prev => [...prev, {
         role: 'assistant',
         content: data.response,

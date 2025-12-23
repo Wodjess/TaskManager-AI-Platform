@@ -4,7 +4,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
@@ -69,11 +68,7 @@ interface TaskStats {
   estimatedTasks: number;
 }
 
-interface AdminKPIProps {
-  embedded?: boolean;
-}
-
-const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
+const AdminKPI = () => {
   const { user, loading: authLoading } = useAuth();
   const { isAdmin, loading: roleLoading } = useUserRole(user);
   const { toast } = useToast();
@@ -117,9 +112,6 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
-
-  // Prevent repeated initial loads (incl. React StrictMode remounts within the same tab)
-  const lastInitializedWorkspaceRef = useRef<string | null>(null);
 
 
   const fetchUsers = async () => {
@@ -436,14 +428,11 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
     }
   };
 
-  const fetchTaskStats = async (options?: { silent?: boolean }) => {
+  const fetchTaskStats = async () => {
     if (!currentWorkspaceId) return;
 
-    const silent = options?.silent ?? false;
-
     try {
-      if (!silent) setLoading(true);
-
+      setLoading(true);
       const { data: tasksData, error: tasksError } = await supabase
         .from('tasks')
         .select(`
@@ -506,7 +495,7 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
         description: "Не удалось загрузить статистику",
       });
     } finally {
-      if (!silent) setLoading(false);
+      setLoading(false);
     }
   };
 
@@ -519,11 +508,15 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
         description: `Оцениваем задачу "${task.title}"...`,
       });
 
-      const data = await apiPost<{ hours: number }>('/estimate-task-hours', {
-        title: task.title,
-        description: task.description,
-        taskId: task.id,
+      const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
+        body: {
+          title: task.title,
+          description: task.description,
+          taskId: task.id
+        }
       });
+
+      if (error) throw error;
 
       // Update task in database
       const { error: updateError } = await supabase
@@ -592,11 +585,15 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
       setEstimationProgress({ current: i + 1, total: tasksToEstimate.length });
       
       try {
-        const data = await apiPost<{ hours: number }>('/estimate-task-hours', {
-          title: task.title,
-          description: task.description,
-          taskId: task.id,
+        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
+          body: {
+            title: task.title,
+            description: task.description,
+            taskId: task.id
+          }
         });
+
+        if (error) throw error;
 
         // Update task in database
         await supabase
@@ -810,60 +807,26 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
     return <Badge variant={variant}>{label}</Badge>;
   };
 
-  // Объединяем все начальные загрузки в один эффект с защитой от повторных запусков
   useEffect(() => {
-    let cancelled = false;
-
-    // Ждём завершения всех загрузок состояний авторизации
-    if (authLoading || roleLoading || workspaceLoading) {
-      return;
+    // Load multiplier from database
+    if (currentWorkspaceId) {
+      fetchSettings();
     }
+  }, [currentWorkspaceId]);
 
-    // Проверяем права доступа после завершения загрузок
-    if (!user || !isAdmin || !currentWorkspaceId) {
-      setLoading(false);
-      return;
-    }
-
-    // Не запускаем загрузку повторно для того же workspace
-    if (lastInitializedWorkspaceRef.current === currentWorkspaceId) {
-      return;
-    }
-
-    lastInitializedWorkspaceRef.current = currentWorkspaceId;
-
-    const loadInitialData = async () => {
-      setLoading(true);
-      try {
-        // Последовательная загрузка чтобы избежать rate limit
-        await fetchSettings();
-        await fetchTaskStats({ silent: true });
-        await fetchUsers();
-        await fetchEmployeeKPIs();
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    loadInitialData();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, roleLoading, user?.id, isAdmin, currentWorkspaceId, workspaceLoading]);
-
-  // Отдельный эффект для обновления при смене hoursMultiplier
   useEffect(() => {
-    if (user && isAdmin && !workspaceLoading && currentWorkspaceId && hoursMultiplier !== 1) {
+    if (user && isAdmin && !workspaceLoading && currentWorkspaceId) {
+      fetchTaskStats();
+      fetchUsers();
       fetchEmployeeKPIs();
     }
-  }, [hoursMultiplier]);
+  }, [user, isAdmin, hoursMultiplier, currentWorkspaceId, workspaceLoading]);
 
   useEffect(() => {
-    if (activeTab === 'employee-kpi' && currentWorkspaceId && user && isAdmin) {
+    if (activeTab === 'employee-kpi' && currentWorkspaceId) {
       fetchEmployeeKPIs();
     }
-  }, [activeTab]);
+  }, [activeTab, hoursMultiplier, currentWorkspaceId]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -878,10 +841,15 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
     setChatLoading(true);
 
     try {
-      const data = await apiPost<{ answer: string }>('/tasks-knowledge-chat', {
-        question: chatInput,
-        chatHistory: chatMessages,
+      const { data, error } = await supabase.functions.invoke('tasks-knowledge-chat', {
+        body: {
+          question: chatInput,
+          chatHistory: chatMessages
+        }
       });
+
+      if (error) throw error;
+
       const assistantMessage = { 
         role: 'assistant' as const, 
         content: data.answer 
@@ -920,25 +888,14 @@ const AdminKPI = ({ embedded = false }: AdminKPIProps) => {
     );
   }
 
-  // Authentication redirect check - только для standalone режима
-  if (!embedded) {
-    if (!user) {
-      return <Navigate to="/auth" replace />;
-    }
-
-    // Redirect non-admins to their KPI page
-    if (!isAdmin) {
-      return <Navigate to="/kpi" replace />;
-    }
+  // Authentication redirect check
+  if (!user) {
+    return <Navigate to="/auth" replace />;
   }
 
-  // Для embedded режима - ждём загрузку роли
-  if (embedded && roleLoading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    );
+  // Redirect non-admins to their KPI page
+  if (!isAdmin) {
+    return <Navigate to="/kpi" replace />;
   }
 
   return (
