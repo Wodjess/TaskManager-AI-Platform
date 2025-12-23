@@ -14,14 +14,14 @@
 ```
 backend/
   app/
-    main.py
+    main.py [x]
     core/
-      config.py          # env, secrets, CORS
-      security.py        # JWT, auth helpers
-      deps.py            # dependency injection (db, current user)
+      config.py  [x]        # env, secrets, CORS
+      security.py [x]       # JWT, auth helpers
+      deps.py  [x]          # dependency injection (db, current user)
     db/
-      session.py         # async engine + session
-      models/            # SQLAlchemy models
+      session.py  [x]       # async engine + session
+      models/   [x]         # SQLAlchemy models
       migrations/        # Alembic
     schemas/             # Pydantic DTO
     services/
