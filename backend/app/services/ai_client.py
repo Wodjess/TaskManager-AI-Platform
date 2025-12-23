@@ -149,7 +149,7 @@ class AIClient:
         headers: dict[str, str],
         payload: dict[str, object],
     ) -> dict:
-        timeout = httpx.Timeout(60.0)
+        timeout = httpx.Timeout(900.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(endpoint, json=payload, headers=headers)
         if response.status_code >= 400:
