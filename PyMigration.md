@@ -42,6 +42,21 @@ backend/
       encoding.py
 ```
 
+## Реализовано (чеклист)
+- [x] `backend/app/main.py` — точка входа FastAPI, подключение роутеров.
+- [x] `backend/app/core/config.py` — настройки окружения (DATABASE_URL, JWT, тайминги).
+- [x] `backend/app/core/security.py` — хеширование паролей и JWT токены.
+- [x] `backend/app/core/deps.py` — dependency injection (текущий пользователь, доступ к БД).
+- [x] `backend/app/db/session.py` — async SQLAlchemy engine + session.
+- [x] `backend/app/db/models/base.py` — базовый DeclarativeBase.
+- [x] `backend/app/db/models/models.py` — ORM-модели для `workspaces`, `workspace_members`, `workspace_secrets`, `user_roles`, `profiles`, `invitations`, а также `auth.users`.
+- [x] `backend/app/db/models/__init__.py` — удобные экспорты моделей.
+- [x] `backend/app/schemas/auth.py` — Pydantic схемы для auth/инвайтов/workspace.
+- [x] `backend/app/api/v1/routers/auth.py` — endpoints регистрации/логина/refresh/logout, создание workspace и инвайтов.
+- [x] `backend/app/__init__.py` и `backend/app/api/__init__.py` и `backend/app/api/v1/__init__.py` — инициализация Python пакетов (нужны для корректных импортов).
+- [x] `backend/requirements.txt` — зависимости backend (FastAPI, SQLAlchemy, asyncpg, JWT, bcrypt).
+- [x] `.env` — добавлен `DATABASE_URL` и `JWT_SECRET_KEY` для локального запуска backend.
+
 ## Таблицы/схемы, используемые в Edge Functions
 Нужно обеспечить доступ **без Supabase REST** через ORM/SQL:
 - `workspace_members`, `workspace_secrets`, `workspaces`, `user_roles`
@@ -182,4 +197,3 @@ backend/
 - **Workspace isolation**: каждый API endpoint обязан проверять `workspace_id`.
 - **AI ключи**: использовать `workspace_secrets` вместо глобальных env, как в Edge Functions.
 - **Rate limits**: для OpenAI/DeepSeek добавить retry/backoff (как в `estimate-commit-hours`).
-
