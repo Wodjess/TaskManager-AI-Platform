@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.ai_model_setting import AIModelSetting
+from app.db.models.token_usage_log import TokenUsageLog
+from app.db.models.workspace_secret import WorkspaceSecret
+
+MODEL_ALIASES = {
+    "deepseek v3.2 thinking": "deepseek-reasoner",
+    "deepseek v3.2 non-thinking": "deepseek-chat",
+    "deepseek v3.2 non thinking": "deepseek-chat",
+}
+
+ALLOWED_MODELS = {
+    "deepseek-reasoner",
+    "deepseek-chat",
+    "gpt-5-mini",
+    "gpt-5.1-codex-max",
+}
+
+REASONING_EFFORT_MODELS = {
+    "gpt-5-mini",
+    "gpt-5.1-codex-max",
+}
+
+PROVIDER_SECRET_KEYS = {
+    "openai": "OPENAI_KEY",
+    "deepseek": "DEEPSEEK_KEY",
+}
+
+
+class AIClient:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def chat(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+    ) -> str:
+        settings = await self._get_model_settings(action_key, workspace_id)
+        model_name = self._normalize_model_name(settings.model_name)
+        provider = self._normalize_provider(settings.api_provider)
+        self._ensure_model_provider_compatible(model_name, provider)
+        api_key = await self._get_api_key(workspace_id, provider)
+
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if model_name in REASONING_EFFORT_MODELS:
+            payload["reasoning"] = {"effort": "high"}
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        response_data = await self._post_chat(settings.api_endpoint, headers, payload)
+        answer = self._extract_answer(response_data)
+        await self._log_usage(action_key, model_name, response_data, workspace_id)
+        return answer
+
+    async def _get_model_settings(
+        self, action_key: str, workspace_id: uuid.UUID
+    ) -> AIModelSetting:
+        result = await self.db.execute(
+            select(AIModelSetting).where(
+                AIModelSetting.action_key == action_key,
+                AIModelSetting.workspace_id == workspace_id,
+            )
+        )
+        settings = result.scalars().first()
+        if not settings:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Model settings not found",
+            )
+        return settings
+
+    async def _get_api_key(self, workspace_id: uuid.UUID, provider: str) -> str:
+        secret_key = PROVIDER_SECRET_KEYS.get(provider)
+        if not secret_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported provider",
+            )
+        result = await self.db.execute(
+            select(WorkspaceSecret).where(
+                WorkspaceSecret.workspace_id == workspace_id,
+                WorkspaceSecret.secret_key == secret_key,
+            )
+        )
+        secret = result.scalars().first()
+        if not secret:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Secret {secret_key} not found",
+            )
+        return secret.secret_value
+
+    @staticmethod
+    def _normalize_model_name(model_name: str) -> str:
+        normalized = model_name.strip()
+        alias_key = normalized.lower()
+        normalized = MODEL_ALIASES.get(alias_key, normalized)
+        if normalized not in ALLOWED_MODELS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported model",
+            )
+        return normalized
+
+    @staticmethod
+    def _normalize_provider(provider: str) -> str:
+        normalized = provider.strip().lower()
+        if normalized not in PROVIDER_SECRET_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported provider",
+            )
+        return normalized
+
+    @staticmethod
+    def _ensure_model_provider_compatible(model_name: str, provider: str) -> None:
+        if model_name.startswith("deepseek") and provider != "deepseek":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="DeepSeek models require deepseek provider",
+            )
+        if model_name.startswith("gpt-") and provider != "openai":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="OpenAI models require openai provider",
+            )
+
+    @staticmethod
+    async def _post_chat(
+        endpoint: str,
+        headers: dict[str, str],
+        payload: dict[str, object],
+    ) -> dict:
+        timeout = httpx.Timeout(60.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(endpoint, json=payload, headers=headers)
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"LLM provider error: {response.text}",
+            )
+        return response.json()
+
+    @staticmethod
+    def _extract_answer(response_data: dict) -> str:
+        choices = response_data.get("choices") or []
+        if not choices:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no choices",
+            )
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return content
+
+    async def _log_usage(
+        self,
+        action_key: str,
+        model_name: str,
+        response_data: dict,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        usage = response_data.get("usage", {})
+        log = TokenUsageLog(
+            action_key=action_key,
+            model_name=model_name,
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            total_tokens=int(usage.get("total_tokens") or 0),
+            workspace_id=workspace_id,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.db.add(log)
+        await self.db.commit()
