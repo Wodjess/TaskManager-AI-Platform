@@ -1,0 +1,16 @@
+Эта функция регистрирует пользователя только по приглашению из таблицы invitations. Создаёт auth_credentials, профиль, роль и запись membership, а затем возвращает токены.
+
+[input json]
+{
+  "invitation_id": "uuid",
+  "password": "valid_password",
+  "full_name": "Ivan Petrov",
+  "username": "ivan"
+}
+
+[success output]
+{
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ...",
+  "token_type": "bearer"
+}

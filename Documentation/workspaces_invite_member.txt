@@ -1,0 +1,13 @@
+Эта функция создаёт приглашение участника в workspace по email и доступна админам. Она повторяет логику приглашения исполнителей в рамках workspace API.
+
+[input json]
+{
+  "workspace_id": "uuid",
+  "email": "user@mail.ru",
+  "role": "user"
+}
+
+[success output]
+{
+  "invitation_id": "uuid"
+}
