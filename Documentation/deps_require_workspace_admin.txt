@@ -1,0 +1,14 @@
+Endpoint: N/A (internal helper, no HTTP endpoint)
+
+Эта функция проверяет, что пользователь является админом конкретного workspace. Нужна для операций управления участниками и профилями.
+
+[input json]
+{
+  "authorization": "Bearer eyJ...",
+  "workspace_id": "uuid"
+}
+
+[success output]
+{
+  "status": "allowed"
+}

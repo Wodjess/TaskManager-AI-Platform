@@ -1,0 +1,19 @@
+Endpoint: https://dev.swifttask.ru/api/v1/workspaces
+
+Эта функция возвращает список воркспейсов, в которых состоит текущий пользователь. Используется для отображения доступных workspace в интерфейсе.
+
+[input json]
+{}
+
+[success output]
+[
+  {
+    "id": "uuid",
+    "name": "Acme Workspace",
+    "description": "Main team workspace",
+    "created_by": "uuid",
+    "created_at": "2024-01-01T00:00:00Z",
+    "updated_at": "2024-01-01T00:00:00Z",
+    "is_active": true
+  }
+]

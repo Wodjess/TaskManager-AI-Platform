@@ -1,0 +1,18 @@
+Endpoint: https://dev.swifttask.ru/api/v1/workspaces/{workspace_id}/members
+
+Эта функция возвращает список участников конкретного workspace и доступна только админам. Применяется для управления командой в воркспейсе.
+
+[input json]
+{
+  "workspace_id": "uuid"
+}
+
+[success output]
+[
+  {
+    "id": "uuid",
+    "user_id": "uuid",
+    "role": "user",
+    "created_at": "2024-01-01T00:00:00Z"
+  }
+]
