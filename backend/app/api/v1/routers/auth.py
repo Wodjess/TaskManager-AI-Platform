@@ -21,6 +21,7 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.auth import (
     InvitationCreateRequest,
     LoginRequest,
+    RefreshRequest,
     RegisterRequest,
     TokenPair,
     WorkspaceCreateRequest,
@@ -29,6 +30,14 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 ADMIN_ROLES = {"workspace_admin", "admin"}
+
+
+async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
+    result = await db.execute(
+        select(WorkspaceMember).where(WorkspaceMember.user_id == user_id)
+    )
+    membership = result.scalars().first()
+    return str(membership.workspace_id) if membership else None
 
 
 @router.post("/login", response_model=TokenPair)
@@ -42,27 +51,31 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
     role = await UserRole.fetch_primary_role(db, user.id)
-    access_token = create_access_token(str(user.id), role or "user", None)
+    workspace_id = await _get_user_workspace_id(db, user.id)
+    access_token = create_access_token(str(user.id), role or "user", workspace_id)
     refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 
 @router.post("/refresh", response_model=TokenPair)
-async def refresh_token(refresh_token: str, db: AsyncSession = Depends(get_db)) -> TokenPair:
+async def refresh_token(
+    payload: RefreshRequest, db: AsyncSession = Depends(get_db)
+) -> TokenPair:
     try:
-        payload = decode_token(refresh_token)
+        token_payload = decode_token(payload.refresh_token)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from exc
-    if payload.get("type") != "refresh":
+    if token_payload.get("type") != "refresh":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
-    user_id = payload.get("sub")
+    user_id = token_payload.get("sub")
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")
     user = await db.get(AuthCredentials, user_id)
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
     role = await UserRole.fetch_primary_role(db, user.id)
-    access_token = create_access_token(str(user.id), role or "user", None)
+    workspace_id = await _get_user_workspace_id(db, user.id)
+    access_token = create_access_token(str(user.id), role or "user", workspace_id)
     new_refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
 
@@ -168,6 +181,20 @@ async def invite_admin(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        existing_membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        if existing_membership.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User already belongs to a workspace",
+            )
+
     invitation = Invitation(
         email=payload.email,
         workspace_id=workspace.id,
@@ -195,6 +222,20 @@ async def invite_member(
     workspace = await db.get(Workspace, payload.workspace_id)
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        existing_membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        if existing_membership.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User already belongs to a workspace",
+            )
 
     invitation = Invitation(
         email=payload.email,
