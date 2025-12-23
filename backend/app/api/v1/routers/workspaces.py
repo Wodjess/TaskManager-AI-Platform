@@ -87,6 +87,20 @@ async def invite_member(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        existing_membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        if existing_membership.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User already belongs to a workspace",
+            )
+
     invitation = Invitation(
         email=payload.email,
         workspace_id=workspace.id,
