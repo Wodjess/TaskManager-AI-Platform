@@ -1,0 +1,208 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_db, get_current_user, require_super_admin
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
+from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.invitation import Invitation
+from app.db.models.profile import Profile
+from app.db.models.user_role import UserRole
+from app.db.models.workspace import Workspace
+from app.db.models.workspace_member import WorkspaceMember
+from app.schemas.auth import (
+    InvitationCreateRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenPair,
+    WorkspaceCreateRequest,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+ADMIN_ROLES = {"workspace_admin", "admin"}
+
+
+@router.post("/login", response_model=TokenPair)
+async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    result = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = result.scalars().first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
+    role = await UserRole.fetch_primary_role(db, user.id)
+    access_token = create_access_token(str(user.id), role or "user", None)
+    refresh_token = create_refresh_token(str(user.id))
+    return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/refresh", response_model=TokenPair)
+async def refresh_token(refresh_token: str, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    try:
+        payload = decode_token(refresh_token)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from exc
+    if payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")
+    user = await db.get(AuthCredentials, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
+    role = await UserRole.fetch_primary_role(db, user.id)
+    access_token = create_access_token(str(user.id), role or "user", None)
+    new_refresh_token = create_refresh_token(str(user.id))
+    return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
+
+
+@router.post("/logout")
+async def logout() -> dict:
+    return {"status": "logged_out"}
+
+
+@router.post("/register", response_model=TokenPair)
+async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    invitation = await db.get(Invitation, payload.invitation_id)
+    if not invitation:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    if invitation.used_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation already used")
+    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation expired")
+
+    existing = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == invitation.email)
+    )
+    if existing.scalars().first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+
+    new_user = AuthCredentials(
+        email=invitation.email,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(new_user)
+    await db.flush()
+
+    profile = Profile(
+        user_id=new_user.id,
+        full_name=payload.full_name,
+        username=payload.username,
+    )
+    db.add(profile)
+
+    user_role = UserRole(
+        user_id=new_user.id,
+        role=invitation.role,
+        workspace_id=invitation.workspace_id,
+    )
+    db.add(user_role)
+
+    member = WorkspaceMember(
+        workspace_id=invitation.workspace_id,
+        user_id=new_user.id,
+        role=invitation.role,
+    )
+    db.add(member)
+
+    invitation.used_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    access_token = create_access_token(str(new_user.id), invitation.role, str(invitation.workspace_id))
+    refresh_token = create_refresh_token(str(new_user.id))
+    return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/workspaces")
+async def create_workspace(
+    payload: WorkspaceCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> dict:
+    workspace = Workspace(
+        name=payload.name,
+        description=payload.description,
+        created_by=current_user.id,
+    )
+    db.add(workspace)
+    await db.flush()
+
+    member = WorkspaceMember(
+        workspace_id=workspace.id,
+        user_id=current_user.id,
+        role="workspace_admin",
+    )
+    db.add(member)
+
+    role = UserRole(
+        user_id=current_user.id,
+        role="workspace_admin",
+        workspace_id=workspace.id,
+    )
+    db.add(role)
+
+    await db.commit()
+    return {"workspace_id": str(workspace.id)}
+
+
+@router.post("/invitations/admin")
+async def invite_admin(
+    payload: InvitationCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> dict:
+    if payload.role not in ADMIN_ROLES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid admin role")
+    workspace = await db.get(Workspace, payload.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    invitation = Invitation(
+        email=payload.email,
+        workspace_id=workspace.id,
+        role=payload.role,
+        invited_by=current_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(invitation)
+    await db.commit()
+    return {"invitation_id": str(invitation.id)}
+
+
+@router.post("/invitations/member")
+async def invite_member(
+    payload: InvitationCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> dict:
+    membership = await WorkspaceMember.fetch_member(db, current_user.id, payload.workspace_id)
+    if not membership or membership.role not in ADMIN_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
+    if payload.role not in {"user", "member"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
+
+    workspace = await db.get(Workspace, payload.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    invitation = Invitation(
+        email=payload.email,
+        workspace_id=workspace.id,
+        role=payload.role,
+        invited_by=current_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(invitation)
+    await db.commit()
+    return {"invitation_id": str(invitation.id)}
