@@ -1,0 +1,13 @@
+Endpoint: N/A (internal helper, no HTTP endpoint)
+
+Эта функция проверяет, что текущий пользователь имеет роль super_admin. Используется для доступа к административным маршрутам.
+
+[input json]
+{
+  "authorization": "Bearer eyJ..."
+}
+
+[success output]
+{
+  "status": "allowed"
+}
