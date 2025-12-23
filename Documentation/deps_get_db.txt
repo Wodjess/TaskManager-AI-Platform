@@ -1,0 +1,9 @@
+Эта функция предоставляет подключение к базе данных через dependency injection. Используется во всех API-роутах для работы с SQLAlchemy.
+
+[input json]
+{}
+
+[success output]
+{
+  "db": "AsyncSession"
+}

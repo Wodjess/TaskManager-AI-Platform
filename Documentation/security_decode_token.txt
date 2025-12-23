@@ -1,0 +1,15 @@
+Эта функция декодирует JWT токен и возвращает полезную нагрузку. Используется для проверки access/refresh токенов.
+
+[input json]
+{
+  "token": "eyJ..."
+}
+
+[success output]
+{
+  "sub": "uuid",
+  "type": "access",
+  "role": "user",
+  "workspace_id": "uuid",
+  "exp": 1700000000
+}

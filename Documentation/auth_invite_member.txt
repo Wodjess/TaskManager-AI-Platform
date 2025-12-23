@@ -1,0 +1,13 @@
+Эта функция создаёт приглашение исполнителя в workspace и доступна админам воркспейса. Роль ограничена значениями user/member.
+
+[input json]
+{
+  "email": "user@mail.ru",
+  "workspace_id": "uuid",
+  "role": "user"
+}
+
+[success output]
+{
+  "invitation_id": "uuid"
+}

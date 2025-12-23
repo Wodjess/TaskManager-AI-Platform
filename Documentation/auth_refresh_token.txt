@@ -1,0 +1,13 @@
+Эта функция обновляет access/refresh токены по действующему refresh токену. Используется для продления сессии без повторного ввода пароля.
+
+[input json]
+{
+  "refresh_token": "eyJ..."
+}
+
+[success output]
+{
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ...",
+  "token_type": "bearer"
+}
