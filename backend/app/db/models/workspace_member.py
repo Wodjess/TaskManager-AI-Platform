@@ -32,14 +32,3 @@ class WorkspaceMember(Base):
             )
         )
         return result.scalars().first()
-
-    @staticmethod
-    async def fetch_first_workspace(
-        db: AsyncSession, user_id: uuid.UUID
-    ) -> "WorkspaceMember | None":
-        result = await db.execute(
-            select(WorkspaceMember)
-            .where(WorkspaceMember.user_id == user_id)
-            .order_by(WorkspaceMember.created_at.asc())
-        )
-        return result.scalars().first()

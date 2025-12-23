@@ -42,8 +42,21 @@ backend/
       encoding.py
 ```
 
-## Реализовано (чеклист)
-- [x] `.env` — добавлен `DATABASE_URL` и `JWT_SECRET_KEY` для локального запуска backend.
+# Реализовано
+# [x] backend/app/main.py — FastAPI приложение с подключением auth роутов.
+# [x] backend/app/core/config.py — конфигурация env (DATABASE_URL, JWT).
+# [x] backend/app/core/security.py — хэш паролей + JWT токены.
+# [x] backend/app/core/deps.py — зависимости: БД, текущий пользователь, проверки ролей.
+# [x] backend/app/db/session.py — async SQLAlchemy сессия.
+# [x] backend/app/db/models/* — модели для workspaces, workspace_members, user_roles,
+#     profiles, invitations, workspace_secrets + auth_credentials.
+# [x] backend/app/schemas/auth.py — схемы входа/регистрации/приглашений.
+# [x] backend/app/api/v1/routers/auth.py — auth endpoints (login/register/refresh/logout,
+#     создание workspace супер-админом, приглашения админов/исполнителей).
+
+# Новые файлы (не указаны в архитектуре) и назначение
+# - backend/app/api/v1/api.py — агрегатор роутов v1.
+# - backend/app/db/models/auth_credentials.py — отдельная таблица для логина/пароля.
 
 ## Таблицы/схемы, используемые в Edge Functions
 Нужно обеспечить доступ **без Supabase REST** через ORM/SQL:
@@ -51,7 +64,7 @@ backend/
 - `profiles`, `tasks`, `verification_jobs`
 - `ai_model_settings`, `token_usage_logs`, `ai_writer_settings`
 - `documentation_updates`, `documentation_queue`, `documentation_embeddings`
-- `daily_summaries`
+- `daily_summaries`, `auth_credentials`
 - RPC: `increment_monthly_safety_scores` (Postgres function)
 
 ## Auth и авторизация (FastAPI)

@@ -42,9 +42,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     if not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
     role = await UserRole.fetch_primary_role(db, user.id)
-    membership = await WorkspaceMember.fetch_first_workspace(db, user.id)
-    workspace_id = str(membership.workspace_id) if membership else None
-    access_token = create_access_token(str(user.id), role or "user", workspace_id)
+    access_token = create_access_token(str(user.id), role or "user", None)
     refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
@@ -64,9 +62,7 @@ async def refresh_token(refresh_token: str, db: AsyncSession = Depends(get_db)) 
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
     role = await UserRole.fetch_primary_role(db, user.id)
-    membership = await WorkspaceMember.fetch_first_workspace(db, user.id)
-    workspace_id = str(membership.workspace_id) if membership else None
-    access_token = create_access_token(str(user.id), role or "user", workspace_id)
+    access_token = create_access_token(str(user.id), role or "user", None)
     new_refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
 
