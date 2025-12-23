@@ -25,6 +25,11 @@ ALLOWED_MODELS = {
     "gpt-5.1-codex-max",
 }
 
+REASONING_EFFORT_MODELS = {
+    "gpt-5-mini",
+    "gpt-5.1-codex-max",
+}
+
 PROVIDER_SECRET_KEYS = {
     "openai": "OPENAI_KEY",
     "deepseek": "DEEPSEEK_KEY",
@@ -53,6 +58,8 @@ class AIClient:
             "messages": messages,
             "max_tokens": max_tokens,
         }
+        if model_name in REASONING_EFFORT_MODELS:
+            payload["reasoning"] = {"effort": "high"}
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
