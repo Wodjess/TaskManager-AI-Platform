@@ -57,6 +57,8 @@ backend/
 # [x] backend/app/schemas/workspace.py — схемы workspace и участников.
 # [x] backend/app/api/v1/routers/profiles.py — профили пользователей (me и список по workspace).
 # [x] backend/app/schemas/profile.py — схемы профилей.
+# [x] backend/app/api/v1/routers/workspace_secrets.py — запись и получение workspace секретов.
+# [x] backend/app/schemas/workspace_secret.py — схемы запросов для workspace секретов.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
