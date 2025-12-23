@@ -6,7 +6,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -86,8 +85,11 @@ const CommitSelector = ({
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
     try {
-      const data = await apiPost<{ repos: Array<{ full_name: string }>; error?: string }>('/get-gitlab-repos', {});
+      const { data, error } = await supabase.functions.invoke('get-gitlab-repos', {
+        body: {}
+      });
 
+      if (error) throw error;
       if (data.error) throw new Error(data.error);
 
       const repoNames = data.repos.map((r: any) => r.full_name);
@@ -118,9 +120,14 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching branches for repo:', repo);
-      const data = await apiPost<{ branches: Array<{ name: string }>; error?: string }>('/get-gitlab-branches', {
-        repo: repo,
+      const { data, error } = await supabase.functions.invoke('get-gitlab-branches', {
+        body: { repo: repo }
       });
+
+      if (error) {
+        console.error('Supabase function error:', error);
+        throw error;
+      }
 
       if (data.error) {
         console.error('GitLab API error:', data.error);
@@ -159,11 +166,11 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching commits for:', repo, 'branch:', branch, 'author:', username);
-      const data = await apiPost<{ commits: Commit[]; error?: string }>('/get-gitlab-commits', {
-        repo: repo,
-        branch,
-        author: username,
+      const { data, error } = await supabase.functions.invoke('get-gitlab-commits', {
+        body: { repo: repo, branch, author: username }
       });
+
+      if (error) throw error;
 
       if (data.error) {
         throw new Error(data.error);
@@ -183,9 +190,12 @@ const CommitSelector = ({
 
     const poll = async (): Promise<void> => {
       try {
-        const data = await apiPost<{ status: string; result?: any; errorMessage?: string }>('/check-verification', {
-          jobId,
+        const { data, error } = await supabase.functions.invoke('check-verification', {
+          body: { jobId }
         });
+
+        if (error) throw error;
+
         console.log('Polling status:', data.status);
 
         if (data.status === 'completed') {
@@ -294,12 +304,16 @@ const CommitSelector = ({
 
     try {
       console.log('Starting verification job...');
-      const data = await apiPost<{ jobId: string; error?: string }>('/start-verification', {
-        repo: repo,
-        commitSha: selectedCommit,
-        taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
-        taskId: taskId,
+      const { data, error } = await supabase.functions.invoke('start-verification', {
+        body: {
+          repo: repo,
+          commitSha: selectedCommit,
+          taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
+          taskId: taskId
+        }
       });
+
+      if (error) throw error;
 
       if (data.error) {
         throw new Error(data.error);

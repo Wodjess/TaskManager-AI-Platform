@@ -11,7 +11,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { apiPost } from "@/api/client";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { format, addDays } from "date-fns";
@@ -289,11 +288,29 @@ export const AIWriterTab = () => {
       isRunning: true
     });
     try {
+      const {
+        data: {
+          session
+        }
+      } = await supabase.auth.getSession();
+      if (!session) throw new Error("Не авторизован");
       const dateStr = format(selectedDate, "yyyy-MM-dd");
-      const result = await apiPost<{ job_id?: string; message?: string }>('/update-documentation', {
-        date: dateStr,
-        days: selectedDays,
+      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({
+          date: dateStr,
+          days: selectedDays
+        })
       });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to start documentation update");
+      }
+      const result = await response.json();
       if (result.job_id) {
         setCurrentJobId(result.job_id);
         fetchQueueItems(result.job_id);
@@ -367,7 +384,24 @@ export const AIWriterTab = () => {
   const handleFullProjectScan = async () => {
     setIsFullScanRunning(true);
     try {
-      const result = await apiPost<{ job_id?: string }>('/full-project-documentation');
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Не авторизован");
+
+      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/full-project-documentation`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({})
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || "Failed to start full project scan");
+      }
+
+      const result = await response.json();
       if (result.job_id) {
         setCurrentJobId(result.job_id);
         fetchQueueItems(result.job_id);

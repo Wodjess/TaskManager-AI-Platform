@@ -32,12 +32,7 @@ SET search_path = public
 AS $$
 DECLARE
   new_schedule text;
-  backend_url text := COALESCE(current_setting('app.backend_url', true), 'http://localhost:8000');
-  backend_auth_token text := current_setting('app.backend_auth_token', true);
-  auth_header text := CASE
-    WHEN backend_auth_token IS NULL OR backend_auth_token = '' THEN NULL
-    ELSE 'Bearer ' || backend_auth_token
-  END;
+  anon_key text := 'REDACTED_SUPABASE_ANON_KEY';
 BEGIN
   -- Determine schedule based on days
   CASE new_days
@@ -61,19 +56,11 @@ BEGIN
       new_schedule,
       format($cmd$
         SELECT net.http_post(
-          url := %L,
-          headers := jsonb_strip_nulls(jsonb_build_object(
-            'Content-Type', 'application/json',
-            'Authorization', %s
-          )),
-          body := jsonb_build_object('days', %s)
+          url := 'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation',
+          headers := '{"Content-Type": "application/json", "Authorization": "Bearer %s"}'::jsonb,
+          body := '{"days": %s}'::jsonb
         ) AS request_id;
-      $cmd$, backend_url || '/update-documentation',
-      CASE
-        WHEN auth_header IS NULL THEN 'NULL'
-        ELSE quote_literal(auth_header)
-      END,
-      new_days)
+      $cmd$, anon_key, new_days)
     );
   END IF;
 END;

@@ -11,8 +11,7 @@ SET search_path TO 'public'
 AS $function$
 DECLARE
   workspace_record RECORD;
-  backend_url text := COALESCE(current_setting('app.backend_url', true), 'http://localhost:8000');
-  backend_auth_token text := current_setting('app.backend_auth_token', true);
+  anon_key text := 'REDACTED_SUPABASE_ANON_KEY';
 BEGIN
   -- Iterate through all active workspaces that have Git credentials configured
   FOR workspace_record IN 
@@ -27,21 +26,17 @@ BEGIN
   LOOP
     -- Call Edge Function with workspaceId
     PERFORM net.http_post(
-      url := backend_url || '/summarize-daily-work',
-      headers := jsonb_strip_nulls(jsonb_build_object(
+      url := 'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/summarize-daily-work',
+      headers := jsonb_build_object(
         'Content-Type', 'application/json',
-        'Authorization', CASE
-          WHEN backend_auth_token IS NULL OR backend_auth_token = '' THEN NULL
-          ELSE 'Bearer ' || backend_auth_token
-        END
-      )),
+        'Authorization', 'Bearer ' || anon_key
+      ),
       body := jsonb_build_object(
         'force', true, 
         'date', CURRENT_DATE::text,
         'workspaceId', workspace_record.id::text
       )
     );
-    PERFORM pg_sleep(0.1);
   END LOOP;
 END;
 $function$;
@@ -55,8 +50,7 @@ SET search_path TO 'public'
 AS $function$
 DECLARE
   workspace_record RECORD;
-  backend_url text := COALESCE(current_setting('app.backend_url', true), 'http://localhost:8000');
-  backend_auth_token text := current_setting('app.backend_auth_token', true);
+  anon_key text := 'REDACTED_SUPABASE_ANON_KEY';
 BEGIN
   -- Iterate through all active workspaces that have Git credentials configured
   FOR workspace_record IN 
@@ -71,20 +65,16 @@ BEGIN
   LOOP
     -- Call Edge Function with workspaceId
     PERFORM net.http_post(
-      url := backend_url || '/estimate-commit-hours',
-      headers := jsonb_strip_nulls(jsonb_build_object(
+      url := 'https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/estimate-commit-hours',
+      headers := jsonb_build_object(
         'Content-Type', 'application/json',
-        'Authorization', CASE
-          WHEN backend_auth_token IS NULL OR backend_auth_token = '' THEN NULL
-          ELSE 'Bearer ' || backend_auth_token
-        END
-      )),
+        'Authorization', 'Bearer ' || anon_key
+      ),
       body := jsonb_build_object(
         'date', CURRENT_DATE::text,
         'workspaceId', workspace_record.id::text
       )
     );
-    PERFORM pg_sleep(0.1);
   END LOOP;
 END;
 $function$;

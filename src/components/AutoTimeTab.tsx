@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { apiPost } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -159,11 +158,17 @@ export function AutoTimeTab() {
     setRunning(true);
     setResults([]);
     try {
-      const data = await apiPost<{ results?: EstimationResult[] }>('/estimate-commit-hours', {
-        date: selectedDate,
-        force,
-        workspaceId: currentWorkspaceId,
+      const {
+        data,
+        error
+      } = await supabase.functions.invoke("estimate-commit-hours", {
+        body: {
+          date: selectedDate,
+          force,
+          workspaceId: currentWorkspaceId
+        }
       });
+      if (error) throw error;
       if (data.results) {
         setResults(data.results);
       }
@@ -201,13 +206,13 @@ export function AutoTimeTab() {
               <PopoverTrigger asChild>
                 <Button variant="outline" className={cn("w-[240px] justify-start text-left font-normal", !selectedDate && "text-muted-foreground")}>
                   <CalendarIcon className="mr-2 h-4 w-4" />
-                  {selectedDate ? format(new Date(selectedDate + "T00:00:00"), "dd MMMM yyyy", {
+                  {selectedDate ? format(new Date(selectedDate), "dd MMMM yyyy", {
                   locale: ru
                 }) : <span>Выберите дату</span>}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar mode="single" selected={new Date(selectedDate + "T00:00:00")} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus className="pointer-events-auto" />
+                <Calendar mode="single" selected={new Date(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus className="pointer-events-auto" />
               </PopoverContent>
             </Popover>
             <Button onClick={() => runEstimation(false)} disabled={running || enabledCount === 0}>
@@ -291,7 +296,7 @@ export function AutoTimeTab() {
 
       {results.length > 0 && <Card>
           <CardHeader>
-            <CardTitle>Результаты оценки за {format(new Date(selectedDate + "T00:00:00"), "dd MMMM yyyy", {
+            <CardTitle>Результаты оценки за {format(new Date(selectedDate), "dd MMMM yyyy", {
             locale: ru
           })}</CardTitle>
           </CardHeader>

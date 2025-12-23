@@ -12,10 +12,9 @@ import { LogOut, User, Shield } from 'lucide-react';
 
 const Index = () => {
   console.log('Index component rendering...');
-  const { user, loading: authLoading, signOut, isSessionStable } = useAuth();
+  const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
-  const [initialCheckDone, setInitialCheckDone] = useState(false);
   const navigate = useNavigate();
   
   const handleSignOut = async () => {
@@ -28,19 +27,8 @@ const Index = () => {
     authLoading,
     isAdmin,
     isSuperAdmin,
-    roleLoading,
-    initialCheckDone,
-    isSessionStable
+    roleLoading
   });
-
-  // Delay initial auth check to allow session to be established
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      console.log('Initial check timer completed');
-      setInitialCheckDone(true);
-    }, 500);
-    return () => clearTimeout(timer);
-  }, []);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -49,26 +37,24 @@ const Index = () => {
         .from('profiles')
         .select('*')
         .eq('user_id', user.id)
-        .maybeSingle();
+        .single();
 
-      if (error && error.code !== 'PGRST116') throw error;
+      if (error) throw error;
       setProfile(data);
     } catch (error) {
       console.error('Error fetching profile:', error);
-      setProfile(null);
     }
   };
 
-  // Wait for session to be stable before fetching profile
   useEffect(() => {
-    if (user && isSessionStable) {
+    if (user) {
       fetchUserProfile();
     }
-  }, [user, isSessionStable]);
+  }, [user]);
 
-  // Authentication redirect check - only after initial delay
-  if (!authLoading && !user && initialCheckDone) {
-    console.log('Redirecting to auth after initial check...');
+  // Authentication redirect check
+  if (!authLoading && !user) {
+    console.log('Redirecting to auth...');
     return <Navigate to="/auth" replace />;
   }
 

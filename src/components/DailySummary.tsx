@@ -6,7 +6,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collap
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Calendar } from './ui/calendar';
 import { supabase } from '@/integrations/supabase/client';
-import { apiPost } from '@/api/client';
 import { toast } from './ui/use-toast';
 import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon, MessageCircle } from 'lucide-react';
 import { format } from 'date-fns';
@@ -104,11 +103,11 @@ export const DailySummary = () => {
         }
       }
 
-      const result = await apiPost<DailySummaryData>('/summarize-daily-work', {
-        date: dateStr,
-        force,
-        workspaceId: currentWorkspaceId,
+      const { data: result, error } = await supabase.functions.invoke('summarize-daily-work', {
+        body: { date: dateStr, force, workspaceId: currentWorkspaceId }
       });
+
+      if (error) throw error;
 
       setData(result);
       toast({
