@@ -213,3 +213,6 @@ backend/
 - **Workspace isolation**: каждый API endpoint обязан проверять `workspace_id`.
 - **AI ключи**: использовать `workspace_secrets` вместо глобальных env, как в Edge Functions.
 - **Rate limits**: для OpenAI/DeepSeek добавить retry/backoff (как в `estimate-commit-hours`).
+
+## Логи изменений
+- 2025-12-24: добавлен сервис `backend/app/services/git_providers.py` и API endpoints `/repos`, `/commits`, `/file` для GitHub/GitLab.

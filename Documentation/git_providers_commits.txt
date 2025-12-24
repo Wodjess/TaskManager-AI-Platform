@@ -1,0 +1,21 @@
+https://dev.swifttask.ru/api/v1/commits
+Этот эндпоинт возвращает коммиты выбранного репозитория и ветки, отфильтрованные по username пользователя. Внутри выполняется проверка принадлежности пользователя к workspace и верификация существования репозитория и ветки. Источник GitHub/GitLab выбирается по ключам workspace.
+[пример input json]:
+
+{
+  "workspace_uuid": "uuid",
+  "user_access_token": "VALID_TOKEN",
+  "Repo_name": "org/repo1",
+  "Branch_name": "main"
+}
+
+[пример success json output]:
+[
+  {
+    "id": "abc123def456",
+    "message": "fix: исправлен баг авторизации",
+    "author_name": "username",
+    "authored_date": "24.12.2025",
+    "web_url": "https://gitlab.example.com/org/repo1/-/commit/abc123"
+  }
+]

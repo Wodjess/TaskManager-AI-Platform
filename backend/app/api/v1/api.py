@@ -1,6 +1,13 @@
 from fastapi import APIRouter
 
-from app.api.v1.routers import ai_client, auth, profiles, workspace_secrets, workspaces
+from app.api.v1.routers import (
+    ai_client,
+    auth,
+    git_providers,
+    profiles,
+    workspace_secrets,
+    workspaces,
+)
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
@@ -8,3 +15,4 @@ api_router.include_router(workspaces.router)
 api_router.include_router(profiles.router)
 api_router.include_router(workspace_secrets.router)
 api_router.include_router(ai_client.router)
+api_router.include_router(git_providers.router)

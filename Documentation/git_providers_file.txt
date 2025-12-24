@@ -1,0 +1,17 @@
+https://dev.swifttask.ru/api/v1/file
+Этот эндпоинт возвращает содержимое файлов из указанного коммита. Для доверенных расширений и файлов, которые не превышают лимит, возвращается полный контент; иначе — только diff. Источник GitHub/GitLab определяется по секретам workspace.
+[пример input json]:
+
+{
+  "workspace_uuid": "uuid",
+  "commit_id": "abc123def456",
+  "Trusted_Extensions": [
+    {"Extension_Name": ".py", "file_limit": 50000},
+    {"Extension_Name": ".js", "file_limit": 50000}
+  ]
+}
+
+[пример success json output]:
+{
+  "commit_info": "Changed Files (Full Content):\nFile: src/app.py\nChanges: +1 -0\nprint('hello')\nChanged Files (OnlyDiff):\nFile: scripts/deploy.sh\nChanges: +1 -1\n+echo deploy\n-echo old"
+}
