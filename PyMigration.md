@@ -216,3 +216,4 @@ backend/
 
 ## Логи изменений
 - 2025-12-24: добавлен сервис `backend/app/services/git_providers.py` и API endpoints `/repos`, `/commits`, `/file` для GitHub/GitLab.
+- 2025-12-25: ✅ реализованы endpoints `/tasks/*` (create/list/get/update/delete), ✅ добавлены model/schema/service/router, ✅ таблица `public.tasks` используется как есть, ✅ поддержаны поля title/description/status/assigned_to/priority/deadline и git/ai поля.

@@ -5,6 +5,7 @@ from app.api.v1.routers import (
     auth,
     git_providers,
     profiles,
+    tasks,
     workspace_secrets,
     workspaces,
 )
@@ -16,3 +17,4 @@ api_router.include_router(profiles.router)
 api_router.include_router(workspace_secrets.router)
 api_router.include_router(ai_client.router)
 api_router.include_router(git_providers.router)
+api_router.include_router(tasks.router)
