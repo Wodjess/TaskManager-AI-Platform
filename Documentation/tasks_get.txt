@@ -1,0 +1,25 @@
+Endpoint: https://dev.swifttask.ru/api/v1/tasks/get
+
+Возвращает одну задачу по id внутри workspace. Перед выполнением проверяется, что пользователь состоит в workspace; администратор может получать любые задачи, участник — только свои.
+
+[input json]
+{
+  "workspace_uuid": "uuid",
+  "task_id": "uuid"
+}
+
+[success output]
+{
+  "id": "uuid",
+  "title": "Подготовить отчет",
+  "description": "Собрать метрики за неделю",
+  "assigned_to": "uuid",
+  "assigned_by": "uuid",
+  "status": "in_progress",
+  "priority": 5,
+  "deadline": "2024-01-10T12:00:00Z",
+  "created_at": "2024-01-01T00:00:00Z",
+  "updated_at": "2024-01-03T00:00:00Z",
+  "completed_at": null,
+  "workspace_id": "uuid"
+}

@@ -3,6 +3,7 @@ from app.api.v1.routers import (
     auth,
     git_providers,
     profiles,
+    tasks,
     workspace_secrets,
     workspaces,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "auth",
     "git_providers",
     "profiles",
+    "tasks",
     "workspace_secrets",
     "workspaces",
 ]

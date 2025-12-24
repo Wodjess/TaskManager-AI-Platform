@@ -3,6 +3,7 @@ from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.base import Base
 from app.db.models.invitation import Invitation
 from app.db.models.profile import Profile
+from app.db.models.task import Task
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
@@ -15,6 +16,7 @@ __all__ = [
     "Base",
     "Invitation",
     "Profile",
+    "Task",
     "TokenUsageLog",
     "UserRole",
     "Workspace",

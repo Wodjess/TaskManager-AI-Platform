@@ -1,0 +1,44 @@
+Endpoint: https://dev.swifttask.ru/api/v1/tasks/list
+
+Возвращает список задач в workspace с фильтрами, сортировкой и пагинацией. Перед выполнением проверяется, что пользователь состоит в workspace. Администратор получает все задачи, обычный участник — только свои.
+
+[input json]
+{
+  "workspace_uuid": "uuid",
+  "filters": {
+    "status": ["pending", "in_progress"],
+    "assigned_to": null,
+    "assigned_by": null,
+    "search": "отчет",
+    "deadline_before": "2024-02-01T00:00:00Z",
+    "deadline_after": null,
+    "priority_min": 1,
+    "priority_max": 8,
+    "github_repo": "org/repo",
+    "branch": "main",
+    "code_review_passed": true
+  },
+  "pagination": { "limit": 50, "offset": 0 },
+  "sort": { "field": "created_at", "direction": "desc" }
+}
+
+[success output]
+{
+  "total": 2,
+  "items": [
+    {
+      "id": "uuid",
+      "title": "Подготовить отчет",
+      "description": "Собрать метрики за неделю",
+      "assigned_to": "uuid",
+      "assigned_by": "uuid",
+      "status": "pending",
+      "priority": 5,
+      "deadline": "2024-01-10T12:00:00Z",
+      "created_at": "2024-01-01T00:00:00Z",
+      "updated_at": "2024-01-01T00:00:00Z",
+      "completed_at": null,
+      "workspace_id": "uuid"
+    }
+  ]
+}
