@@ -1,0 +1,678 @@
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.workspace_secret import WorkspaceSecret
+
+GITHUB_API_BASE = "https://api.github.com"
+
+
+@dataclass(frozen=True)
+class GitProviderConfig:
+    provider: str
+    token: str
+    base_url: str | None = None
+
+
+class GitProviderService:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def list_repos(self, workspace_id: str) -> list[dict[str, Any]]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                repos = await self._list_github_repos(client, provider.token)
+                repos_with_branches = []
+                for repo in repos:
+                    branches = await self._list_github_branches(
+                        client, provider.token, repo["full_name"]
+                    )
+                    repos_with_branches.append(
+                        {
+                            "reponame": repo["full_name"],
+                            "branches": [
+                                {"branch_name": branch} for branch in branches
+                            ],
+                        }
+                    )
+                return repos_with_branches
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                projects = await self._list_gitlab_projects(
+                    client, provider.token, provider.base_url
+                )
+                repos_with_branches = []
+                for project in projects:
+                    branches = await self._list_gitlab_branches(
+                        client, provider.token, provider.base_url, project["id"]
+                    )
+                    repos_with_branches.append(
+                        {
+                            "reponame": project["path_with_namespace"],
+                            "branches": [
+                                {"branch_name": branch} for branch in branches
+                            ],
+                        }
+                    )
+                return repos_with_branches
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def list_commits(
+        self,
+        workspace_id: str,
+        repo_name: str,
+        branch_name: str,
+        username: str,
+    ) -> list[dict[str, str]]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                repo = await self._find_github_repo(client, provider.token, repo_name)
+                branches = await self._list_github_branches(
+                    client, provider.token, repo["full_name"]
+                )
+                if branch_name not in branches:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Branch not found",
+                    )
+                commits = await self._list_github_commits(
+                    client,
+                    provider.token,
+                    repo["full_name"],
+                    branch_name,
+                    username,
+                )
+                return [self._format_github_commit(commit) for commit in commits]
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo_name
+                )
+                branches = await self._list_gitlab_branches(
+                    client, provider.token, provider.base_url, project["id"]
+                )
+                if branch_name not in branches:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Branch not found",
+                    )
+                commits = await self._list_gitlab_commits(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    branch_name,
+                    username,
+                )
+                return [self._format_gitlab_commit(commit) for commit in commits]
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def get_commit_files(
+        self,
+        workspace_id: str,
+        commit_id: str,
+        trusted_extensions: list[dict[str, Any]],
+    ) -> str:
+        provider = await self._resolve_provider(workspace_id)
+        extension_limits = {
+            item["extension_name"].lower(): item["file_limit"]
+            for item in trusted_extensions
+        }
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                repo, commit_data = await self._find_github_commit(
+                    client, provider.token, commit_id
+                )
+                files = commit_data.get("files") or []
+                return await self._build_github_commit_info(
+                    client,
+                    provider.token,
+                    repo["full_name"],
+                    commit_id,
+                    files,
+                    extension_limits,
+                )
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_commit(
+                    client, provider.token, provider.base_url, commit_id
+                )
+                diffs = await self._get_gitlab_commit_diffs(
+                    client, provider.token, provider.base_url, project["id"], commit_id
+                )
+                return await self._build_gitlab_commit_info(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    commit_id,
+                    diffs,
+                    extension_limits,
+                )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def _resolve_provider(self, workspace_id: str) -> GitProviderConfig:
+        gitlab_token = await self._get_secret(workspace_id, "GITLAB_KEY")
+        if gitlab_token:
+            gitlab_url = await self._get_secret(workspace_id, "GITLAB_URL")
+            if not gitlab_url:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="GitLab URL not found",
+                )
+            base_url = gitlab_url.rstrip("/") + "/api/v4"
+            return GitProviderConfig("gitlab", gitlab_token, base_url)
+        github_token = await self._get_secret(workspace_id, "GITHUB_KEY")
+        if github_token:
+            return GitProviderConfig("github", github_token)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Git provider secrets not found",
+        )
+
+    async def _get_secret(self, workspace_id: str, secret_key: str) -> str | None:
+        result = await self.db.execute(
+            select(WorkspaceSecret).where(
+                WorkspaceSecret.workspace_id == workspace_id,
+                WorkspaceSecret.secret_key == secret_key,
+            )
+        )
+        secret = result.scalars().first()
+        return secret.secret_value if secret else None
+
+    async def _list_github_repos(
+        self, client: httpx.AsyncClient, token: str
+    ) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {token}"}
+        repos = await self._github_paginate(
+            client,
+            f"{GITHUB_API_BASE}/user/repos",
+            headers,
+            params={"per_page": 100, "type": "all", "sort": "full_name"},
+        )
+        orgs = await self._github_paginate(
+            client,
+            f"{GITHUB_API_BASE}/user/orgs",
+            headers,
+            params={"per_page": 100},
+        )
+        org_repos: list[dict[str, Any]] = []
+        for org in orgs:
+            login = org.get("login")
+            if not login:
+                continue
+            org_repos.extend(
+                await self._github_paginate(
+                    client,
+                    f"{GITHUB_API_BASE}/orgs/{login}/repos",
+                    headers,
+                    params={"per_page": 100, "type": "all"},
+                )
+            )
+        merged: dict[str, dict[str, Any]] = {
+            repo["full_name"]: repo for repo in repos + org_repos if repo.get("full_name")
+        }
+        return list(merged.values())
+
+    async def _list_github_branches(
+        self, client: httpx.AsyncClient, token: str, full_name: str
+    ) -> list[str]:
+        headers = {"Authorization": f"Bearer {token}"}
+        branches = await self._github_paginate(
+            client,
+            f"{GITHUB_API_BASE}/repos/{full_name}/branches",
+            headers,
+            params={"per_page": 100},
+        )
+        return [branch.get("name") for branch in branches if branch.get("name")]
+
+    async def _list_github_commits(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        branch_name: str,
+        username: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {token}"}
+        return await self._github_paginate(
+            client,
+            f"{GITHUB_API_BASE}/repos/{full_name}/commits",
+            headers,
+            params={
+                "per_page": 100,
+                "sha": branch_name,
+                "author": username,
+            },
+        )
+
+    async def _find_github_repo(
+        self, client: httpx.AsyncClient, token: str, repo_name: str
+    ) -> dict[str, Any]:
+        repos = await self._list_github_repos(client, token)
+        matches = [
+            repo
+            for repo in repos
+            if repo_name.lower() in {repo.get("name", "").lower(), repo.get("full_name", "").lower()}
+        ]
+        if not matches:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
+        if len(matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Repository name is ambiguous",
+            )
+        return matches[0]
+
+    async def _find_github_commit(
+        self, client: httpx.AsyncClient, token: str, commit_id: str
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        repos = await self._list_github_repos(client, token)
+        headers = {"Authorization": f"Bearer {token}"}
+        for repo in repos:
+            full_name = repo.get("full_name")
+            if not full_name:
+                continue
+            url = f"{GITHUB_API_BASE}/repos/{full_name}/commits/{commit_id}"
+            response = await client.get(url, headers=headers)
+            if response.status_code == 404:
+                continue
+            if response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"GitHub error: {response.text}",
+                )
+            return repo, response.json()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Commit not found",
+        )
+
+    async def _get_github_file_content(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        path: str,
+        commit_id: str,
+    ) -> str | None:
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"{GITHUB_API_BASE}/repos/{full_name}/contents/{quote(path)}"
+        response = await client.get(url, headers=headers, params={"ref": commit_id})
+        if response.status_code == 404:
+            return None
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"GitHub error: {response.text}",
+            )
+        data = response.json()
+        content = data.get("content")
+        if not content:
+            return None
+        encoding = data.get("encoding", "base64")
+        if encoding != "base64":
+            return None
+        return base64.b64decode(content).decode("utf-8", errors="replace")
+
+    async def _list_gitlab_projects(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"PRIVATE-TOKEN": token}
+        return await self._gitlab_paginate(
+            client,
+            f"{base_url}/projects",
+            headers,
+            params={"membership": "true", "per_page": 100},
+        )
+
+    async def _list_gitlab_branches(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+    ) -> list[str]:
+        headers = {"PRIVATE-TOKEN": token}
+        branches = await self._gitlab_paginate(
+            client,
+            f"{base_url}/projects/{project_id}/repository/branches",
+            headers,
+            params={"per_page": 100},
+        )
+        return [branch.get("name") for branch in branches if branch.get("name")]
+
+    async def _list_gitlab_commits(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        branch_name: str,
+        username: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"PRIVATE-TOKEN": token}
+        return await self._gitlab_paginate(
+            client,
+            f"{base_url}/projects/{project_id}/repository/commits",
+            headers,
+            params={
+                "per_page": 100,
+                "ref_name": branch_name,
+                "author": username,
+            },
+        )
+
+    async def _find_gitlab_project(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        repo_name: str,
+    ) -> dict[str, Any]:
+        projects = await self._list_gitlab_projects(client, token, base_url)
+        matches = [
+            project
+            for project in projects
+            if repo_name.lower()
+            in {
+                project.get("path", "").lower(),
+                project.get("path_with_namespace", "").lower(),
+            }
+        ]
+        if not matches:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Repository not found",
+            )
+        if len(matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Repository name is ambiguous",
+            )
+        return matches[0]
+
+    async def _find_gitlab_commit(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        commit_id: str,
+    ) -> dict[str, Any]:
+        projects = await self._list_gitlab_projects(client, token, base_url)
+        headers = {"PRIVATE-TOKEN": token}
+        for project in projects:
+            project_id = project.get("id")
+            if not project_id:
+                continue
+            url = f"{base_url}/projects/{project_id}/repository/commits/{commit_id}"
+            response = await client.get(url, headers=headers)
+            if response.status_code == 404:
+                continue
+            if response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"GitLab error: {response.text}",
+                )
+            return project
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Commit not found",
+        )
+
+    async def _get_gitlab_commit_diffs(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        commit_id: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"PRIVATE-TOKEN": token}
+        response = await client.get(
+            f"{base_url}/projects/{project_id}/repository/commits/{commit_id}/diff",
+            headers=headers,
+        )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"GitLab error: {response.text}",
+            )
+        return response.json()
+
+    async def _get_gitlab_file_content(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        path: str,
+        commit_id: str,
+    ) -> str | None:
+        headers = {"PRIVATE-TOKEN": token}
+        encoded_path = quote(path, safe="")
+        url = f"{base_url}/projects/{project_id}/repository/files/{encoded_path}"
+        response = await client.get(url, headers=headers, params={"ref": commit_id})
+        if response.status_code == 404:
+            return None
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"GitLab error: {response.text}",
+            )
+        data = response.json()
+        content = data.get("content")
+        if not content:
+            return None
+        return base64.b64decode(content).decode("utf-8", errors="replace")
+
+    async def _github_paginate(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        params: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        next_url = url
+        next_params = params
+        while next_url:
+            response = await client.get(next_url, headers=headers, params=next_params)
+            if response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"GitHub error: {response.text}",
+                )
+            data = response.json()
+            if isinstance(data, list):
+                items.extend(data)
+            link_header = response.headers.get("Link")
+            next_url = self._parse_github_next_link(link_header)
+            next_params = None
+        return items
+
+    @staticmethod
+    def _parse_github_next_link(link_header: str | None) -> str | None:
+        if not link_header:
+            return None
+        for part in link_header.split(","):
+            if 'rel="next"' in part:
+                start = part.find("<")
+                end = part.find(">")
+                if start != -1 and end != -1:
+                    return part[start + 1 : end]
+        return None
+
+    async def _gitlab_paginate(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        params: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        next_page: str | None = "1"
+        while next_page:
+            page_params = {**(params or {}), "page": next_page, "per_page": 100}
+            response = await client.get(url, headers=headers, params=page_params)
+            if response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"GitLab error: {response.text}",
+                )
+            data = response.json()
+            if isinstance(data, list):
+                items.extend(data)
+            next_page = response.headers.get("X-Next-Page")
+        return items
+
+    @staticmethod
+    def _format_github_commit(commit: dict[str, Any]) -> dict[str, str]:
+        commit_data = commit.get("commit", {})
+        author = commit_data.get("author", {})
+        return {
+            "id": commit.get("sha", ""),
+            "message": commit_data.get("message", ""),
+            "author_name": author.get("name", ""),
+            "authored_date": GitProviderService._format_date(author.get("date")),
+            "web_url": commit.get("html_url", ""),
+        }
+
+    @staticmethod
+    def _format_gitlab_commit(commit: dict[str, Any]) -> dict[str, str]:
+        date_value = commit.get("authored_date") or commit.get("created_at")
+        return {
+            "id": commit.get("id", ""),
+            "message": commit.get("message") or commit.get("title", ""),
+            "author_name": commit.get("author_name", ""),
+            "authored_date": GitProviderService._format_date(date_value),
+            "web_url": commit.get("web_url", ""),
+        }
+
+    @staticmethod
+    def _format_date(date_value: str | None) -> str:
+        if not date_value:
+            return ""
+        try:
+            parsed = datetime.fromisoformat(date_value.replace("Z", "+00:00"))
+        except ValueError:
+            return date_value
+        return parsed.strftime("%d.%m.%Y")
+
+    async def _build_github_commit_info(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        commit_id: str,
+        files: list[dict[str, Any]],
+        extension_limits: dict[str, int],
+    ) -> str:
+        full_content_entries: list[str] = []
+        diff_entries: list[str] = []
+        for file_info in files:
+            path = file_info.get("filename", "")
+            diff_text = file_info.get("patch") or ""
+            additions, deletions = self._count_diff_changes(diff_text)
+            header = f"File: {path}\nChanges: +{additions} -{deletions}\n"
+            extension = os.path.splitext(path)[1].lower()
+            content = None
+            if extension in extension_limits:
+                content = await self._get_github_file_content(
+                    client, token, full_name, path, commit_id
+                )
+            if content is not None and len(content) <= extension_limits.get(
+                extension, 0
+            ):
+                full_content_entries.append(f"{header}{content}")
+            else:
+                diff_entries.append(f"{header}{diff_text}")
+        return self._format_commit_info(full_content_entries, diff_entries)
+
+    async def _build_gitlab_commit_info(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        commit_id: str,
+        diffs: list[dict[str, Any]],
+        extension_limits: dict[str, int],
+    ) -> str:
+        full_content_entries: list[str] = []
+        diff_entries: list[str] = []
+        for diff_info in diffs:
+            path = diff_info.get("new_path") or diff_info.get("old_path") or ""
+            diff_text = diff_info.get("diff") or ""
+            additions, deletions = self._count_diff_changes(diff_text)
+            header = f"File: {path}\nChanges: +{additions} -{deletions}\n"
+            extension = os.path.splitext(path)[1].lower()
+            content = None
+            if extension in extension_limits:
+                content = await self._get_gitlab_file_content(
+                    client, token, base_url, project_id, path, commit_id
+                )
+            if content is not None and len(content) <= extension_limits.get(
+                extension, 0
+            ):
+                full_content_entries.append(f"{header}{content}")
+            else:
+                diff_entries.append(f"{header}{diff_text}")
+        return self._format_commit_info(full_content_entries, diff_entries)
+
+    @staticmethod
+    def _count_diff_changes(diff_text: str) -> tuple[int, int]:
+        additions = 0
+        deletions = 0
+        for line in diff_text.splitlines():
+            if line.startswith("+++") or line.startswith("---"):
+                continue
+            if line.startswith("+"):
+                additions += 1
+            elif line.startswith("-"):
+                deletions += 1
+        return additions, deletions
+
+    @staticmethod
+    def _format_commit_info(
+        full_content_entries: list[str],
+        diff_entries: list[str],
+    ) -> str:
+        sections: list[str] = []
+        if full_content_entries:
+            sections.append("Changed Files (Full Content):")
+            sections.extend(full_content_entries)
+        if diff_entries:
+            sections.append("Changed Files (OnlyDiff):")
+            sections.extend(diff_entries)
+        return "\n".join(sections)
