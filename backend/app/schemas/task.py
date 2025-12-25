@@ -94,3 +94,27 @@ class TaskGetRequest(BaseModel):
 class TaskDeleteRequest(BaseModel):
     workspace_uuid: str
     task_id: str
+
+
+class TaskVerifyCodeRequest(BaseModel):
+    user_access_token: str
+    task_id: str | None = None
+    workspace_uuid: str | None = None
+    commit_sha: str
+    repo: str | None = None
+    task_description: str | None = None
+
+
+class TaskVerifyCommitInfo(BaseModel):
+    message: str
+    author: str
+    date: str
+    filesChanged: int
+
+
+class TaskVerifyResponse(BaseModel):
+    passed: bool
+    confidence: float
+    feedback: str
+    issues: list[str]
+    commitInfo: TaskVerifyCommitInfo

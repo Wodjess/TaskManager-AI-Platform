@@ -175,6 +175,48 @@ class GitProviderService:
             detail="Unsupported git provider",
         )
 
+    async def get_commit_meta(
+        self,
+        workspace_id: str,
+        repo: str | None,
+        commit_id: str,
+    ) -> dict[str, Any]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                if repo:
+                    repo_info = await self._find_github_repo(client, provider.token, repo)
+                    commit_data = await self._get_github_commit(
+                        client, provider.token, repo_info["full_name"], commit_id
+                    )
+                else:
+                    _, commit_data = await self._find_github_commit(
+                        client, provider.token, commit_id
+                    )
+                return self._format_github_commit_meta(commit_data)
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                if repo:
+                    project = await self._find_gitlab_project(
+                        client, provider.token, provider.base_url, repo
+                    )
+                else:
+                    project = await self._find_gitlab_commit(
+                        client, provider.token, provider.base_url, commit_id
+                    )
+                commit_data = await self._get_gitlab_commit(
+                    client, provider.token, provider.base_url, project["id"], commit_id
+                )
+                diffs = await self._get_gitlab_commit_diffs(
+                    client, provider.token, provider.base_url, project["id"], commit_id
+                )
+                return self._format_gitlab_commit_meta(commit_data, len(diffs))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
     async def _resolve_provider(self, workspace_id: str) -> GitProviderConfig:
         gitlab_token = await self._get_secret(workspace_id, "GITLAB_KEY")
         if gitlab_token:
@@ -315,6 +357,28 @@ class GitProviderService:
             detail="Commit not found",
         )
 
+    async def _get_github_commit(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        commit_id: str,
+    ) -> dict[str, Any]:
+        headers = {"Authorization": f"Bearer {token}"}
+        url = f"{GITHUB_API_BASE}/repos/{full_name}/commits/{commit_id}"
+        response = await client.get(url, headers=headers)
+        if response.status_code == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Commit not found",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"GitHub error: {response.text}",
+            )
+        return response.json()
+
     async def _get_github_file_content(
         self,
         client: httpx.AsyncClient,
@@ -450,6 +514,29 @@ class GitProviderService:
             detail="Commit not found",
         )
 
+    async def _get_gitlab_commit(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        commit_id: str,
+    ) -> dict[str, Any]:
+        headers = {"PRIVATE-TOKEN": token}
+        url = f"{base_url}/projects/{project_id}/repository/commits/{commit_id}"
+        response = await client.get(url, headers=headers)
+        if response.status_code == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Commit not found",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"GitLab error: {response.text}",
+            )
+        return response.json()
+
     async def _get_gitlab_commit_diffs(
         self,
         client: httpx.AsyncClient,
@@ -577,6 +664,29 @@ class GitProviderService:
             "author_name": commit.get("author_name", ""),
             "authored_date": GitProviderService._format_date(date_value),
             "web_url": commit.get("web_url", ""),
+        }
+
+    @staticmethod
+    def _format_github_commit_meta(commit: dict[str, Any]) -> dict[str, Any]:
+        commit_data = commit.get("commit", {})
+        author = commit_data.get("author", {})
+        files_changed = commit.get("files") or []
+        return {
+            "message": commit_data.get("message", ""),
+            "author": author.get("name", ""),
+            "date": author.get("date", ""),
+            "filesChanged": len(files_changed),
+        }
+
+    @staticmethod
+    def _format_gitlab_commit_meta(
+        commit: dict[str, Any], files_changed: int
+    ) -> dict[str, Any]:
+        return {
+            "message": commit.get("message") or commit.get("title", ""),
+            "author": commit.get("author_name", ""),
+            "date": commit.get("authored_date") or commit.get("created_at") or "",
+            "filesChanged": files_changed,
         }
 
     @staticmethod
