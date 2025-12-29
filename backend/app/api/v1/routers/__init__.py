@@ -1,6 +1,7 @@
 from app.api.v1.routers import (
     ai_client,
     auth,
+    edge_chat_about_commits,
     edge_auto_time_scheduler,
     edge_daily_summary_scheduler,
     edge_estimate_commit_hours,
@@ -18,6 +19,7 @@ from app.api.v1.routers import (
 __all__ = [
     "ai_client",
     "auth",
+    "edge_chat_about_commits",
     "edge_auto_time_scheduler",
     "edge_daily_summary_scheduler",
     "edge_estimate_commit_hours",

@@ -72,6 +72,7 @@ backend/
 # [x] BE-MIG-06 — Scheduler: добавлен /api/v1/edge/auto-time-scheduler для обхода workspaces и запуска estimate-commit-hours на вчерашнюю дату.
 # [x] BE-MIG-07 — Daily summary: добавлен /api/v1/edge/summarize-daily-work (сбор коммитов+diff → daily_summaries cache).
 # [x] BE-MIG-08 — Scheduler: добавлен /api/v1/edge/daily-summary-scheduler для обхода workspaces и запуска summarize-daily-work на текущую дату.
+# [x] BE-MIG-10 — AI: добавлен /api/v1/edge/chat-about-commits для чата по списку коммитов.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
