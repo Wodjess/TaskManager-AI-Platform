@@ -1,6 +1,7 @@
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.base import Base
+from app.db.models.daily_summary import DailySummary
 from app.db.models.invitation import Invitation
 from app.db.models.profile import Profile
 from app.db.models.task import Task
@@ -14,6 +15,7 @@ __all__ = [
     "AuthCredentials",
     "AIModelSetting",
     "Base",
+    "DailySummary",
     "Invitation",
     "Profile",
     "Task",

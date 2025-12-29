@@ -1,0 +1,39 @@
+https://dev.swifttask.ru/api/v1/edge/summarize-daily-work
+Этот эндпоинт собирает коммиты всех участников workspace за дату, подгружает diff и генерирует краткие дневные суммаризации через AI. Он принимает x-cron-secret для cron-запуска либо JWT для ручного запуска, проверяет доступ к workspace и кэширует результат в таблице daily_summaries. В ответе возвращаются суммаризации по пользователям, список без коммитов и флаг cached.
+[пример input json]:
+
+{
+  "date": "2024-05-20",
+  "force": false,
+  "workspaceId": "uuid"
+}
+
+[пример success json output]:
+{
+  "date": "2024-05-20",
+  "users": [
+    {
+      "username": "ivan",
+      "full_name": "Иван Иванов",
+      "commits_count": 3,
+      "repos_touched": ["backend"],
+      "commits": [
+        {
+          "sha": "abc123",
+          "message": "Fix auth",
+          "repo": "backend",
+          "branch": "main",
+          "date": "2024-05-20T10:15:00Z",
+          "author_login": "ivan",
+          "author_name": "Ivan",
+          "diff": "..."
+        }
+      ],
+      "summary": "Сделал правки в авторизации и улучшил обработку ошибок."
+    }
+  ],
+  "users_without_commits": ["petr"],
+  "unmatched_commits": [],
+  "cached": false,
+  "updated_at": "2024-05-20T12:00:00Z"
+}
