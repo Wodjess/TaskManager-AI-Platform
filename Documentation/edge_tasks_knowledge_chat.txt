@@ -1,0 +1,16 @@
+https://dev.swifttask.ru/api/v1/edge/tasks-knowledge-chat
+Этот эндпоинт отвечает на вопросы о задачах внутри workspace с учётом истории чата и опциональных дат. Он валидирует access-токен, проверяет membership пользователя в workspace и использует AI настройки/секреты workspace для генерации ответа на русском языке.
+[пример input json]:
+
+{
+  "question": "Какие задачи по интеграции GitLab мы делали в этом месяце?",
+  "chatHistory": [],
+  "startDate": "2025-01-01",
+  "endDate": "2025-01-31",
+  "workspaceId": "uuid"
+}
+
+[пример success json output]:
+{
+  "answer": "В январе в workspace были задачи по интеграции GitLab, включая настройку репозиториев и проверку веток..."
+}
