@@ -68,6 +68,7 @@ backend/
 # [x] BE-MIG-02 — общий cron-guard для scheduler endpoints (CRON_SECRET + super_admin).
 # [x] BE-MIG-03 — добавлен edge router /api/v1/edge/* для git parity (repos/branches/commits/commit-files) с проверкой workspace membership.
 # [x] BE-MIG-04 — AI: добавлен /api/v1/edge/estimate-task-hours с AIClient и проверками workspace membership.
+# [x] BE-MIG-05 — AI: добавлен /api/v1/edge/estimate-commit-hours для авто-подсчета времени по коммитам и записи задач.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
