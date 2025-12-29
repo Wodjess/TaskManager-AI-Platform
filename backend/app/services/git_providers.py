@@ -336,6 +336,79 @@ class GitProviderService:
             detail="Unsupported git provider",
         )
 
+    async def get_commit_files_full(
+        self,
+        workspace_id: str,
+        repo: str,
+        commit_sha: str,
+        branch: str | None = None,
+    ) -> dict[str, Any]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                commit_data = await self._get_github_commit(
+                    client, provider.token, repo, commit_sha
+                )
+                files = await self._build_github_commit_files(
+                    client,
+                    provider.token,
+                    repo,
+                    commit_sha,
+                    commit_data.get("files") or [],
+                    None,
+                )
+                commit_info = self._format_github_commit_edge(commit_data)
+                return {
+                    "files": files,
+                    "commit": {
+                        **commit_info,
+                        "branch": branch or "unknown",
+                    },
+                    "provider": provider.provider,
+                }
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                commit_data = await self._get_gitlab_commit(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    commit_sha,
+                )
+                diffs = await self._get_gitlab_commit_diffs(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    commit_sha,
+                )
+                files = await self._build_gitlab_commit_files(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    commit_sha,
+                    diffs,
+                    None,
+                )
+                commit_info = self._format_gitlab_commit_edge(commit_data)
+                return {
+                    "files": files,
+                    "commit": {
+                        **commit_info,
+                        "branch": branch or "unknown",
+                    },
+                    "provider": provider.provider,
+                }
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
     async def list_commits(
         self,
         workspace_id: str,
@@ -1155,7 +1228,7 @@ class GitProviderService:
         full_name: str,
         commit_id: str,
         files: list[dict[str, Any]],
-        extension_limits: dict[str, int],
+        extension_limits: dict[str, int] | None,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for file_info in files:
@@ -1166,14 +1239,15 @@ class GitProviderService:
             patch = file_info.get("patch")
             content = None
             extension = os.path.splitext(path)[1].lower()
-            if status != "removed" and extension in extension_limits:
+            if status != "removed" and (
+                extension_limits is None or extension in extension_limits
+            ):
                 content = await self._get_github_file_content(
                     client, token, full_name, path, commit_id
                 )
-                if content is not None and len(content) > extension_limits.get(
-                    extension, 0
-                ):
-                    content = None
+                if content is not None and extension_limits is not None:
+                    if len(content) > extension_limits.get(extension, 0):
+                        content = None
             items.append(
                 {
                     "filename": path,
@@ -1225,7 +1299,7 @@ class GitProviderService:
         project_id: int,
         commit_id: str,
         diffs: list[dict[str, Any]],
-        extension_limits: dict[str, int],
+        extension_limits: dict[str, int] | None,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for diff_info in diffs:
@@ -1237,14 +1311,15 @@ class GitProviderService:
             status = "removed" if is_deleted else "added" if is_added else "modified"
             content = None
             extension = os.path.splitext(path)[1].lower()
-            if not is_deleted and extension in extension_limits:
+            if not is_deleted and (
+                extension_limits is None or extension in extension_limits
+            ):
                 content = await self._get_gitlab_file_content(
                     client, token, base_url, project_id, path, commit_id
                 )
-                if content is not None and len(content) > extension_limits.get(
-                    extension, 0
-                ):
-                    content = None
+                if content is not None and extension_limits is not None:
+                    if len(content) > extension_limits.get(extension, 0):
+                        content = None
             items.append(
                 {
                     "filename": path,

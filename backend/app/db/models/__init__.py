@@ -7,6 +7,7 @@ from app.db.models.profile import Profile
 from app.db.models.task import Task
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.user_role import UserRole
+from app.db.models.verification_job import VerificationJob
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
@@ -21,6 +22,7 @@ __all__ = [
     "Task",
     "TokenUsageLog",
     "UserRole",
+    "VerificationJob",
     "Workspace",
     "WorkspaceMember",
     "WorkspaceSecret",

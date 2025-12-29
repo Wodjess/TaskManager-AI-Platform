@@ -1,0 +1,19 @@
+https://dev.swifttask.ru/api/v1/edge/continue-verification-chat
+Этот эндпоинт продолжает диалог с AI по результатам проверки кода, используя исходный контекст проверки и новые сообщения. Он валидирует access‑токен, проверяет membership пользователя в workspace и возвращает ответ модели.
+[пример input json]:
+
+{
+  "originalContext": "Original verification context text...",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Почему проверка не прошла?"
+    }
+  ],
+  "workspaceId": "uuid"
+}
+
+[пример success json output]:
+{
+  "response": "Проверка не прошла из‑за отсутствия проверки прав доступа в сервисе."
+}

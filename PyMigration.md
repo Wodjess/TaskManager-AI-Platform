@@ -228,3 +228,4 @@ backend/
 - 2025-12-25: ✅ реализованы endpoints `/tasks/*` (create/list/get/update/delete), ✅ добавлены model/schema/service/router, ✅ таблица `public.tasks` используется как есть, ✅ поддержаны поля title/description/status/assigned_to/priority/deadline и git/ai поля.
 - 2025-12-26: ✅ добавлен endpoint `/tasks/verify-code-with-ai`, ✅ доработаны `AIClient.chat_json` и `GitProviderService.get_commit_meta`, ✅ добавлена документация `Documentation/tasks_verify_code_with_ai.txt`.
 - 2025-12-27: ✅ добавлен endpoint `/edge/tasks-knowledge-chat`, ✅ реализована загрузка задач/профилей по workspace и AI-чат `tasks_knowledge_chat`, ✅ добавлена документация `Documentation/edge_tasks_knowledge_chat.txt`.
+- 2025-12-28: ✅ добавлены endpoints `/edge/start-verification`, `/edge/check-verification`, `/edge/continue-verification-chat`, ✅ добавлена модель `VerificationJob`, ✅ добавлена документация в `Documentation/edge_*verification*.txt`.
