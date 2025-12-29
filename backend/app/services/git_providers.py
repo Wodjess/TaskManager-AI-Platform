@@ -241,6 +241,125 @@ class GitProviderService:
             detail="Unsupported git provider",
         )
 
+    async def list_commits_since_edge(
+        self,
+        workspace_id: str,
+        repo: str,
+        branch: str,
+        since_iso: str,
+    ) -> tuple[str, list[dict[str, Any]]]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                commits = await self._list_github_commits_since(
+                    client,
+                    provider.token,
+                    repo,
+                    branch,
+                    since_iso,
+                )
+                formatted = [
+                    {
+                        "sha": commit.get("sha", ""),
+                        "message": (commit.get("commit") or {}).get("message", ""),
+                        "author": (commit.get("commit") or {}).get("author", {}).get(
+                            "name", ""
+                        ),
+                        "date": (commit.get("commit") or {}).get("author", {}).get(
+                            "date", ""
+                        ),
+                        "url": commit.get("html_url"),
+                    }
+                    for commit in commits
+                ]
+                return provider.provider, formatted
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                commits = await self._list_gitlab_commits_since(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    branch,
+                    since_iso,
+                )
+                formatted = [
+                    {
+                        "sha": commit.get("id", ""),
+                        "message": commit.get("message", ""),
+                        "author": commit.get("author_name", ""),
+                        "date": commit.get("authored_date") or "",
+                    }
+                    for commit in commits
+                ]
+                return provider.provider, formatted
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def list_commit_files_basic(
+        self,
+        workspace_id: str,
+        repo: str,
+        commit_sha: str,
+    ) -> list[dict[str, Any]]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                commit_data = await self._get_github_commit(
+                    client, provider.token, repo, commit_sha
+                )
+                files = commit_data.get("files") or []
+                return [
+                    {
+                        "filename": file_info.get("filename") or "",
+                        "status": file_info.get("status") or "modified",
+                        "deleted": (file_info.get("status") or "") == "removed",
+                    }
+                    for file_info in files
+                ]
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                diffs = await self._get_gitlab_commit_diffs(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    commit_sha,
+                )
+                items: list[dict[str, Any]] = []
+                for diff_info in diffs:
+                    path = diff_info.get("new_path") or diff_info.get("old_path") or ""
+                    deleted = bool(diff_info.get("deleted_file"))
+                    status = (
+                        "removed"
+                        if deleted
+                        else "added"
+                        if diff_info.get("new_file")
+                        else "modified"
+                    )
+                    items.append(
+                        {
+                            "filename": path,
+                            "status": status,
+                            "deleted": deleted,
+                        }
+                    )
+                return items
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
     async def get_commit_files_edge(
         self,
         workspace_id: str,
@@ -714,6 +833,26 @@ class GitProviderService:
         data = response.json()
         return data if isinstance(data, list) else []
 
+    async def _list_github_commits_since(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        branch_name: str,
+        since_iso: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"Authorization": f"Bearer {token}"}
+        return await self._github_paginate(
+            client,
+            f"{GITHUB_API_BASE}/repos/{full_name}/commits",
+            headers,
+            params={
+                "per_page": 100,
+                "sha": branch_name,
+                "since": since_iso,
+            },
+        )
+
     async def _find_github_repo(
         self, client: httpx.AsyncClient, token: str, repo_name: str
     ) -> dict[str, Any]:
@@ -897,6 +1036,27 @@ class GitProviderService:
                 "per_page": 100,
                 "ref_name": branch_name,
                 "author": username,
+            },
+        )
+
+    async def _list_gitlab_commits_since(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        branch_name: str,
+        since_iso: str,
+    ) -> list[dict[str, Any]]:
+        headers = {"PRIVATE-TOKEN": token}
+        return await self._gitlab_paginate(
+            client,
+            f"{base_url}/projects/{project_id}/repository/commits",
+            headers,
+            params={
+                "per_page": 100,
+                "ref_name": branch_name,
+                "since": since_iso,
             },
         )
 
