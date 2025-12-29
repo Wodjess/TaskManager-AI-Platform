@@ -29,6 +29,46 @@ class GitProviderService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
+    async def get_provider_config(self, workspace_id: str) -> GitProviderConfig:
+        return await self._resolve_provider(workspace_id)
+
+    async def list_projects_for_commit_hours(
+        self, workspace_id: str
+    ) -> tuple[GitProviderConfig, list[dict[str, Any]]]:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                repos = await self._list_github_repos_edge(client, provider.token)
+                formatted = [
+                    {
+                        "name": repo.get("name", ""),
+                        "full_name": repo.get("full_name", ""),
+                        "default_branch": repo.get("default_branch") or "main",
+                    }
+                    for repo in repos
+                ]
+                return provider, formatted
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                projects = await self._list_gitlab_projects_edge(
+                    client, provider.token, provider.base_url
+                )
+                formatted = [
+                    {
+                        "id": project.get("id"),
+                        "name": project.get("name", ""),
+                        "path_with_namespace": project.get("path_with_namespace", ""),
+                        "default_branch": project.get("default_branch") or "main",
+                    }
+                    for project in projects
+                ]
+                return provider, formatted
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
     async def list_repos(self, workspace_id: str) -> list[dict[str, Any]]:
         provider = await self._resolve_provider(workspace_id)
         timeout = httpx.Timeout(30.0)
