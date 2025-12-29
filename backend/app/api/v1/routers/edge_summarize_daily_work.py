@@ -465,22 +465,23 @@ async def _store_summary(
     await db.commit()
 
 
-@router.post(
-    "/summarize-daily-work",
-    response_model=EdgeSummarizeDailyWorkResponse,
-)
-async def summarize_daily_work(
-    payload: EdgeSummarizeDailyWorkRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
+async def run_summarize_daily_work(
+    db: AsyncSession,
+    workspace_id: str,
+    target_date: str | None,
+    force: bool = False,
 ) -> EdgeSummarizeDailyWorkResponse:
-    _, workspace_id = await _resolve_workspace_access(db, request, payload.workspace_id)
-    target_date = payload.date or datetime.now(timezone.utc).date().isoformat()
+    target_date = target_date or datetime.now(timezone.utc).date().isoformat()
     parsed_date = _parse_iso_date(target_date)
+    try:
+        workspace_uuid = uuid.UUID(workspace_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid workspace ID",
+        ) from exc
 
-    workspace_uuid = uuid.UUID(workspace_id)
-
-    if not payload.force:
+    if not force:
         cached = await _get_cached_summary(db, workspace_uuid, parsed_date)
         if cached:
             summary_data = cached.summary_data or {}
@@ -606,4 +607,22 @@ async def summarize_daily_work(
         **response_data,
         cached=False,
         updated_at=updated_at.isoformat(),
+    )
+
+
+@router.post(
+    "/summarize-daily-work",
+    response_model=EdgeSummarizeDailyWorkResponse,
+)
+async def summarize_daily_work(
+    payload: EdgeSummarizeDailyWorkRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> EdgeSummarizeDailyWorkResponse:
+    _, workspace_id = await _resolve_workspace_access(db, request, payload.workspace_id)
+    return await run_summarize_daily_work(
+        db=db,
+        workspace_id=workspace_id,
+        target_date=payload.date,
+        force=payload.force,
     )
