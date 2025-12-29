@@ -32,8 +32,8 @@ REASONING_EFFORT_MODELS = {
 }
 
 PROVIDER_SECRET_KEYS = {
-    "openai": "OPENAI_KEY",
-    "deepseek": "DEEPSEEK_KEY",
+    "openai": ["OPENAI_KEY"],
+    "deepseek": ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
 }
 
 
@@ -163,25 +163,26 @@ class AIClient:
         return settings
 
     async def _get_api_key(self, workspace_id: uuid.UUID, provider: str) -> str:
-        secret_key = PROVIDER_SECRET_KEYS.get(provider)
-        if not secret_key:
+        secret_keys = PROVIDER_SECRET_KEYS.get(provider)
+        if not secret_keys:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Unsupported provider",
             )
-        result = await self.db.execute(
-            select(WorkspaceSecret).where(
-                WorkspaceSecret.workspace_id == workspace_id,
-                WorkspaceSecret.secret_key == secret_key,
+        for secret_key in secret_keys:
+            result = await self.db.execute(
+                select(WorkspaceSecret).where(
+                    WorkspaceSecret.workspace_id == workspace_id,
+                    WorkspaceSecret.secret_key == secret_key,
+                )
             )
+            secret = result.scalars().first()
+            if secret:
+                return secret.secret_value
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Secret {', '.join(secret_keys)} not found",
         )
-        secret = result.scalars().first()
-        if not secret:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Secret {secret_key} not found",
-            )
-        return secret.secret_value
 
     @staticmethod
     def _normalize_model_name(model_name: str) -> str:
