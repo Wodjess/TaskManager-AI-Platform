@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1.routers import (
     ai_client,
     auth,
+    edge_estimate_task_hours,
     edge_git,
     git_providers,
     profiles,
@@ -17,6 +18,7 @@ api_router.include_router(workspaces.router)
 api_router.include_router(profiles.router)
 api_router.include_router(workspace_secrets.router)
 api_router.include_router(ai_client.router)
+api_router.include_router(edge_estimate_task_hours.router)
 api_router.include_router(edge_git.router)
 api_router.include_router(git_providers.router)
 api_router.include_router(tasks.router)

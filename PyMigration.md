@@ -67,6 +67,7 @@ backend/
 # [x] BE-MIG-01 — поддержка legacy secret keys для GitHub/GitLab/DeepSeek и fallback GITLAB_BASE_URL.
 # [x] BE-MIG-02 — общий cron-guard для scheduler endpoints (CRON_SECRET + super_admin).
 # [x] BE-MIG-03 — добавлен edge router /api/v1/edge/* для git parity (repos/branches/commits/commit-files) с проверкой workspace membership.
+# [x] BE-MIG-04 — AI: добавлен /api/v1/edge/estimate-task-hours с AIClient и проверками workspace membership.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
