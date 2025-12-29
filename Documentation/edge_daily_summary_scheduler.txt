@@ -1,0 +1,28 @@
+https://dev.swifttask.ru/api/v1/edge/daily-summary-scheduler
+Этот эндпоинт предназначен для cron-запуска суммаризации дневной активности: он обходит все активные workspaces, проверяет наличие git‑секретов и запускает summarize-daily-work на текущую дату с force=true. Доступ разрешен только по заголовку x-cron-secret, а в ответе возвращается сводка по успешным/ошибочным workspace.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{
+  "success": true,
+  "date": "2024-05-20",
+  "totalWorkspaces": 2,
+  "successCount": 1,
+  "errorCount": 0,
+  "skippedCount": 1,
+  "results": [
+    {
+      "workspaceId": "uuid",
+      "workspaceName": "Acme",
+      "status": "success"
+    },
+    {
+      "workspaceId": "uuid",
+      "workspaceName": "Beta",
+      "status": "skipped",
+      "error": "No Git provider configured"
+    }
+  ]
+}
