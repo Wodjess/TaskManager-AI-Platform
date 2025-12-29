@@ -9,6 +9,7 @@ class Settings:
     jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
     access_token_exp_minutes: int = int(os.getenv("ACCESS_TOKEN_EXP_MINUTES", "30"))
     refresh_token_exp_days: int = int(os.getenv("REFRESH_TOKEN_EXP_DAYS", "30"))
+    gitlab_base_url: str = os.getenv("GITLAB_BASE_URL", "")
 
 
 settings = Settings()

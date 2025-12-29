@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.models.workspace_secret import WorkspaceSecret
 
 GITHUB_API_BASE = "https://api.github.com"
@@ -218,9 +219,13 @@ class GitProviderService:
         )
 
     async def _resolve_provider(self, workspace_id: str) -> GitProviderConfig:
-        gitlab_token = await self._get_secret(workspace_id, "GITLAB_KEY")
+        gitlab_token = await self._get_secret(workspace_id, "GITLAB_TOKEN")
+        if not gitlab_token:
+            gitlab_token = await self._get_secret(workspace_id, "GITLAB_KEY")
         if gitlab_token:
             gitlab_url = await self._get_secret(workspace_id, "GITLAB_URL")
+            if not gitlab_url:
+                gitlab_url = settings.gitlab_base_url
             if not gitlab_url:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -228,7 +233,9 @@ class GitProviderService:
                 )
             base_url = gitlab_url.rstrip("/") + "/api/v4"
             return GitProviderConfig("gitlab", gitlab_token, base_url)
-        github_token = await self._get_secret(workspace_id, "GITHUB_KEY")
+        github_token = await self._get_secret(workspace_id, "GITHUB_TOKEN")
+        if not github_token:
+            github_token = await self._get_secret(workspace_id, "GITHUB_KEY")
         if github_token:
             return GitProviderConfig("github", github_token)
         raise HTTPException(

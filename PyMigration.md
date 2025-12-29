@@ -64,6 +64,7 @@ backend/
 # [x] backend/app/db/models/ai_model_setting.py — модель ai_model_settings.
 # [x] backend/app/db/models/token_usage_log.py — модель token_usage_logs.
 # [x] backend/app/schemas/ai.py — схемы запросов для AI endpoints.
+# [x] BE-MIG-01 — поддержка legacy secret keys для GitHub/GitLab/DeepSeek и fallback GITLAB_BASE_URL.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
