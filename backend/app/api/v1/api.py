@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1.routers import (
     ai_client,
     auth,
+    edge_chat_about_commits,
     edge_auto_time_scheduler,
     edge_daily_summary_scheduler,
     edge_estimate_commit_hours,
@@ -23,6 +24,7 @@ api_router.include_router(workspaces.router)
 api_router.include_router(profiles.router)
 api_router.include_router(workspace_secrets.router)
 api_router.include_router(ai_client.router)
+api_router.include_router(edge_chat_about_commits.router)
 api_router.include_router(edge_auto_time_scheduler.router)
 api_router.include_router(edge_daily_summary_scheduler.router)
 api_router.include_router(edge_estimate_commit_hours.router)
