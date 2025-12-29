@@ -1,0 +1,34 @@
+https://dev.swifttask.ru/api/v1/edge/get-commit-files
+Этот эндпоинт возвращает файлы и метаданные выбранного коммита для текущего workspace. Сервис использует Trusted Extensions и лимиты размера файлов, поэтому content может быть null, если файл не подходит под ограничения. В ответе возвращаются файлы, информация о коммите, buildScript и тип провайдера.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "repo": "group/repo",
+  "commitSha": "abc123",
+  "branch": "main"
+}
+
+[пример success json output]:
+{
+  "files": [
+    {
+      "filename": "app/main.py",
+      "status": "modified",
+      "content": "print('hello')",
+      "additions": 3,
+      "deletions": 1,
+      "patch": "@@ -1,3 +1,5 @@"
+    }
+  ],
+  "commit": {
+    "sha": "abc123",
+    "message": "Fix bug",
+    "author": "John Doe",
+    "date": "2024-01-10T12:34:56.000Z",
+    "url": "https://gitlab.com/group/repo/-/commit/abc123",
+    "branch": "main"
+  },
+  "buildScript": "#!/bin/bash\necho build",
+  "provider": "gitlab"
+}
