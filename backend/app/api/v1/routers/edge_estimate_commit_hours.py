@@ -668,20 +668,14 @@ async def _get_workspace_admin_id(db: AsyncSession, workspace_id: str) -> uuid.U
     )
     return result.scalars().first()
 
-
-@router.post(
-    "/estimate-commit-hours",
-    response_model=EdgeEstimateCommitHoursResponse,
-)
-async def estimate_commit_hours(
-    payload: EdgeEstimateCommitHoursRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
+async def run_estimate_commit_hours(
+    db: AsyncSession,
+    workspace_id: str,
+    target_date: str | None,
+    user_id: str | None = None,
+    force: bool = False,
 ) -> EdgeEstimateCommitHoursResponse:
-    current_user, workspace_id = await _resolve_workspace_access(
-        db, request, payload.workspace_id
-    )
-    target_date = payload.date or datetime.now(timezone.utc).date().isoformat()
+    target_date = target_date or datetime.now(timezone.utc).date().isoformat()
     try:
         target_workspace_uuid = uuid.UUID(workspace_id)
     except ValueError as exc:
@@ -691,9 +685,9 @@ async def estimate_commit_hours(
         ) from exc
 
     user_filter_id = None
-    if payload.user_id:
+    if user_id:
         try:
-            user_filter_id = uuid.UUID(payload.user_id)
+            user_filter_id = uuid.UUID(user_id)
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -756,7 +750,7 @@ async def estimate_commit_hours(
             .where(Task.workspace_id == target_workspace_uuid)
         )
         existing_task = existing_task_result.scalars().first()
-        if existing_task and not payload.force:
+        if existing_task and not force:
             results.append(
                 EdgeEstimateCommitHoursResult(
                     user_id=str(user.user_id),
@@ -840,7 +834,7 @@ async def estimate_commit_hours(
         admin_id = await _get_workspace_admin_id(db, workspace_id)
         assigned_by = admin_id or user.user_id
 
-        if existing_task and payload.force:
+        if existing_task and force:
             existing_task.estimated_hours = hours
             existing_task.description = reasoning
             existing_task.updated_at = datetime.now(timezone.utc)
@@ -874,4 +868,25 @@ async def estimate_commit_hours(
         success=True,
         date=target_date,
         results=results,
+    )
+
+
+@router.post(
+    "/estimate-commit-hours",
+    response_model=EdgeEstimateCommitHoursResponse,
+)
+async def estimate_commit_hours(
+    payload: EdgeEstimateCommitHoursRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> EdgeEstimateCommitHoursResponse:
+    current_user, workspace_id = await _resolve_workspace_access(
+        db, request, payload.workspace_id
+    )
+    return await run_estimate_commit_hours(
+        db=db,
+        workspace_id=workspace_id,
+        target_date=payload.date,
+        user_id=payload.user_id,
+        force=payload.force,
     )

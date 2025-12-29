@@ -69,6 +69,7 @@ backend/
 # [x] BE-MIG-03 — добавлен edge router /api/v1/edge/* для git parity (repos/branches/commits/commit-files) с проверкой workspace membership.
 # [x] BE-MIG-04 — AI: добавлен /api/v1/edge/estimate-task-hours с AIClient и проверками workspace membership.
 # [x] BE-MIG-05 — AI: добавлен /api/v1/edge/estimate-commit-hours для авто-подсчета времени по коммитам и записи задач.
+# [x] BE-MIG-06 — Scheduler: добавлен /api/v1/edge/auto-time-scheduler для обхода workspaces и запуска estimate-commit-hours на вчерашнюю дату.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
