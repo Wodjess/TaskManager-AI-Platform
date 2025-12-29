@@ -1,6 +1,7 @@
 from app.api.v1.routers import (
     ai_client,
     auth,
+    edge_git,
     git_providers,
     profiles,
     tasks,
@@ -11,6 +12,7 @@ from app.api.v1.routers import (
 __all__ = [
     "ai_client",
     "auth",
+    "edge_git",
     "git_providers",
     "profiles",
     "tasks",

@@ -1,0 +1,23 @@
+https://dev.swifttask.ru/api/v1/edge/get-github-commits
+Этот эндпоинт возвращает список коммитов GitHub-репозитория по указанной ветке и автору. Пользователь должен быть членом workspace или супер админом. Ответ содержит массив коммитов.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "repo": "owner/repo",
+  "branch": "main",
+  "author": "john"
+}
+
+[пример success json output]:
+{
+  "commits": [
+    {
+      "sha": "abc123",
+      "message": "Fix bug",
+      "author": "John Doe",
+      "date": "2024-01-10T12:34:56.000Z",
+      "url": "https://github.com/owner/repo/commit/abc123"
+    }
+  ]
+}

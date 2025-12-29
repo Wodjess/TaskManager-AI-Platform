@@ -1,0 +1,16 @@
+https://dev.swifttask.ru/api/v1/edge/get-github-branches
+Этот эндпоинт возвращает список веток GitHub-репозитория для текущего workspace, используя секреты GitHub из базы. Пользователь должен быть членом workspace или супер админом. Ответ содержит массив веток.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "repo": "owner/repo"
+}
+
+[пример success json output]:
+{
+  "branches": [
+    {"name": "main", "sha": "abc123"},
+    {"name": "develop", "sha": "def456"}
+  ]
+}

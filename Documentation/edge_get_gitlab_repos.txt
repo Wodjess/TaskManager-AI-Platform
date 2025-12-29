@@ -1,0 +1,22 @@
+https://dev.swifttask.ru/api/v1/edge/get-gitlab-repos
+Этот эндпоинт возвращает список Git-репозиториев из GitLab или GitHub для текущего workspace, определяя провайдера по секретам. Поддерживается режим workspaceId в теле запроса и проверка членства пользователя по access token. Ответ содержит массив репозиториев и тип провайдера.
+[пример input json]:
+
+{
+  "workspaceId": "uuid"
+}
+
+[пример success json output]:
+{
+  "repos": [
+    {
+      "name": "repo",
+      "full_name": "group/repo",
+      "description": "Project description",
+      "default_branch": "main",
+      "visibility": "private",
+      "last_activity_at": "2024-01-10T12:34:56.000Z"
+    }
+  ],
+  "provider": "gitlab"
+}
