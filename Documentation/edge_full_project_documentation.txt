@@ -1,0 +1,12 @@
+https://dev.swifttask.ru/api/v1/edge/full-project-documentation
+Этот эндпоинт запускает полное сканирование всех репозиториев workspace, создавая job в documentation_updates со статусом scanning и заполняя очередь documentation_queue в фоне. Доступ по JWT, workspace определяется из токена или x-workspace-id с проверкой membership. Ответ возвращает job_id сразу, а обработка продолжается асинхронно.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{
+  "success": true,
+  "jobId": "uuid",
+  "message": "Полное сканирование проекта запущено. Это может занять несколько часов."
+}
