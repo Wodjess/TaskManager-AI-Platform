@@ -235,3 +235,4 @@ backend/
 - 2025-12-26: ✅ добавлен endpoint `/tasks/verify-code-with-ai`, ✅ доработаны `AIClient.chat_json` и `GitProviderService.get_commit_meta`, ✅ добавлена документация `Documentation/tasks_verify_code_with_ai.txt`.
 - 2025-12-27: ✅ добавлен endpoint `/edge/tasks-knowledge-chat`, ✅ реализована загрузка задач/профилей по workspace и AI-чат `tasks_knowledge_chat`, ✅ добавлена документация `Documentation/edge_tasks_knowledge_chat.txt`.
 - 2025-12-28: ✅ добавлены endpoints `/edge/start-verification`, `/edge/check-verification`, `/edge/continue-verification-chat`, ✅ добавлена модель `VerificationJob`, ✅ добавлена документация в `Documentation/edge_*verification*.txt`.
+- 2025-12-29: ✅ добавлен endpoint `/edge/change-user-password`, ✅ обновление `auth_credentials.password_hash` через `hash_password`, ✅ добавлена документация `Documentation/edge_change_user_password.txt`.

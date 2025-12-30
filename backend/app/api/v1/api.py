@@ -10,6 +10,7 @@ from app.api.v1.routers import (
     edge_daily_summary_scheduler,
     edge_estimate_commit_hours,
     edge_estimate_task_hours,
+    edge_change_user_password,
     edge_tasks_knowledge_chat,
     edge_verification,
     edge_update_documentation,
@@ -38,6 +39,7 @@ api_router.include_router(edge_ai_writer_scheduler.router)
 api_router.include_router(edge_daily_summary_scheduler.router)
 api_router.include_router(edge_estimate_commit_hours.router)
 api_router.include_router(edge_estimate_task_hours.router)
+api_router.include_router(edge_change_user_password.router)
 api_router.include_router(edge_tasks_knowledge_chat.router)
 api_router.include_router(edge_verification.router)
 api_router.include_router(edge_update_documentation.router)
