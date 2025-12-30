@@ -237,3 +237,4 @@ backend/
 - 2025-12-27: ✅ добавлен endpoint `/edge/tasks-knowledge-chat`, ✅ реализована загрузка задач/профилей по workspace и AI-чат `tasks_knowledge_chat`, ✅ добавлена документация `Documentation/edge_tasks_knowledge_chat.txt`.
 - 2025-12-28: ✅ добавлены endpoints `/edge/start-verification`, `/edge/check-verification`, `/edge/continue-verification-chat`, ✅ добавлена модель `VerificationJob`, ✅ добавлена документация в `Documentation/edge_*verification*.txt`.
 - 2025-12-29: ✅ добавлен endpoint `/edge/change-user-password`, ✅ обновление `auth_credentials.password_hash` через `hash_password`, ✅ добавлена документация `Documentation/edge_change_user_password.txt`.
+- 2025-12-30: ✅ добавлен cron endpoint `/edge/increment-safety-scores`, ✅ выполнен вызов SQL функции `public.increment_monthly_safety_scores()` через SQLAlchemy, ✅ добавлена документация `Documentation/edge_increment_safety_scores.txt`.
