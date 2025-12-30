@@ -138,32 +138,32 @@ backend/
 
 | Edge Function | FastAPI файл | Основной endpoint |
 | --- | --- | --- |
-| `get-github-commits` | `app/api/v1/routers/get_github_commits.py` | `POST /api/v1/get-github-commits` |
-| `get-gitlab-commits` | `app/api/v1/routers/get_gitlab_commits.py` | `POST /api/v1/get-gitlab-commits` |
-| `get-commit-files` | `app/api/v1/routers/get_commit_files.py` | `POST /api/v1/get-commit-files` |
-| `get-github-branches` | `app/api/v1/routers/get_github_branches.py` | `POST /api/v1/get-github-branches` |
-| `get-gitlab-branches` | `app/api/v1/routers/get_gitlab_branches.py` | `POST /api/v1/get-gitlab-branches` |
-| `get-gitlab-repos` | `app/api/v1/routers/get_gitlab_repos.py` | `POST /api/v1/get-gitlab-repos` |
-| `estimate-task-hours` | `app/api/v1/routers/estimate_task_hours.py` | `POST /api/v1/estimate-task-hours` |
-| `estimate-commit-hours` | `app/api/v1/routers/estimate_commit_hours.py` | `POST /api/v1/estimate-commit-hours` |
-| `tasks-knowledge-chat` | `app/api/v1/routers/tasks_knowledge_chat.py` | `POST /api/v1/tasks-knowledge-chat` |
-| `documentation-chat` | `app/api/v1/routers/documentation_chat.py` | `POST /api/v1/documentation-chat` |
-| `index-documentation` | `app/api/v1/routers/index_documentation.py` | `POST /api/v1/index-documentation` |
-| `update-documentation` | `app/api/v1/routers/update_documentation.py` | `POST /api/v1/update-documentation` |
-| `process-documentation-queue` | `app/api/v1/routers/process_documentation_queue.py` | `POST /api/v1/process-documentation-queue` |
-| `full-project-documentation` | `app/api/v1/routers/full_project_documentation.py` | `POST /api/v1/full-project-documentation` |
-| `daily-summary-scheduler` | `app/api/v1/routers/daily_summary_scheduler.py` | `POST /api/v1/daily-summary-scheduler` |
-| `summarize-daily-work` | `app/api/v1/routers/summarize_daily_work.py` | `POST /api/v1/summarize-daily-work` |
-| `auto-time-scheduler` | `app/api/v1/routers/auto_time_scheduler.py` | `POST /api/v1/auto-time-scheduler` |
-| `ai-writer-scheduler` | `app/api/v1/routers/ai_writer_scheduler.py` | `POST /api/v1/ai-writer-scheduler` |
-| `increment-safety-scores` | `app/api/v1/routers/increment_safety_scores.py` | `POST /api/v1/increment-safety-scores` |
-| `start-verification` | `app/api/v1/routers/start_verification.py` | `POST /api/v1/start-verification` |
-| `check-verification` | `app/api/v1/routers/check_verification.py` | `POST /api/v1/check-verification` |
-| `continue-verification-chat` | `app/api/v1/routers/continue_verification_chat.py` | `POST /api/v1/continue-verification-chat` |
-| `verify-code-with-ai` | `app/api/v1/routers/verify_code_with_ai.py` | `POST /api/v1/verify-code-with-ai` |
-| `change-user-password` | `app/api/v1/routers/change_user_password.py` | `POST /api/v1/change-user-password` |
-| `delete-user` | `app/api/v1/routers/delete_user.py` | `POST /api/v1/delete-user` |
-| `chat-about-commits` | `app/api/v1/routers/chat_about_commits.py` | `POST /api/v1/chat-about-commits` |
+| `get-github-commits` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-github-commits` |
+| `get-gitlab-commits` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-gitlab-commits` |
+| `get-commit-files` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-commit-files` |
+| `get-github-branches` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-github-branches` |
+| `get-gitlab-branches` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-gitlab-branches` |
+| `get-gitlab-repos` | `app/api/v1/routers/edge_git.py` | `POST /api/v1/edge/get-gitlab-repos` |
+| `estimate-task-hours` | `app/api/v1/routers/edge_estimate_task_hours.py` | `POST /api/v1/edge/estimate-task-hours` |
+| `estimate-commit-hours` | `app/api/v1/routers/edge_estimate_commit_hours.py` | `POST /api/v1/edge/estimate-commit-hours` |
+| `tasks-knowledge-chat` | `app/api/v1/routers/edge_tasks_knowledge_chat.py` | `POST /api/v1/edge/tasks-knowledge-chat` |
+| `documentation-chat` | `app/api/v1/routers/edge_documentation_chat.py` | `POST /api/v1/edge/documentation-chat` |
+| `index-documentation` | `app/api/v1/routers/edge_index_documentation.py` | `POST /api/v1/edge/index-documentation` |
+| `update-documentation` | `app/api/v1/routers/edge_update_documentation.py` | `POST /api/v1/edge/update-documentation` |
+| `process-documentation-queue` | `app/api/v1/routers/edge_process_documentation_queue.py` | `POST /api/v1/edge/process-documentation-queue` |
+| `full-project-documentation` | `app/api/v1/routers/edge_full_project_documentation.py` | `POST /api/v1/edge/full-project-documentation` |
+| `daily-summary-scheduler` | `app/api/v1/routers/edge_daily_summary_scheduler.py` | `POST /api/v1/edge/daily-summary-scheduler` |
+| `summarize-daily-work` | `app/api/v1/routers/edge_summarize_daily_work.py` | `POST /api/v1/edge/summarize-daily-work` |
+| `auto-time-scheduler` | `app/api/v1/routers/edge_auto_time_scheduler.py` | `POST /api/v1/edge/auto-time-scheduler` |
+| `ai-writer-scheduler` | `app/api/v1/routers/edge_ai_writer_scheduler.py` | `POST /api/v1/edge/ai-writer-scheduler` |
+| `increment-safety-scores` | `app/api/v1/routers/edge_increment_safety_scores.py` | `POST /api/v1/edge/increment-safety-scores` |
+| `start-verification` | `app/api/v1/routers/edge_verification.py` | `POST /api/v1/edge/start-verification` |
+| `check-verification` | `app/api/v1/routers/edge_verification.py` | `POST /api/v1/edge/check-verification` |
+| `continue-verification-chat` | `app/api/v1/routers/edge_verification.py` | `POST /api/v1/edge/continue-verification-chat` |
+| `verify-code-with-ai` | `app/api/v1/routers/edge_verify_code_with_ai.py` | `POST /api/v1/edge/verify-code-with-ai` |
+| `change-user-password` | `app/api/v1/routers/edge_change_user_password.py` | `POST /api/v1/edge/change-user-password` |
+| `delete-user` | `app/api/v1/routers/edge_delete_user.py` | `POST /api/v1/edge/delete-user` |
+| `chat-about-commits` | `app/api/v1/routers/edge_chat_about_commits.py` | `POST /api/v1/edge/chat-about-commits` |
 
 > Примечание: названия роутов можно сохранить **1:1**, чтобы минимизировать изменения фронтенда.
 
@@ -195,15 +195,16 @@ backend/
 
 ## 3) Замена Supabase `.from(...)`
 Все прямые запросы к таблицам заменить на API:
-- `supabase.from('tasks')...` → `GET /tasks`, `POST /tasks`, `PATCH /tasks/{id}`
-- `supabase.from('profiles')...` → `GET /profiles`, `PATCH /profiles/{id}`
-- `supabase.from('workspace_members')...` → `GET /workspaces/{id}/members`
+- `supabase.from('tasks')...` → `POST /api/v1/tasks/list`, `POST /api/v1/tasks/get`, `POST /api/v1/tasks/create`, `POST /api/v1/tasks/update`, `POST /api/v1/tasks/delete`
+- `supabase.from('profiles')...` → `GET /api/v1/profiles/me`, `PATCH /api/v1/profiles/me`, `GET /api/v1/profiles/workspace/{workspace_id}`
+- `supabase.from('workspace_members')...` → `GET /api/v1/workspaces/{workspace_id}/members`
 
 ## 4) Замена Supabase Functions
 Все вызовы `supabase.functions.invoke(...)` заменить на обычные POST:
-- `estimate-task-hours` → `POST /api/v1/estimate-task-hours`
-- `summarize-daily-work` → `POST /api/v1/summarize-daily-work`
-- `tasks-knowledge-chat` → `POST /api/v1/tasks-knowledge-chat`
+- `estimate-task-hours` → `POST /api/v1/edge/estimate-task-hours`
+- `summarize-daily-work` → `POST /api/v1/edge/summarize-daily-work`
+- `tasks-knowledge-chat` → `POST /api/v1/edge/tasks-knowledge-chat`
+- `get-gitlab-repos` → `POST /api/v1/edge/get-gitlab-repos` (или `/api/v1/git-providers/repos` для нового клиента)
 - …и т.д. согласно таблице выше.
 
 ## 5) Реалтайм
@@ -219,7 +220,7 @@ backend/
 ## 7) Этапы миграции (рекомендуемый порядок)
 1. Поднять FastAPI с auth и базовыми CRUD (tasks, profiles, workspaces).
 2. Перевести фронтенд auth.
-3. Перенести `supabase.functions.invoke` на `/api/v1/*`.
+3. Перенести `supabase.functions.invoke` на `/api/v1/edge/*` (или новые `/api/v1/git-providers/*`).
 4. Перевести фоновые задачи (verification, docs, summaries).
 5. Удалить supabase-js из фронта.
 
@@ -232,7 +233,7 @@ backend/
 - **Rate limits**: для OpenAI/DeepSeek добавить retry/backoff (как в `estimate-commit-hours`).
 
 ## Логи изменений
-- 2025-12-24: добавлен сервис `backend/app/services/git_providers.py` и API endpoints `/repos`, `/commits`, `/file` для GitHub/GitLab.
+- 2025-12-24: добавлен сервис `backend/app/services/git_providers.py` и API endpoints `/git-providers/repos`, `/git-providers/commits`, `/git-providers/file` для GitHub/GitLab.
 - 2025-12-25: ✅ реализованы endpoints `/tasks/*` (create/list/get/update/delete), ✅ добавлены model/schema/service/router, ✅ таблица `public.tasks` используется как есть, ✅ поддержаны поля title/description/status/assigned_to/priority/deadline и git/ai поля.
 - 2025-12-26: ✅ добавлен endpoint `/tasks/verify-code-with-ai`, ✅ доработаны `AIClient.chat_json` и `GitProviderService.get_commit_meta`, ✅ добавлена документация `Documentation/tasks_verify_code_with_ai.txt`.
 - 2025-12-27: ✅ добавлен endpoint `/edge/tasks-knowledge-chat`, ✅ реализована загрузка задач/профилей по workspace и AI-чат `tasks_knowledge_chat`, ✅ добавлена документация `Documentation/edge_tasks_knowledge_chat.txt`.
