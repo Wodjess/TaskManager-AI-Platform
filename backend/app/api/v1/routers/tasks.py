@@ -1,7 +1,4 @@
-import uuid
-from datetime import datetime, timedelta, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,17 +17,12 @@ from app.schemas.task import (
     TaskVerifyResponse,
     TaskVerifyCodeRequest,
 )
-from app.services.ai_client import AIClient
-from app.services.git_providers import GitProviderService
 from app.services import tasks as tasks_service
+from app.services.tasks import TaskService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
 ADMIN_ROLES = {"workspace_admin", "admin", "owner"}
-TRUSTED_EXTENSIONS = [".py", ".js", ".jsx", ".bsl", ".cs", ".sh"]
-TRUSTED_FILE_LIMIT = 50000
-
-
 async def _get_user_from_token(db: AsyncSession, token: str) -> AuthCredentials:
     try:
         payload = decode_token(token)
@@ -55,32 +47,17 @@ async def _get_user_from_token(db: AsyncSession, token: str) -> AuthCredentials:
     return user
 
 
-def _build_history_context(verification_history: list[dict]) -> str:
-    if not verification_history:
-        return ""
-    entries: list[str] = []
-    for index, attempt in enumerate(verification_history):
-        timestamp = attempt.get("timestamp") or ""
-        commit_sha = attempt.get("commit_sha") or ""
-        commit_message = attempt.get("commit_message") or ""
-        result = attempt.get("result") or {}
-        issues = result.get("issues") or []
-        issues_text = (
-            f"Issues: {'; '.join(issues)}" if isinstance(issues, list) and issues else ""
-        )
-        entries.append(
-            "\n".join(
-                [
-                    f"Attempt {index + 1} ({timestamp}):",
-                    f"Commit: {commit_sha[:7]} - {commit_message}",
-                    f"Result: {'PASSED' if result.get('passed') else 'FAILED'} "
-                    f"(Confidence: {result.get('confidence')}%)",
-                    f"Feedback: {result.get('feedback')}",
-                    issues_text,
-                ]
-            ).strip()
-        )
-    return "\n\nPrevious verification attempts:\n" + "\n---\n".join(entries)
+def _extract_access_token(request: Request | None, fallback_token: str | None) -> str:
+    auth_header = request.headers.get("Authorization") if request else None
+    if auth_header:
+        token = auth_header.removeprefix("Bearer ").strip()
+        if token:
+            return token
+    if fallback_token:
+        return fallback_token
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+    )
 
 
 def _to_response(task: Task) -> TaskResponse:
@@ -241,134 +218,16 @@ async def delete_task(
 async def verify_code_with_ai(
     payload: TaskVerifyCodeRequest,
     db: AsyncSession = Depends(get_db),
+    request: Request | None = None,
 ) -> TaskVerifyResponse:
-    user = await _get_user_from_token(db, payload.user_access_token)
-
-    task: Task | None = None
-    workspace_id = payload.workspace_uuid
-    if payload.task_id:
-        result = await db.execute(select(Task).where(Task.id == payload.task_id))
-        task = result.scalars().first()
-        if not task:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
-            )
-        if not task.workspace_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Workspace ID is required",
-            )
-        workspace_id = str(task.workspace_id)
-    elif not workspace_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Workspace ID is required",
-        )
-
-    membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
-    if not membership:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
-
-    repo = payload.repo or (task.github_repo if task else None)
-    if not repo:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Repository is required",
-        )
-    task_description = payload.task_description or (task.description if task else None)
-    if not task_description:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Task description is required",
-        )
-
-    if task and task.last_ai_verification_at:
-        now = datetime.now(timezone.utc)
-        if now - task.last_ai_verification_at < timedelta(minutes=30):
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many requests",
-            )
-
-    git_service = GitProviderService(db)
-    trusted_extensions = [
-        {"extension_name": ext, "file_limit": TRUSTED_FILE_LIMIT}
-        for ext in TRUSTED_EXTENSIONS
-    ]
-    commit_changes = await git_service.get_commit_files(
-        workspace_id,
-        payload.commit_sha,
-        trusted_extensions,
-    )
-    commit_meta = await git_service.get_commit_meta(
-        workspace_id, repo, payload.commit_sha
-    )
-
-    history_context = _build_history_context(task.verification_history if task else [])
-
-    prompt = (
-        "You are a code reviewer. Verify if the code changes match the task requirements.\n\n"
-        "Task Description:\n"
-        f"{task_description}\n"
-        f"{history_context}\n\n"
-        "Current commit being verified:\n"
-        f"Commit Message: {commit_meta.get('message')}\n\n"
-        "Changed Files:\n"
-        f"{commit_changes}\n\n"
-        "Analyze if the code properly implements the task. Consider:\n"
-        "1. Does the code address the task requirements?\n"
-        "2. Is the implementation complete?\n"
-        "3. IMPORTANT: Consider all previous verification attempts.\n\n"
-        "Respond with JSON:\n"
-        "{\n"
-        '  "passed": true/false,\n'
-        '  "confidence": 0-100,\n'
-        '  "feedback": "short explanation",\n'
-        '  "issues": ["list of the most important issues or empty array"]\n'
-        "}"
-    )
-    system_prompt = (
-        "You are a helpful code reviewer. Always respond with valid JSON. Be concise."
-    )
-
-    client = AIClient(db)
-    parsed_response, raw_response = await client.chat_json(
-        action_key="code_verification",
-        workspace_id=uuid.UUID(workspace_id),
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
-        ],
-        max_tokens=10100,
-    )
-
-    if task:
-        now = datetime.now(timezone.utc)
-        verification_history = (
-            list(task.verification_history) if task.verification_history else []
-        )
-        verification_history.append(
-            {
-                "timestamp": now.isoformat(),
-                "commit_sha": payload.commit_sha,
-                "commit_message": commit_meta.get("message"),
-                "commit_author": commit_meta.get("author"),
-                "files_changed": commit_meta.get("filesChanged"),
-                "changes_diff": commit_changes,
-                "result": parsed_response,
-            }
-        )
-        task.ai_verification_context = prompt
-        task.ai_full_response = raw_response
-        task.verification_history = verification_history
-        task.last_ai_verification_at = now
-        task.last_ai_verification_by = user.id
-        await db.commit()
-
-    return TaskVerifyResponse(
-        passed=bool(parsed_response["passed"]),
-        confidence=float(parsed_response["confidence"]),
-        feedback=str(parsed_response["feedback"]),
-        issues=[str(issue) for issue in parsed_response.get("issues") or []],
-        commitInfo=commit_meta,
+    token = _extract_access_token(request, payload.user_access_token)
+    user = await _get_user_from_token(db, token)
+    return await TaskService.verify_code_with_ai(
+        db,
+        user=user,
+        task_id=payload.task_id,
+        workspace_id=payload.workspace_uuid,
+        commit_sha=payload.commit_sha,
+        repo=payload.repo,
+        task_description=payload.task_description,
     )

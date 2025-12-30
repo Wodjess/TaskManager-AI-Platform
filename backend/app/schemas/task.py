@@ -97,7 +97,7 @@ class TaskDeleteRequest(BaseModel):
 
 
 class TaskVerifyCodeRequest(BaseModel):
-    user_access_token: str
+    user_access_token: str | None = None
     task_id: str | None = None
     workspace_uuid: str | None = None
     commit_sha: str
