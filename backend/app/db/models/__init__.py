@@ -1,5 +1,6 @@
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.ai_model_setting import AIModelSetting
+from app.db.models.ai_writer_setting import AIWriterSetting
 from app.db.models.base import Base
 from app.db.models.daily_summary import DailySummary
 from app.db.models.documentation_embedding import DocumentationEmbedding
@@ -18,6 +19,7 @@ from app.db.models.workspace_secret import WorkspaceSecret
 __all__ = [
     "AuthCredentials",
     "AIModelSetting",
+    "AIWriterSetting",
     "Base",
     "DailySummary",
     "DocumentationEmbedding",
