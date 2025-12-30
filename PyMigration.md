@@ -79,6 +79,7 @@ backend/
 # [x] BE-MIG-15 — Documentation: добавлен /api/v1/edge/index-documentation (эмбеддинги для Documentation/*.txt → documentation_embeddings).
 # [x] BE-MIG-16 — Documentation RAG: добавлен /api/v1/edge/documentation-chat (поиск по documentation_embeddings + LLM ответ).
 # [x] BE-MIG-17 — Scheduler: добавлен /api/v1/edge/ai-writer-scheduler для запуска update-documentation по всем активным workspace с включенным AI Writer.
+# [x] BE-MIG-19 — Admin: добавлен /api/v1/edge/delete-user для soft delete пользователя (is_active=false) и очистки membership/roles/profiles/invitations.
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
