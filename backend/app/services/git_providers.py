@@ -153,6 +153,38 @@ class GitProviderService:
             detail="Unsupported git provider",
         )
 
+    async def get_file_content(
+        self,
+        workspace_id: str,
+        repo: str,
+        file_path: str,
+        branch: str,
+    ) -> str | None:
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._get_github_file_content(
+                    client, provider.token, repo, file_path, branch
+                )
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                return await self._get_gitlab_file_content(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    file_path,
+                    branch,
+                )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
     async def list_branches_edge(
         self, workspace_id: str, repo: str
     ) -> tuple[str, list[dict[str, str]]]:

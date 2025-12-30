@@ -1,0 +1,8 @@
+https://dev.swifttask.ru/api/v1/edge/process-documentation-queue
+Этот эндпоинт обрабатывает один pending элемент очереди документации, переводит его в processing, генерирует документацию через LLM и записывает файл в репозиторий Documentation. После завершения обновляет прогресс job и, если очередь полностью обработана, запускает переиндексацию документации.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{"message": "Task complete", "success": true, "file": "src/app/main.py", "jobId": "uuid"}
