@@ -150,17 +150,12 @@ async def _resolve_workspace_access(
     return user, str(resolved_workspace_id)
 
 
-@router.post(
-    "/update-documentation",
-    response_model=EdgeUpdateDocumentationResponse,
-)
-async def update_documentation(
-    payload: EdgeUpdateDocumentationRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
+async def run_update_documentation(
+    db: AsyncSession,
+    workspace_id: str,
+    days: int | None,
+    target_date: str | None = None,
 ) -> EdgeUpdateDocumentationResponse:
-    await _validate_cron_secret(request, db)
-    _, workspace_id = await _resolve_workspace_access(db, request)
     try:
         workspace_uuid = uuid.UUID(workspace_id)
     except ValueError as exc:
@@ -169,13 +164,13 @@ async def update_documentation(
             detail="Invalid workspace ID",
         ) from exc
 
-    days = _resolve_days(payload.days)
-    if payload.date:
-        target_date = _parse_iso_date(payload.date)
+    days = _resolve_days(days)
+    if target_date:
+        resolved_date = _parse_iso_date(target_date)
     else:
-        target_date = datetime.now(timezone.utc).date()
+        resolved_date = datetime.now(timezone.utc).date()
 
-    since_date = target_date - timedelta(days=days - 1)
+    since_date = resolved_date - timedelta(days=days - 1)
     since_datetime = datetime.combine(since_date, time.min, tzinfo=timezone.utc)
     since_iso = since_datetime.isoformat()
 
@@ -274,9 +269,7 @@ async def update_documentation(
                 }
             ]
             await db.commit()
-            return EdgeUpdateDocumentationResponse(
-                jobId=str(job.id), filesFound=0
-            )
+            return EdgeUpdateDocumentationResponse(jobId=str(job.id), filesFound=0)
 
         queue_items = [
             DocumentationQueue(
@@ -324,3 +317,22 @@ async def update_documentation(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
+
+
+@router.post(
+    "/update-documentation",
+    response_model=EdgeUpdateDocumentationResponse,
+)
+async def update_documentation(
+    payload: EdgeUpdateDocumentationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> EdgeUpdateDocumentationResponse:
+    await _validate_cron_secret(request, db)
+    _, workspace_id = await _resolve_workspace_access(db, request)
+    return await run_update_documentation(
+        db=db,
+        workspace_id=workspace_id,
+        days=payload.days,
+        target_date=payload.date,
+    )
