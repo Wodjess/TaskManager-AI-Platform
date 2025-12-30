@@ -1,0 +1,26 @@
+https://dev.swifttask.ru/api/v1/edge/verify-code-with-ai
+Этот эндпоинт проверяет изменения в указанном коммите через AI и возвращает результат валидации задачи. Поддерживает payload Edge Functions и авторизацию через Authorization header, с fallback на user_access_token в body. При необходимости используется taskId/workspaceId для проверки доступа.
+[пример input json]:
+
+{
+  "repo": "group/project",
+  "commitSha": "abc123def456",
+  "taskDescription": "Добавить сортировку списка задач по приоритету.",
+  "taskId": "uuid",
+  "workspaceId": "uuid",
+  "user_access_token": "VALID_TOKEN"
+}
+
+[пример success json output]:
+{
+  "passed": true,
+  "confidence": 92,
+  "feedback": "Changes match the requirements.",
+  "issues": [],
+  "commitInfo": {
+    "message": "Add priority sorting",
+    "author": "Jane Doe",
+    "date": "2024-01-10T12:00:00Z",
+    "filesChanged": 3
+  }
+}
