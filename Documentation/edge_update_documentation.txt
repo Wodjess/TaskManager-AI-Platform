@@ -1,5 +1,5 @@
 https://dev.swifttask.ru/api/v1/edge/update-documentation
-Этот эндпоинт запускает сканирование репозиториев по workspace за выбранный период и создает job в documentation_updates, а найденные файлы записывает в documentation_queue со статусом pending. Доступ разрешен по заголовку x-cron-secret, а workspace определяется по x-workspace-id или access token с проверкой membership.
+Этот эндпоинт запускает сканирование репозиториев по workspace за выбранный период и создает job в documentation_updates, а найденные файлы записывает в documentation_queue со статусом pending. Доступ разрешен по заголовку x-cron-secret (для cron вызовов) или Authorization: Bearer <jwt>. Workspace определяется по x-workspace-id или токену с проверкой membership.
 [пример input json]:
 
 {
