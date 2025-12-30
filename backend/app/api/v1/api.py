@@ -16,6 +16,7 @@ from app.api.v1.routers import (
     edge_verification,
     edge_update_documentation,
     edge_full_project_documentation,
+    edge_increment_safety_scores,
     edge_index_documentation,
     edge_summarize_daily_work,
     edge_process_documentation_queue,
@@ -46,6 +47,7 @@ api_router.include_router(edge_tasks_knowledge_chat.router)
 api_router.include_router(edge_verification.router)
 api_router.include_router(edge_update_documentation.router)
 api_router.include_router(edge_full_project_documentation.router)
+api_router.include_router(edge_increment_safety_scores.router)
 api_router.include_router(edge_index_documentation.router)
 api_router.include_router(edge_summarize_daily_work.router)
 api_router.include_router(edge_process_documentation_queue.router)
