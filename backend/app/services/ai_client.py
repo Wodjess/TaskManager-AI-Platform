@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -70,6 +71,52 @@ class AIClient:
         answer = self._extract_answer(response_data)
         await self._log_usage(action_key, model_name, response_data, workspace_id)
         return answer
+
+    async def embed_text(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        input_text: str,
+        model: str = "text-embedding-3-large",
+        dimensions: int = 1536,
+    ) -> list[float]:
+        api_key = await self._get_openai_key(workspace_id)
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": model,
+            "input": input_text,
+            "dimensions": dimensions,
+        }
+        response_data = await self._post_chat(
+            "https://api.openai.com/v1/embeddings", headers, payload
+        )
+        data = response_data.get("data") or []
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no embeddings",
+            )
+        embedding = data[0].get("embedding")
+        if not embedding:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty embedding",
+            )
+        usage = response_data.get("usage", {})
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        total_tokens = int(usage.get("total_tokens") or prompt_tokens)
+        await self._log_usage_counts(
+            action_key,
+            model,
+            prompt_tokens,
+            0,
+            total_tokens,
+            workspace_id,
+        )
+        return embedding
 
     async def chat_json(
         self,
@@ -248,6 +295,20 @@ class AIClient:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Secret {', '.join(secret_keys)} not found",
+        )
+
+    async def _get_openai_key(self, workspace_id: uuid.UUID) -> str:
+        try:
+            return await self._get_api_key(workspace_id, "openai")
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+        env_key = os.getenv("OPENAI_KEY", "")
+        if env_key:
+            return env_key
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="OPENAI_KEY not found",
         )
 
     @staticmethod

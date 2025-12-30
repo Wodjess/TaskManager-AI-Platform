@@ -76,6 +76,7 @@ backend/
 # [x] BE-MIG-12 — Documentation: добавлен /api/v1/edge/update-documentation (сканирование коммитов → очередь).
 # [x] BE-MIG-13 — Documentation: добавлен /api/v1/edge/process-documentation-queue (обработка 1 элемента очереди → запись в Documentation → index).
 # [x] BE-MIG-14 — Documentation: добавлен /api/v1/edge/full-project-documentation (полный скан → очередь).
+# [x] BE-MIG-15 — Documentation: добавлен /api/v1/edge/index-documentation (эмбеддинги для Documentation/*.txt → documentation_embeddings).
 
 # Новые файлы (не указаны в архитектуре) и назначение
 # - backend/app/api/v1/api.py — агрегатор роутов v1.
