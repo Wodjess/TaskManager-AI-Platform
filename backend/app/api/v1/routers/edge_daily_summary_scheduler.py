@@ -90,12 +90,16 @@ async def daily_summary_scheduler(
                 )
             )
 
+    success_count = sum(1 for result in results if result.status == "success")
+    error_count = sum(1 for result in results if result.status == "error")
+    skipped_count = sum(1 for result in results if result.status == "skipped")
+
     return EdgeDailySummarySchedulerResponse(
         success=True,
-        data={
-            "message": "Daily Summary Scheduler completed",
-            "date": target_date,
-            "total_workspaces": len(workspaces),
-            "results": [r.model_dump() for r in results],
-        },
+        date=target_date,
+        total_workspaces=len(workspaces),
+        success_count=success_count,
+        error_count=error_count,
+        skipped_count=skipped_count,
+        results=results,
     )

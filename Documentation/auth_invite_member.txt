@@ -1,6 +1,6 @@
 Endpoint: https://dev.swifttask.ru/api/v1/auth/invitations/member
 
-Эта функция создаёт приглашение исполнителя в workspace и доступна админам воркспейса. Роль ограничена значениями user/member.
+Эта функция создаёт приглашение исполнителя в workspace и доступна админам воркспейса. Роль ограничена значениями user/workspace_user.
 
 [input json]
 {

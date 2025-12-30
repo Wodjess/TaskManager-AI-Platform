@@ -1,4 +1,4 @@
-Endpoint: https://dev.swifttask.ru/api/v1/profiles/me
+Endpoint: https://dev.swifttask.ru/api/v1/profiles/me (PATCH)
 
 Эта функция обновляет профиль текущего пользователя по переданным полям. Позволяет менять имя, username и настройки профиля.
 
