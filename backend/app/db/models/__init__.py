@@ -2,6 +2,7 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.base import Base
 from app.db.models.daily_summary import DailySummary
+from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.invitation import Invitation
@@ -19,6 +20,7 @@ __all__ = [
     "AIModelSetting",
     "Base",
     "DailySummary",
+    "DocumentationEmbedding",
     "DocumentationQueue",
     "DocumentationUpdate",
     "Invitation",

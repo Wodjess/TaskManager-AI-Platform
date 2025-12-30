@@ -1,0 +1,11 @@
+https://dev.swifttask.ru/api/v1/edge/index-documentation
+Индексирует все .txt файлы из каталога Documentation, разбивает большие тексты на чанки и сохраняет эмбеддинги в documentation_embeddings для указанного workspace. Доступ разрешён через x-cron-secret или access_token, при этом проверяется membership пользователя в workspace.
+[пример input json]:
+
+{
+  "access_token": "VALID_TOKEN",
+  "workspace_id": "uuid"
+}
+
+[пример success json output]:
+{'message': 'Task Complete'}
