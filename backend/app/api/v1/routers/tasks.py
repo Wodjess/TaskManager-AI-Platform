@@ -21,7 +21,7 @@ from app.services.tasks import TaskService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 def _to_response(task: Task) -> TaskResponse:

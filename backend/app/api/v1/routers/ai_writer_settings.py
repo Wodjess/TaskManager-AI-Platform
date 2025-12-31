@@ -9,13 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_db
 from app.db.models.ai_writer_setting import AIWriterSetting
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai_writer_setting import AIWriterSettingResponse, AIWriterSettingUpdateRequest
 
 router = APIRouter(prefix="/ai-writer-settings", tags=["ai-writer-settings"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 def _to_response(setting: AIWriterSetting) -> AIWriterSettingResponse:
@@ -31,8 +30,7 @@ def _to_response(setting: AIWriterSetting) -> AIWriterSettingResponse:
 async def _ensure_admin_access(
     db: AsyncSession, user: AuthCredentials, workspace_id: str
 ) -> None:
-    role = await UserRole.fetch_primary_role(db, user.id)
-    if role == "super_admin":
+    if user.is_super_admin:
         return
     membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:

@@ -31,7 +31,7 @@ interface User {
   username: string;
   full_name: string;
   email: string;
-  role: 'admin' | 'user' | 'workspace_admin' | 'workspace_user';
+  role: 'admin' | 'user';
 }
 
 interface Task {
@@ -156,7 +156,7 @@ const AdminPanel = () => {
           username: profile?.username || 'Unknown',
           full_name: profile?.full_name || 'Unknown',
           email: 'Hidden',
-          role: member.role as 'admin' | 'user' | 'workspace_admin' | 'workspace_user',
+          role: member.role as 'admin' | 'user',
         };
       });
 
@@ -171,7 +171,7 @@ const AdminPanel = () => {
     }
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'workspace_admin' | 'workspace_user') => {
+  const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
     if (!currentWorkspace) return;
     
     try {
@@ -181,7 +181,9 @@ const AdminPanel = () => {
 
       toast({
         title: "Роль изменена",
-        description: `Роль пользователя успешно изменена на ${newRole === 'workspace_admin' ? 'администратора' : 'пользователя'}`,
+        description: `Роль пользователя успешно изменена на ${
+          newRole === 'admin' ? 'администратора' : 'пользователя'
+        }`,
       });
 
       fetchUsers(); // Refresh users list
@@ -426,7 +428,7 @@ const AdminPanel = () => {
     try {
       await api.post(`/workspaces/${currentWorkspace.id}/members/invite`, {
         email: inviteEmail.toLowerCase(),
-        role: 'workspace_user',
+        role: 'user',
       });
 
       toast({
@@ -1311,10 +1313,10 @@ const AdminPanel = () => {
                               <TableCell>{user.email}</TableCell>
                               <TableCell>
                                 <Badge 
-                                  variant={user.role === 'workspace_admin' || user.role === 'admin' ? 'default' : 'secondary'}
-                                  className={user.role === 'workspace_admin' || user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
+                                  variant={user.role === 'admin' ? 'default' : 'secondary'}
+                                  className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
                                 >
-                                  {user.role === 'workspace_admin' || user.role === 'admin' ? (
+                                  {user.role === 'admin' ? (
                                     <>
                                       <Shield className="w-3 h-3 mr-1" />
                                       Администратор
@@ -1326,11 +1328,11 @@ const AdminPanel = () => {
                               </TableCell>
                               <TableCell>
                                 <div className="flex gap-2">
-                                  {user.role === 'workspace_user' || user.role === 'user' ? (
+                                  {user.role === 'user' ? (
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'workspace_admin')}
+                                      onClick={() => handleRoleChange(user.id, 'admin')}
                                       className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
                                     >
                                       <Shield className="w-3 h-3 mr-1" />
@@ -1340,7 +1342,7 @@ const AdminPanel = () => {
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'workspace_user')}
+                                      onClick={() => handleRoleChange(user.id, 'user')}
                                       className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
                                     >
                                       Убрать права админа

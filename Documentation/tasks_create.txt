@@ -1,6 +1,6 @@
 Endpoint: https://dev.swifttask.ru/api/v1/tasks/create
 
-Создает новую задачу в рамках workspace. Перед выполнением проверяется, что пользователь является участником workspace и имеет роль администратора. Если роль не admin/workspace_admin, возвращается 403. Требуется заголовок Authorization: Bearer <jwt>.
+Создает новую задачу в рамках workspace. Перед выполнением проверяется, что пользователь является участником workspace и имеет роль администратора. Если роль не admin, возвращается 403. Требуется заголовок Authorization: Bearer <jwt>.
 
 [input json]
 {

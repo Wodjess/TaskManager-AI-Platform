@@ -6,6 +6,7 @@ export interface AuthUser {
   id: string;
   role?: string;
   workspace_id?: string;
+  is_super_admin?: boolean;
 }
 
 interface TokenPair {
@@ -21,7 +22,12 @@ export const useAuth = () => {
   useEffect(() => {
     const payload = parseAccessToken();
     if (payload?.sub) {
-      setUser({ id: payload.sub, role: payload.role, workspace_id: payload.workspace_id });
+      setUser({
+        id: payload.sub,
+        role: payload.role,
+        workspace_id: payload.workspace_id,
+        is_super_admin: payload.is_super_admin,
+      });
     } else {
       setUser(null);
     }
@@ -44,7 +50,16 @@ export const useAuth = () => {
 
       setAuthTokens(response.access_token, response.refresh_token);
       const payload = parseAccessToken();
-      setUser(payload ? { id: payload.sub, role: payload.role, workspace_id: payload.workspace_id } : null);
+      setUser(
+        payload
+          ? {
+              id: payload.sub,
+              role: payload.role,
+              workspace_id: payload.workspace_id,
+              is_super_admin: payload.is_super_admin,
+            }
+          : null
+      );
 
       toast({
         title: "Регистрация успешна",
@@ -68,7 +83,16 @@ export const useAuth = () => {
       const response = await api.post<TokenPair>('/auth/login', { email, password });
       setAuthTokens(response.access_token, response.refresh_token);
       const payload = parseAccessToken();
-      setUser(payload ? { id: payload.sub, role: payload.role, workspace_id: payload.workspace_id } : null);
+      setUser(
+        payload
+          ? {
+              id: payload.sub,
+              role: payload.role,
+              workspace_id: payload.workspace_id,
+              is_super_admin: payload.is_super_admin,
+            }
+          : null
+      );
 
       toast({
         title: "Вход выполнен",

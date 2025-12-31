@@ -17,7 +17,6 @@ from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
-from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.edge_process_documentation_queue import (
@@ -112,8 +111,7 @@ async def _resolve_workspace_context(
         )
 
     if user:
-        role = await UserRole.fetch_primary_role(db, user.id)
-        if role != "super_admin":
+        if not user.is_super_admin:
             membership = await WorkspaceMember.fetch_member(
                 db, user.id, str(resolved_workspace_id)
             )

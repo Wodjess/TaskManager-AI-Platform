@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.task import Task
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.schemas.task import TaskVerifyResponse
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
@@ -256,11 +255,10 @@ class TaskService:
             # Avoid leaking task existence across workspaces:
             # - if the caller provided workspace_id: query by (task_id, workspace_id)
             # - else: query by (task_id, membership for the current user)
-            role = await UserRole.fetch_primary_role(db, user.id)
             stmt = select(Task).where(Task.id == task_id)
             if workspace_id:
                 stmt = stmt.where(Task.workspace_id == workspace_id)
-            elif role != "super_admin":
+            elif not user.is_super_admin:
                 stmt = (
                     stmt.join(
                         WorkspaceMember,
@@ -280,8 +278,7 @@ class TaskService:
                 detail="Workspace ID is required",
             )
 
-        role = await UserRole.fetch_primary_role(db, user.id)
-        if role != "super_admin":
+        if not user.is_super_admin:
             membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
             if not membership:
                 raise HTTPException(

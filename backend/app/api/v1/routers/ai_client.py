@@ -7,14 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai import ChatRequest, ChatResponse, ChangeModelRequest, ChangeModelResponse
 from app.services.ai_client import AIClient
 
 router = APIRouter(tags=["ai-client"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -23,8 +22,7 @@ async def chat_endpoint(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> ChatResponse:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, str(payload.workspace_uuid)
         )
@@ -58,8 +56,7 @@ async def change_model(
 ) -> ChangeModelResponse:
     # SEC-005: access token must be supplied via Authorization: Bearer <jwt>
 
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, str(payload.workspace_uuid)
         )

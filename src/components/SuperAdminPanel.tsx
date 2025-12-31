@@ -82,7 +82,7 @@ const SuperAdminPanel = () => {
   const [newWorkspaceDescription, setNewWorkspaceDescription] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteWorkspaceId, setInviteWorkspaceId] = useState('');
-  const [inviteRole, setInviteRole] = useState<'workspace_admin' | 'workspace_user'>('workspace_admin');
+  const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('admin');
   const [newSecretKey, setNewSecretKey] = useState('');
   const [newSecretValue, setNewSecretValue] = useState('');
 
@@ -213,7 +213,7 @@ const SuperAdminPanel = () => {
         role: inviteRole,
       });
 
-      const roleLabel = inviteRole === 'workspace_admin' ? 'администратора' : 'исполнителя';
+      const roleLabel = inviteRole === 'admin' ? 'администратора' : 'исполнителя';
       toast({
         title: "Приглашение отправлено",
         description: `Приглашение для ${inviteEmail} (${roleLabel}) создано`,
@@ -221,7 +221,7 @@ const SuperAdminPanel = () => {
 
       setInviteEmail('');
       setInviteWorkspaceId('');
-      setInviteRole('workspace_admin');
+      setInviteRole('admin');
       setIsInviteAdminOpen(false);
       fetchInvitations();
     } catch (error) {
@@ -374,9 +374,9 @@ const SuperAdminPanel = () => {
 
   const getRoleBadgeVariant = (role: string) => {
     switch (role) {
-      case 'workspace_admin':
+      case 'admin':
         return 'default';
-      case 'workspace_user':
+      case 'user':
         return 'secondary';
       default:
         return 'outline';
@@ -385,14 +385,10 @@ const SuperAdminPanel = () => {
 
   const getRoleLabel = (role: string) => {
     switch (role) {
-      case 'workspace_admin':
-        return 'Администратор';
-      case 'workspace_user':
-        return 'Исполнитель';
       case 'admin':
-        return 'Админ (legacy)';
+        return 'Администратор';
       case 'user':
-        return 'Пользователь (legacy)';
+        return 'Исполнитель';
       default:
         return role;
     }
@@ -739,7 +735,7 @@ const SuperAdminPanel = () => {
                 <DialogHeader>
                   <DialogTitle>Пригласить пользователя</DialogTitle>
                   <DialogDescription>
-                    {inviteRole === 'workspace_admin' 
+                    {inviteRole === 'admin' 
                       ? 'Администратор workspace сможет создавать задачи и приглашать исполнителей'
                       : 'Исполнитель сможет выполнять назначенные задачи'}
                   </DialogDescription>
@@ -772,13 +768,13 @@ const SuperAdminPanel = () => {
                   </div>
                   <div className="space-y-2">
                     <Label>Роль</Label>
-                    <Select value={inviteRole} onValueChange={(value: 'workspace_admin' | 'workspace_user') => setInviteRole(value)}>
+                    <Select value={inviteRole} onValueChange={(value: 'admin' | 'user') => setInviteRole(value)}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="workspace_admin">Администратор</SelectItem>
-                        <SelectItem value="workspace_user">Исполнитель</SelectItem>
+                        <SelectItem value="admin">Администратор</SelectItem>
+                        <SelectItem value="user">Исполнитель</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
