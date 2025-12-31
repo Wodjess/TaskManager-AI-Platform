@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/integrations/api/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -52,31 +52,9 @@ export function AutoTimeTab() {
     if (!currentWorkspaceId) return;
     
     try {
-      // First get workspace members
-      const { data: members, error: membersError } = await supabase
-        .from("workspace_members")
-        .select("user_id")
-        .eq("workspace_id", currentWorkspaceId);
-
-      if (membersError) throw membersError;
-
-      const userIds = members?.map(m => m.user_id) || [];
-      
-      if (userIds.length === 0) {
-        setProfiles([]);
-        setLoading(false);
-        return;
-      }
-
-      const { data, error } = await supabase
-        .from("profiles")
-        .select("user_id, username, full_name, gitlab_username, auto_time_enabled")
-        .in("user_id", userIds)
-        .order("full_name");
-      
-      if (error) throw error;
-
-      setProfiles(data as unknown as Profile[] || []);
+      const data = await api.get<Profile[]>(`/profiles/workspace/${currentWorkspaceId}`);
+      const sorted = [...data].sort((a, b) => (a.full_name || '').localeCompare(b.full_name || ''));
+      setProfiles(sorted || []);
     } catch (error) {
       console.error("Error fetching profiles:", error);
       toast({
@@ -98,12 +76,7 @@ export function AutoTimeTab() {
         updateData.gitlab_username = `@${profile.username}`;
       }
       
-      const { error } = await supabase
-        .from("profiles")
-        .update(updateData)
-        .eq("user_id", userId);
-      
-      if (error) throw error;
+      await api.patch(`/profiles/${userId}`, updateData);
       
       setProfiles(prev => prev.map(p => p.user_id === userId ? {
         ...p,
@@ -130,12 +103,9 @@ export function AutoTimeTab() {
   const saveGitlabUsername = async (userId: string) => {
     try {
       const formattedValue = gitlabValue.trim() || null;
-      const {
-        error
-      } = await supabase.from("profiles").update({
-        gitlab_username: formattedValue
-      } as any).eq("user_id", userId);
-      if (error) throw error;
+      await api.patch(`/profiles/${userId}`, {
+        gitlab_username: formattedValue,
+      });
       setProfiles(prev => prev.map(p => p.user_id === userId ? {
         ...p,
         gitlab_username: formattedValue
@@ -158,17 +128,11 @@ export function AutoTimeTab() {
     setRunning(true);
     setResults([]);
     try {
-      const {
-        data,
-        error
-      } = await supabase.functions.invoke("estimate-commit-hours", {
-        body: {
-          date: selectedDate,
-          force,
-          workspaceId: currentWorkspaceId
-        }
+      const data = await api.post<{ results?: EstimationResult[] }>("/edge/estimate-commit-hours", {
+        date: selectedDate,
+        force,
+        workspaceId: currentWorkspaceId,
       });
-      if (error) throw error;
       if (data.results) {
         setResults(data.results);
       }

@@ -153,7 +153,21 @@ async def update_task(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only assigned members can update task status",
             )
-        extra_fields = set(patch.keys()) - {"status"}
+        allowed_fields = {
+            "status",
+            "completed_at",
+            "github_repo",
+            "commit_sha",
+            "branch",
+            "code_review_passed",
+            "last_ai_verification_at",
+            "last_ai_verification_by",
+            "verification_history",
+            "ai_verification_context",
+            "ai_reasoning_summary",
+            "ai_full_response",
+        }
+        extra_fields = set(patch.keys()) - allowed_fields
         if extra_fields:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

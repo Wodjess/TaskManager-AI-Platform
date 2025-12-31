@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -67,69 +67,54 @@ export const VerificationReview = () => {
   const fetchUsers = async () => {
     if (!currentWorkspaceId) return;
 
-    // First get workspace members
-    const { data: members, error: membersError } = await supabase
-      .from('workspace_members')
-      .select('user_id')
-      .eq('workspace_id', currentWorkspaceId);
+    try {
+      const profilesData = await api.get<{ user_id: string; username: string | null; full_name: string | null }[]>(
+        `/profiles/workspace/${currentWorkspaceId}`
+      );
 
-    if (membersError) {
-      toast({
-        title: 'Ошибка',
-        description: 'Не удалось загрузить членов workspace',
-        variant: 'destructive',
-      });
-      return;
-    }
+      if (profilesData.length === 0) {
+        setUsers([]);
+        return;
+      }
 
-    const userIds = members?.map(m => m.user_id) || [];
-    
-    if (userIds.length === 0) {
-      setUsers([]);
-      return;
-    }
-
-    const { data: profilesData, error } = await supabase
-      .from('profiles')
-      .select('id, username, full_name, user_id')
-      .in('user_id', userIds);
-    
-    if (error) {
+      setUsers(profilesData.map(p => ({
+        id: p.user_id,
+        username: p.username,
+        full_name: p.full_name,
+      })));
+    } catch (error) {
       toast({
         title: 'Ошибка',
         description: 'Не удалось загрузить пользователей',
         variant: 'destructive',
       });
-      return;
     }
-
-    setUsers(profilesData.map(p => ({
-      id: p.user_id,
-      username: p.username,
-      full_name: p.full_name,
-    })));
   };
 
   const fetchUserTasks = async (userId: string) => {
     if (!currentWorkspaceId) return;
 
-    const { data, error } = await supabase
-      .from('tasks')
-      .select('id, title, description, ai_verification_context, ai_full_response, ai_reasoning_summary, verification_history')
-      .eq('assigned_to', userId)
-      .eq('workspace_id', currentWorkspaceId)
-      .not('ai_verification_context', 'is', null);
+    try {
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        filters: {
+          assigned_to: userId,
+        },
+        pagination: {
+          limit: 200,
+          offset: 0,
+        },
+      });
 
-    if (error) {
+      const filtered = response.items.filter((task) => task.ai_verification_context);
+      setTasks(filtered || []);
+    } catch (error) {
       toast({
         title: 'Ошибка',
         description: 'Не удалось загрузить задачи',
         variant: 'destructive',
       });
-      return;
     }
-
-    setTasks(data || []);
   };
 
   const handleUserClick = async (user: User) => {
@@ -219,17 +204,13 @@ export const VerificationReview = () => {
     setIsSending(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke('continue-verification-chat', {
-        body: {
-          messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
-            role: m.role,
-            content: m.content,
-          })),
-          originalContext: selectedTask.ai_verification_context,
-        },
+      const data = await api.post<{ response: string }>('/edge/continue-verification-chat', {
+        messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
+          role: m.role,
+          content: m.content,
+        })),
+        originalContext: selectedTask.ai_verification_context,
       });
-
-      if (error) throw error;
 
       setMessages(prev => [...prev, {
         role: 'assistant',
@@ -258,19 +239,18 @@ export const VerificationReview = () => {
     if (!isAdmin || !selectedTask) return;
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspaceId,
+        task_id: selectedTask.id,
+        patch: {
           verification_history: [],
           ai_verification_context: null,
           ai_reasoning_summary: null,
           ai_full_response: null,
           last_ai_verification_at: null,
           last_ai_verification_by: null,
-        })
-        .eq('id', selectedTask.id);
-
-      if (error) throw error;
+        },
+      });
 
       toast({
         title: 'Успешно',

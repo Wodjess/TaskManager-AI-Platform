@@ -1,62 +1,54 @@
-import { useState, useEffect } from 'react';
-import { User, Session } from '@supabase/supabase-js';
-import { supabase } from '@/integrations/supabase/client';
+import { useEffect, useState } from 'react';
+import { api, clearAuthTokens, parseAccessToken, setAuthTokens } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 
+export interface AuthUser {
+  id: string;
+  role?: string;
+  workspace_id?: string;
+}
+
+interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+}
+
 export const useAuth = () => {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
   const { toast } = useToast();
 
   useEffect(() => {
-    // Set up auth state listener FIRST
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        setSession(session);
-        setUser(session?.user ?? null);
-        setLoading(false);
-      }
-    );
-
-    // THEN check for existing session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
+    const payload = parseAccessToken();
+    if (payload?.sub) {
+      setUser({ id: payload.sub, role: payload.role, workspace_id: payload.workspace_id });
+    } else {
+      setUser(null);
+    }
+    setLoading(false);
   }, []);
 
-  const signUp = async (email: string, password: string, username: string, fullName: string) => {
+  const signUp = async (
+    invitationId: string,
+    password: string,
+    username: string,
+    fullName: string
+  ) => {
     try {
-      const redirectUrl = `${window.location.origin}/`;
-      
-      const { error } = await supabase.auth.signUp({
-        email,
+      const response = await api.post<TokenPair>('/auth/register', {
+        invitation_id: invitationId,
         password,
-        options: {
-          emailRedirectTo: redirectUrl,
-          data: {
-            username,
-            full_name: fullName,
-          }
-        }
+        username,
+        full_name: fullName,
       });
 
-      if (error) {
-        toast({
-          variant: "destructive",
-          title: "Ошибка регистрации",
-          description: error.message,
-        });
-        return { error };
-      }
+      setAuthTokens(response.access_token, response.refresh_token);
+      const payload = parseAccessToken();
+      setUser(payload ? { id: payload.sub, role: payload.role, workspace_id: payload.workspace_id } : null);
 
       toast({
         title: "Регистрация успешна",
-        description: "Проверьте email для подтверждения аккаунта",
+        description: "Добро пожаловать!",
       });
 
       return { error: null };
@@ -64,7 +56,7 @@ export const useAuth = () => {
       const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
       toast({
         variant: "destructive",
-        title: "Ошибка",
+        title: "Ошибка регистрации",
         description: errorMessage,
       });
       return { error: { message: errorMessage } };
@@ -73,22 +65,10 @@ export const useAuth = () => {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-      if (error) {
-        const isEmailNotConfirmed = error.message.includes('Email not confirmed');
-        toast({
-          variant: "destructive",
-          title: "Ошибка входа",
-          description: isEmailNotConfirmed 
-            ? "Пожалуйста, подтвердите ваш email перед входом. Проверьте почту."
-            : error.message,
-        });
-        return { error };
-      }
+      const response = await api.post<TokenPair>('/auth/login', { email, password });
+      setAuthTokens(response.access_token, response.refresh_token);
+      const payload = parseAccessToken();
+      setUser(payload ? { id: payload.sub, role: payload.role, workspace_id: payload.workspace_id } : null);
 
       toast({
         title: "Вход выполнен",
@@ -100,7 +80,7 @@ export const useAuth = () => {
       const errorMessage = error instanceof Error ? error.message : 'Неизвестная ошибка';
       toast({
         variant: "destructive",
-        title: "Ошибка",
+        title: "Ошибка входа",
         description: errorMessage,
       });
       return { error: { message: errorMessage } };
@@ -109,27 +89,18 @@ export const useAuth = () => {
 
   const signOut = async () => {
     try {
-      // Очищаем состояние локально сразу
       setUser(null);
-      setSession(null);
-      
-      // Очищаем localStorage принудительно
-      localStorage.removeItem('sb-jlqkeaggabfuqzskadto-auth-token');
-      
-      // Вызываем signOut в Supabase
-      await supabase.auth.signOut();
-      
+      clearAuthTokens();
+      await api.post('/auth/logout');
+
       toast({
         title: "Выход выполнен",
         description: "До свидания!",
       });
     } catch (error) {
       console.error('Sign out error:', error);
-      // Даже при ошибке очищаем состояние
       setUser(null);
-      setSession(null);
-      localStorage.clear();
-      
+      clearAuthTokens();
       toast({
         title: "Выход выполнен",
         description: "До свидания!",
@@ -139,7 +110,6 @@ export const useAuth = () => {
 
   return {
     user,
-    session,
     loading,
     signUp,
     signIn,

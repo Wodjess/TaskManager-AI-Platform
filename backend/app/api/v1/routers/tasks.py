@@ -38,6 +38,21 @@ def _to_response(task: Task) -> TaskResponse:
         updated_at=task.updated_at,
         completed_at=task.completed_at,
         workspace_id=str(task.workspace_id) if task.workspace_id else None,
+        estimated_hours=task.estimated_hours,
+        canvas_nodes=task.canvas_nodes,
+        canvas_edges=task.canvas_edges,
+        github_repo=task.github_repo,
+        branch=task.branch,
+        commit_sha=task.commit_sha,
+        code_review_passed=task.code_review_passed,
+        last_ai_verification_at=task.last_ai_verification_at,
+        last_ai_verification_by=str(task.last_ai_verification_by)
+        if task.last_ai_verification_by
+        else None,
+        ai_reasoning_summary=task.ai_reasoning_summary,
+        ai_verification_context=task.ai_verification_context,
+        ai_full_response=task.ai_full_response,
+        verification_history=task.verification_history,
     )
 
 

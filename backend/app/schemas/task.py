@@ -18,6 +18,19 @@ class TaskResponse(BaseModel):
     updated_at: datetime
     completed_at: datetime | None
     workspace_id: str | None
+    estimated_hours: Decimal | None = None
+    canvas_nodes: dict | None = None
+    canvas_edges: dict | None = None
+    github_repo: str | None = None
+    branch: str | None = None
+    commit_sha: str | None = None
+    code_review_passed: bool | None = None
+    last_ai_verification_at: datetime | None = None
+    last_ai_verification_by: str | None = None
+    ai_reasoning_summary: dict | None = None
+    ai_verification_context: str | None = None
+    ai_full_response: dict | None = None
+    verification_history: list | None = None
 
 
 class TaskCreateRequest(BaseModel):
@@ -45,6 +58,11 @@ class TaskUpdatePatch(BaseModel):
     commit_sha: str | None = None
     code_review_passed: bool | None = None
     ai_verification_context: str | None = None
+    last_ai_verification_at: datetime | None = None
+    last_ai_verification_by: str | None = None
+    ai_reasoning_summary: dict | None = None
+    ai_full_response: dict | None = None
+    verification_history: list | None = None
 
 
 class TaskUpdateRequest(BaseModel):
