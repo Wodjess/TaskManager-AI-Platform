@@ -19,8 +19,8 @@ class TaskResponse(BaseModel):
     completed_at: datetime | None
     workspace_id: str | None
     estimated_hours: Decimal | None = None
-    canvas_nodes: dict | None = None
-    canvas_edges: dict | None = None
+    canvas_nodes: list | None = None
+    canvas_edges: list | None = None
     github_repo: str | None = None
     branch: str | None = None
     commit_sha: str | None = None
@@ -50,8 +50,8 @@ class TaskUpdatePatch(BaseModel):
     priority: int | None = Field(default=None, ge=0, le=10)
     deadline: datetime | None = None
     completed_at: datetime | None = None
-    canvas_nodes: dict | None = None
-    canvas_edges: dict | None = None
+    canvas_nodes: list | None = None
+    canvas_edges: list | None = None
     estimated_hours: Decimal | None = None
     github_repo: str | None = None
     branch: str | None = None
