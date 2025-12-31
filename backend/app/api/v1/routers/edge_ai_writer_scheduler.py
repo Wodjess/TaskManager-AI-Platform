@@ -1,126 +1,102 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.routers.edge_estimate_commit_hours import _get_cron_secret_value
-from app.api.v1.routers.edge_update_documentation import run_update_documentation
-from app.core.deps import get_db
+from app.core.deps import get_db, require_cron_secret
 from app.db.models.ai_writer_setting import AIWriterSetting
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_secret import WorkspaceSecret
-from app.schemas.edge_ai_writer_scheduler import (
-    EdgeAIWriterSchedulerResponse,
-    EdgeAIWriterSchedulerResult,
-)
+from app.api.v1.routers.edge_update_documentation import run_update_documentation
 
-router = APIRouter(prefix="/edge", tags=["edge-documentation"])
+router = APIRouter(prefix="/edge", tags=["edge-cron"])
 
 
-async def _validate_cron_secret(request: Request, db: AsyncSession) -> None:
-    cron_secret = request.headers.get("x-cron-secret")
-    expected_secret = await _get_cron_secret_value(db)
-    if not cron_secret or not expected_secret or cron_secret != expected_secret:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
-        )
-
-
-async def _has_git_secrets(db: AsyncSession, workspace_id: str) -> bool:
-    result = await db.execute(
-        select(WorkspaceSecret.secret_key)
-        .where(WorkspaceSecret.workspace_id == workspace_id)
-        .where(
-            WorkspaceSecret.secret_key.in_(
-                ["GITLAB_TOKEN", "GITHUB_TOKEN"]
-            )
-        )
-        .limit(1)
+def _has_git_secrets(secrets: dict[str, str]) -> bool:
+    # BE-CRON-002: support legacy keys used in some workspaces
+    return bool(
+        secrets.get("GITLAB_TOKEN")
+        or secrets.get("GITHUB_TOKEN")
+        or secrets.get("GITLAB_KEY")
+        or secrets.get("GITHUB_KEY")
     )
-    return result.first() is not None
 
 
-@router.post(
-    "/ai-writer-scheduler",
-    response_model=EdgeAIWriterSchedulerResponse,
-)
+async def _load_workspace_secrets(db: AsyncSession, workspace_id: str) -> dict[str, str]:
+    result = await db.execute(
+        select(WorkspaceSecret).where(WorkspaceSecret.workspace_id == workspace_id)
+    )
+    return {row.secret_key: row.secret_value for row in result.scalars().all()}
+
+
+@router.post("/ai-writer-scheduler")
 async def ai_writer_scheduler(
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> EdgeAIWriterSchedulerResponse:
-    await _validate_cron_secret(request, db)
+    _: None = Depends(require_cron_secret),
+) -> dict:
+    """Cron endpoint that triggers `update-documentation` for eligible workspaces.
 
-    result = await db.execute(
-        select(AIWriterSetting, Workspace)
-        .join(Workspace, Workspace.id == AIWriterSetting.workspace_id)
-        .where(AIWriterSetting.enabled.is_(True))
-        .where(Workspace.is_active.is_(True))
-    )
-    settings = result.all()
+    Matches the behaviour of the former Supabase Edge Function `ai-writer-scheduler`.
+    """
 
-    results: list[EdgeAIWriterSchedulerResult] = []
-    success_count = 0
-    error_count = 0
-    skipped_count = 0
+    workspace_id_filter = request.headers.get("x-workspace-id")
 
-    for setting, workspace in settings:
-        workspace_id = str(workspace.id)
-        if not await _has_git_secrets(db, workspace_id):
-            results.append(
-                EdgeAIWriterSchedulerResult(
-                    workspace_id=workspace_id,
-                    workspace_name=workspace.name,
-                    status="skipped",
-                    error="No Git provider configured",
-                )
-            )
-            skipped_count += 1
+    settings_query = select(AIWriterSetting).where(AIWriterSetting.enabled.is_(True))
+    if workspace_id_filter:
+        settings_query = settings_query.where(AIWriterSetting.workspace_id == workspace_id_filter)
+
+    settings_result = await db.execute(settings_query)
+    settings_rows = settings_result.scalars().all()
+
+    processed = 0
+    results: list[dict] = []
+
+    for setting in settings_rows:
+        workspace = await db.get(Workspace, setting.workspace_id)
+        if not workspace or not workspace.is_active:
             continue
+
+        secrets = await _load_workspace_secrets(db, str(workspace.id))
+        if not _has_git_secrets(secrets):
+            results.append(
+                {
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "status": "skipped",
+                    "error": "No Git provider configured",
+                }
+            )
+            continue
+
         try:
             await run_update_documentation(
-                db=db,
-                workspace_id=workspace_id,
+                db,
+                workspace_id=str(workspace.id),
                 days=setting.days_period,
-                target_date=None,
             )
-        except HTTPException as exc:
+            processed += 1
             results.append(
-                EdgeAIWriterSchedulerResult(
-                    workspace_id=workspace_id,
-                    workspace_name=workspace.name,
-                    status="error",
-                    error=str(exc.detail),
-                )
+                {
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "status": "success",
+                }
             )
-            error_count += 1
-            continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             results.append(
-                EdgeAIWriterSchedulerResult(
-                    workspace_id=workspace_id,
-                    workspace_name=workspace.name,
-                    status="error",
-                    error=str(exc),
-                )
+                {
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "status": "error",
+                    "error": str(exc),
+                }
             )
-            error_count += 1
-            continue
 
-        results.append(
-            EdgeAIWriterSchedulerResult(
-                workspace_id=workspace_id,
-                workspace_name=workspace.name,
-                status="success",
-            )
-        )
-        success_count += 1
-
-    return EdgeAIWriterSchedulerResponse(
-        success=True,
-        total_workspaces=len(settings),
-        success_count=success_count,
-        error_count=error_count,
-        skipped_count=skipped_count,
-        results=results,
-    )
+    return {
+        "message": "AI Writer Scheduler completed",
+        "total_workspaces": len(settings_rows),
+        "processed_workspaces": processed,
+        "results": results,
+    }

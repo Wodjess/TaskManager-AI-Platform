@@ -1,14 +1,13 @@
-from datetime import datetime, timezone
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_db
-from app.core.security import decode_token
+from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.user_role import UserRole
-from app.db.models.workspace import Workspace
+from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.workspace_secret import (
     WorkspaceSecretLookupRequest,
@@ -18,84 +17,57 @@ from app.schemas.workspace_secret import (
 
 router = APIRouter(prefix="/workspace-secrets", tags=["workspace-secrets"])
 
-LOCALHOSTS = {"127.0.0.1", "::1", "localhost"}
+ADMIN_ROLES = {"workspace_admin", "admin"}
 
 
-async def _get_user_from_token(db: AsyncSession, token: str) -> AuthCredentials:
-    try:
-        payload = decode_token(token)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
-    if payload.get("type") != "access":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type"
-        )
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
-        )
-    user = await db.get(AuthCredentials, user_id)
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive"
-        )
-    return user
-
-
-def _ensure_local_request(request: Request) -> None:
-    host = request.client.host if request.client else None
-    if host not in LOCALHOSTS:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Localhost access only"
-        )
-
-
-@router.post("")
+@router.post("/upsert")
 async def upsert_workspace_secrets(
     payload: WorkspaceSecretUpsertRequest,
     db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
 ) -> dict:
-    current_user = await _get_user_from_token(db, payload.access_token)
+    """Upsert secrets for a workspace.
+
+    SEC-005: Authorization must be provided via `Authorization: Bearer <jwt>`.
+    """
+
     role = await UserRole.fetch_primary_role(db, current_user.id)
     if role != "super_admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Super admin required"
+        membership = await WorkspaceMember.fetch_member(
+            db, current_user.id, payload.workspace_id
         )
+        if not membership or membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
 
-    workspace = await db.get(Workspace, payload.workspace_id)
-    if not workspace:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
-        )
-
-    now = datetime.now(timezone.utc)
-    for secret in payload.secrets:
-        result = await db.execute(
+    for item in payload.secrets:
+        # CRON_SECRET is global-service infrastructure: only super_admin can set it.
+        if item.secret_key == "CRON_SECRET" and role != "super_admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only super_admin can update CRON_SECRET",
+            )
+        existing = await db.execute(
             select(WorkspaceSecret).where(
                 WorkspaceSecret.workspace_id == payload.workspace_id,
-                WorkspaceSecret.secret_key == secret.secret_key,
+                WorkspaceSecret.secret_key == item.secret_key,
             )
         )
-        existing = result.scalars().first()
-        if existing:
-            existing.secret_value = secret.value
-            existing.updated_at = now
+        secret = existing.scalars().first()
+        if secret:
+            secret.secret_value = item.value
         else:
             db.add(
                 WorkspaceSecret(
                     workspace_id=payload.workspace_id,
-                    secret_key=secret.secret_key,
-                    secret_value=secret.value,
-                    created_at=now,
-                    updated_at=now,
+                    secret_key=item.secret_key,
+                    secret_value=item.value,
                 )
             )
 
     await db.commit()
-    return {"message": "Task Complete"}
+    return {"status": "ok"}
 
 
 @router.post("/value", response_model=WorkspaceSecretLookupResponse)
@@ -103,14 +75,24 @@ async def get_workspace_secret_value(
     payload: WorkspaceSecretLookupRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
 ) -> WorkspaceSecretLookupResponse:
-    _ensure_local_request(request)
+    """Lookup a secret value.
 
-    workspace = await db.get(Workspace, payload.workspace_id)
-    if not workspace:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
+    NOTE: This endpoint is sensitive (returns raw secret values), so it is protected
+    by Authorization + workspace membership.
+    """
+
+    role = await UserRole.fetch_primary_role(db, current_user.id)
+    if role != "super_admin":
+        membership = await WorkspaceMember.fetch_member(
+            db, current_user.id, payload.workspace_id
         )
+        if not membership or membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin required",
+            )
 
     result = await db.execute(
         select(WorkspaceSecret).where(
@@ -120,11 +102,6 @@ async def get_workspace_secret_value(
     )
     secret = result.scalars().first()
     if not secret:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
 
-    return WorkspaceSecretLookupResponse(
-        secret_key=secret.secret_key,
-        value=secret.secret_value,
-    )
+    return WorkspaceSecretLookupResponse(secret_key=secret.secret_key, value=secret.secret_value)

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.task import Task
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.user_role import UserRole
 from app.schemas.task import TaskVerifyResponse
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
@@ -238,16 +239,25 @@ class TaskService:
     ) -> TaskVerifyResponse:
         task: Task | None = None
         if task_id:
-            result = await db.execute(select(Task).where(Task.id == task_id))
+            # Avoid leaking task existence across workspaces:
+            # - if the caller provided workspace_id: query by (task_id, workspace_id)
+            # - else: query by (task_id, membership for the current user)
+            role = await UserRole.fetch_primary_role(db, user.id)
+            stmt = select(Task).where(Task.id == task_id)
+            if workspace_id:
+                stmt = stmt.where(Task.workspace_id == workspace_id)
+            elif role != "super_admin":
+                stmt = (
+                    stmt.join(
+                        WorkspaceMember,
+                        WorkspaceMember.workspace_id == Task.workspace_id,
+                    ).where(WorkspaceMember.user_id == user.id)
+                )
+            result = await db.execute(stmt)
             task = result.scalars().first()
-            if not task:
+            if not task or not task.workspace_id:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
-                )
-            if not task.workspace_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Workspace ID is required",
                 )
             workspace_id = str(task.workspace_id)
         elif not workspace_id:
@@ -256,9 +266,13 @@ class TaskService:
                 detail="Workspace ID is required",
             )
 
-        membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
-        if not membership:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+        role = await UserRole.fetch_primary_role(db, user.id)
+        if role != "super_admin":
+            membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
+            if not membership:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden"
+                )
 
         repo = repo or (task.github_repo if task else None)
         if not repo:

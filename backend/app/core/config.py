@@ -1,16 +1,94 @@
+from __future__ import annotations
+
 import os
-from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+from pydantic_settings import BaseSettings
+
+# backend/app/core/config.py -> .../backend/app/core
+# parents[0]=core, [1]=app, [2]=backend, [3]=repository root
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+DEFAULT_ALLOWED_ORIGINS = [
+    "https://swifttask.ru",
+    "https://www.swifttask.ru",
+]
 
 
-@dataclass(frozen=True)
-class Settings:
-    database_url: str = os.getenv("DATABASE_URL", "")
-    jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "")
-    jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
-    access_token_exp_minutes: int = int(os.getenv("ACCESS_TOKEN_EXP_MINUTES", "30"))
-    refresh_token_exp_days: int = int(os.getenv("REFRESH_TOKEN_EXP_DAYS", "30"))
-    gitlab_base_url: str = os.getenv("GITLAB_BASE_URL", "")
-    cron_secret: str = os.getenv("CRON_SECRET", "")
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def _parse_allowed_origins(value: str | None) -> list[str]:
+    if not value:
+        return DEFAULT_ALLOWED_ORIGINS.copy()
+    items = [item.strip() for item in value.split(",")]
+    cleaned = [item for item in items if item]
+    return cleaned or DEFAULT_ALLOWED_ORIGINS.copy()
+
+
+# Load .env so any direct os.getenv() usage elsewhere also works.
+load_dotenv(PROJECT_ROOT / ".env", override=False)
+load_dotenv(Path(".env"), override=False)
+
+
+class Settings(BaseSettings):
+    """Application settings.
+
+    Primary configuration source is environment variables (and .env), but per-project
+    secrets should live in public.workspace_secrets.
+    """
+
+    # Database
+    database_url: str = ""
+
+    # JWT
+    jwt_secret_key: str = "change-me"
+    jwt_algorithm: str = "HS256"
+    access_token_exp_minutes: int = 60
+    refresh_token_exp_days: int = 30
+
+    # Fallbacks (DB secrets are preferred)
+    gitlab_base_url: str = "https://gitlab.com"
+    cron_secret: str | None = None
+    # Optional: make CRON_SECRET deterministic by storing it in a specific workspace.
+    # If set, CRON_SECRET will be loaded from workspace_secrets where workspace_id == this value.
+    cron_secret_workspace_id: str | None = None
+
+    # Debug
+    sql_echo: bool = False
+
+    # CORS
+    allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
+
+    model_config = {
+        "env_file": (str(PROJECT_ROOT / ".env"), ".env"),
+        "case_sensitive": False,
+        "extra": "ignore",
+    }
+
+    def model_post_init(self, __context) -> None:  # type: ignore[override]
+        # Support legacy / alternative env var names.
+        legacy_gitlab = os.getenv("GITLAB_URL") or os.getenv("GITLAB_BASE_URL")
+        if legacy_gitlab:
+            self.gitlab_base_url = legacy_gitlab.strip().strip('"').strip("'")
+
+        # Parse ALLOWED_ORIGINS if present.
+        env_allowed = os.getenv("ALLOWED_ORIGINS")
+        if env_allowed is not None:
+            self.allowed_origins = _parse_allowed_origins(env_allowed)
+
+        # Parse SQL_ECHO if present.
+        env_sql_echo = os.getenv("SQL_ECHO")
+        if env_sql_echo is not None:
+            self.sql_echo = _parse_bool(env_sql_echo, default=self.sql_echo)
+
+        # Normalize DB URL: strip surrounding quotes (common in .env files).
+        if self.database_url:
+            self.database_url = self.database_url.strip().strip('"').strip("'")
 
 
 settings = Settings()

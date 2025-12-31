@@ -1,0 +1,96 @@
+-- SQL migration for Python-auth based backend (no Supabase auth).
+--
+-- Goal:
+-- 1) Remove FK references to auth.users(id) and re-point them to public.auth_credentials(id).
+-- 2) Enforce strict "1 user -> 1 workspace" via unique constraint on workspace_members.user_id.
+--
+-- Notes:
+-- - We intentionally add new FKs as NOT VALID to avoid migration failures on existing data
+--   that still references old auth.users UUIDs. Once data is cleaned/migrated, you may
+--   VALIDATE the constraints.
+
+BEGIN;
+
+-- -----------------------------
+-- 1) profiles.user_id
+-- -----------------------------
+ALTER TABLE public.profiles
+  DROP CONSTRAINT IF EXISTS profiles_user_id_fkey;
+
+ALTER TABLE public.profiles
+  ADD CONSTRAINT profiles_user_id_fkey
+  FOREIGN KEY (user_id) REFERENCES public.auth_credentials(id)
+  ON DELETE CASCADE
+  NOT VALID;
+
+-- -----------------------------
+-- 2) user_roles.user_id
+-- -----------------------------
+ALTER TABLE public.user_roles
+  DROP CONSTRAINT IF EXISTS user_roles_user_id_fkey;
+
+ALTER TABLE public.user_roles
+  ADD CONSTRAINT user_roles_user_id_fkey
+  FOREIGN KEY (user_id) REFERENCES public.auth_credentials(id)
+  ON DELETE CASCADE
+  NOT VALID;
+
+-- -----------------------------
+-- 3) tasks.* user refs
+-- -----------------------------
+ALTER TABLE public.tasks
+  DROP CONSTRAINT IF EXISTS tasks_assigned_to_fkey;
+ALTER TABLE public.tasks
+  DROP CONSTRAINT IF EXISTS tasks_assigned_by_fkey;
+ALTER TABLE public.tasks
+  DROP CONSTRAINT IF EXISTS tasks_last_ai_verification_by_fkey;
+
+ALTER TABLE public.tasks
+  ADD CONSTRAINT tasks_assigned_to_fkey
+  FOREIGN KEY (assigned_to) REFERENCES public.auth_credentials(id)
+  ON DELETE SET NULL
+  NOT VALID;
+
+ALTER TABLE public.tasks
+  ADD CONSTRAINT tasks_assigned_by_fkey
+  FOREIGN KEY (assigned_by) REFERENCES public.auth_credentials(id)
+  ON DELETE RESTRICT
+  NOT VALID;
+
+ALTER TABLE public.tasks
+  ADD CONSTRAINT tasks_last_ai_verification_by_fkey
+  FOREIGN KEY (last_ai_verification_by) REFERENCES public.auth_credentials(id)
+  ON DELETE SET NULL
+  NOT VALID;
+
+-- -----------------------------
+-- 4) Optional: workspace_members.user_id FK (some schemas omit this FK)
+-- -----------------------------
+ALTER TABLE public.workspace_members
+  DROP CONSTRAINT IF EXISTS workspace_members_user_id_fkey;
+
+ALTER TABLE public.workspace_members
+  ADD CONSTRAINT workspace_members_user_id_fkey
+  FOREIGN KEY (user_id) REFERENCES public.auth_credentials(id)
+  ON DELETE CASCADE
+  NOT VALID;
+
+COMMIT;
+
+-- -----------------------------
+-- 5) Strict "1 user -> 1 workspace"
+-- -----------------------------
+-- IMPORTANT: This will fail if you already have users in multiple workspaces.
+-- Clean duplicates first, then run this.
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_members_user_id_unique
+  ON public.workspace_members(user_id);
+
+-- -----------------------------
+-- Optional validation (run after you ensure data matches auth_credentials)
+-- -----------------------------
+-- ALTER TABLE public.profiles VALIDATE CONSTRAINT profiles_user_id_fkey;
+-- ALTER TABLE public.user_roles VALIDATE CONSTRAINT user_roles_user_id_fkey;
+-- ALTER TABLE public.tasks VALIDATE CONSTRAINT tasks_assigned_to_fkey;
+-- ALTER TABLE public.tasks VALIDATE CONSTRAINT tasks_assigned_by_fkey;
+-- ALTER TABLE public.tasks VALIDATE CONSTRAINT tasks_last_ai_verification_by_fkey;
+-- ALTER TABLE public.workspace_members VALIDATE CONSTRAINT workspace_members_user_id_fkey;

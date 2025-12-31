@@ -7,7 +7,6 @@ class WorkspaceSecretItem(BaseModel):
 
 
 class WorkspaceSecretUpsertRequest(BaseModel):
-    access_token: str
     workspace_id: str
     secrets: list[WorkspaceSecretItem]
 

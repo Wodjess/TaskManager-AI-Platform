@@ -22,7 +22,6 @@ class TaskResponse(BaseModel):
 
 class TaskCreateRequest(BaseModel):
     workspace_uuid: str
-    user_access_token: str
     title: str
     description: str | None = None
     assigned_to: str | None = None
@@ -50,7 +49,6 @@ class TaskUpdatePatch(BaseModel):
 
 class TaskUpdateRequest(BaseModel):
     workspace_uuid: str
-    user_access_token: str
     task_id: str
     patch: TaskUpdatePatch
 
@@ -97,7 +95,6 @@ class TaskDeleteRequest(BaseModel):
 
 
 class TaskVerifyCodeRequest(BaseModel):
-    user_access_token: str | None = None
     task_id: str | None = None
     workspace_uuid: str | None = None
     commit_sha: str

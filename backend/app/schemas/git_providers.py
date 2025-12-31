@@ -16,7 +16,6 @@ class RepoInfo(BaseModel):
 
 class ReposRequest(BaseModel):
     workspace_uuid: UUID
-    user_access_token: str
 
 
 class ReposResponse(BaseModel):
@@ -27,7 +26,6 @@ class CommitsRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     workspace_uuid: UUID
-    user_access_token: str
     repo_name: str = Field(..., alias="Repo_name")
     branch_name: str = Field(..., alias="Branch_name")
 

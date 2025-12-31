@@ -11,4 +11,3 @@ class EdgeVerifyCodeWithAIRequest(BaseModel):
     task_description: str | None = Field(default=None, alias="taskDescription")
     task_id: str | None = Field(default=None, alias="taskId")
     workspace_id: str | None = Field(default=None, alias="workspaceId")
-    user_access_token: str | None = None

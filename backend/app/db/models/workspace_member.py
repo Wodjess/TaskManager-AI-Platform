@@ -32,3 +32,22 @@ class WorkspaceMember(Base):
             )
         )
         return result.scalars().first()
+
+    @staticmethod
+    async def fetch_primary_workspace(
+        db: AsyncSession, user_id: uuid.UUID
+    ) -> str | None:
+        """Return the single workspace_id for a user (1 user → 1 workspace).
+
+        We keep it as a string because we store workspace_id inside JWT payload.
+        """
+        result = await db.execute(
+            select(WorkspaceMember.workspace_id)
+            .where(WorkspaceMember.user_id == user_id)
+            .order_by(WorkspaceMember.created_at.asc())
+            .limit(1)
+        )
+        row = result.first()
+        if not row:
+            return None
+        return str(row[0])

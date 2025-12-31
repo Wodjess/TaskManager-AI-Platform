@@ -80,8 +80,11 @@ async def invite_member(
     membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-    if payload.role not in {"user", "member"}:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
+    # Only "user" / "workspace_user" are allowed for a normal invite.
+    if payload.role not in {"user", "workspace_user"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
+        )
 
     workspace = await db.get(Workspace, workspace_id)
     if not workspace:

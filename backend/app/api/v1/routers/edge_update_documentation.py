@@ -8,8 +8,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.routers.edge_estimate_commit_hours import _get_cron_secret_value
-from app.core.deps import get_db
+from app.core.deps import get_db, _get_cron_secret_value
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_queue import DocumentationQueue
@@ -24,6 +23,8 @@ from app.schemas.edge_update_documentation import (
 from app.services.git_providers import GitProviderService
 
 router = APIRouter(prefix="/edge", tags=["edge-documentation"])
+
+ADMIN_ROLES = {"workspace_admin", "admin"}
 
 SUPPORTED_EXTENSIONS = {".cs", ".py", ".js", ".sh"}
 MAX_RETRIES = 3
@@ -64,15 +65,6 @@ def _resolve_days(value: int | None) -> int:
     if value in {1, 3, 7}:
         return value
     return 1
-
-
-async def _validate_cron_secret(request: Request, db: AsyncSession) -> None:
-    cron_secret = request.headers.get("x-cron-secret")
-    expected_secret = await _get_cron_secret_value(db)
-    if not cron_secret or not expected_secret or cron_secret != expected_secret:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
-        )
 
 
 async def _get_user_and_payload(
@@ -328,8 +320,38 @@ async def update_documentation(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> EdgeUpdateDocumentationResponse:
-    await _validate_cron_secret(request, db)
-    _, workspace_id = await _resolve_workspace_access(db, request)
+    # Allow either:
+    # - Cron call: x-cron-secret + x-workspace-id
+    # - User call: Authorization: Bearer <jwt> (+ optional x-workspace-id)
+
+    expected_secret = await _get_cron_secret_value(db)
+    cron_secret = request.headers.get("x-cron-secret")
+    cron_ok = bool(cron_secret and expected_secret and cron_secret == expected_secret)
+
+    workspace_id: str | None = None
+    if cron_ok:
+        workspace_id = request.headers.get("x-workspace-id")
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="x-workspace-id is required for cron calls",
+            )
+    else:
+        user, workspace_id = await _resolve_workspace_access(db, request)
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Unauthorized",
+            )
+        role = await UserRole.fetch_primary_role(db, user.id)
+        if role != "super_admin":
+            membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
+            if not membership or membership.role not in ADMIN_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Workspace admin required",
+                )
+
     return await run_update_documentation(
         db=db,
         workspace_id=workspace_id,

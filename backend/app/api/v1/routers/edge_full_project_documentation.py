@@ -11,8 +11,12 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.routers.edge_update_documentation import _resolve_workspace_access
 from app.core.deps import get_db
+from app.core.security import decode_token
+from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.user_role import UserRole
+from app.db.models.workspace import Workspace
+from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.session import SessionLocal
@@ -102,6 +106,70 @@ def _select_default_branch(branches: list[dict[str, Any]], default_branch: str) 
         if name:
             return name
     return "main"
+
+
+async def _get_user_and_payload(
+    db: AsyncSession, token: str
+) -> tuple[AuthCredentials, dict]:
+    try:
+        payload = decode_token(token)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+        ) from exc
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type"
+        )
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
+        )
+    user = await db.get(AuthCredentials, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive"
+        )
+    return user, payload
+
+
+async def _resolve_workspace_access_strict(db: AsyncSession, request: Request) -> str:
+    """Resolve workspace_id for user-initiated endpoints.
+
+    Unlike some cron-compatible endpoints, this requires Authorization.
+    """
+
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+
+    user, payload = await _get_user_and_payload(db, token)
+    token_workspace_id = payload.get("workspace_id")
+    header_workspace_id = request.headers.get("x-workspace-id")
+    if token_workspace_id and header_workspace_id and token_workspace_id != header_workspace_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Workspace mismatch")
+    workspace_id = token_workspace_id or header_workspace_id
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Workspace ID is required"
+        )
+    workspace = await db.get(Workspace, workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    role = await UserRole.fetch_primary_role(db, user.id)
+    if role != "super_admin":
+        membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User is not part of the workspace",
+            )
+    return str(workspace_id)
 
 
 async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
@@ -205,7 +273,7 @@ async def full_project_documentation(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> EdgeFullProjectDocumentationResponse:
-    _, workspace_id = await _resolve_workspace_access(db, request)
+    workspace_id = await _resolve_workspace_access_strict(db, request)
     try:
         workspace_uuid = uuid.UUID(workspace_id)
     except ValueError as exc:

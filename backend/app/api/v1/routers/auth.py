@@ -151,19 +151,8 @@ async def create_workspace(
     db.add(workspace)
     await db.flush()
 
-    member = WorkspaceMember(
-        workspace_id=workspace.id,
-        user_id=current_user.id,
-        role="workspace_admin",
-    )
-    db.add(member)
-
-    role = UserRole(
-        user_id=current_user.id,
-        role="workspace_admin",
-        workspace_id=workspace.id,
-    )
-    db.add(role)
+    # IMPORTANT: Constraint "1 user -> 1 workspace".
+    # super_admin is global and does not need membership in every workspace.
 
     await db.commit()
     return {"workspace_id": str(workspace.id)}
@@ -216,7 +205,7 @@ async def invite_member(
     membership = await WorkspaceMember.fetch_member(db, current_user.id, payload.workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-    if payload.role not in {"user", "member"}:
+    if payload.role not in {"user", "workspace_user"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
 
     workspace = await db.get(Workspace, payload.workspace_id)

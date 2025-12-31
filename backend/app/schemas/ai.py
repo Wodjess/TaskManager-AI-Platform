@@ -24,7 +24,6 @@ class ChatResponse(BaseModel):
 
 
 class ChangeModelRequest(BaseModel):
-    access_token: str
     workspace_uuid: UUID
     action_key: str
     model_name: str

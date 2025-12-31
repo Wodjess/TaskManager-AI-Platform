@@ -12,8 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.routers.edge_estimate_commit_hours import _get_cron_secret_value
-from app.core.deps import get_db
+from app.core.deps import get_db, require_cron_secret
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_queue import DocumentationQueue
@@ -24,6 +23,7 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.edge_process_documentation_queue import (
     EdgeProcessDocumentationQueueResponse,
 )
+from app.api.v1.routers.edge_index_documentation import run_index_documentation
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderConfig, GitProviderService
 
@@ -39,16 +39,9 @@ class QueueContext:
     provider: GitProviderConfig
 
 
-async def _validate_cron_secret(request: Request, db: AsyncSession) -> None:
-    cron_secret = request.headers.get("x-cron-secret")
-    expected_secret = await _get_cron_secret_value(db)
-    if not cron_secret or not expected_secret or cron_secret != expected_secret:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
-        )
-
 
 async def _get_user_and_payload(
+
     db: AsyncSession, token: str
 ) -> tuple[AuthCredentials, dict]:
     try:
@@ -197,7 +190,7 @@ async def _update_job_progress(db: AsyncSession, job_id: uuid.UUID) -> None:
             setattr(job, key, value)
 
 
-async def _finalize_completed_jobs(db: AsyncSession, request: Request) -> None:
+async def _finalize_completed_jobs(db: AsyncSession) -> None:
     result = await db.execute(
         select(DocumentationUpdate).where(DocumentationUpdate.status == "processing")
     )
@@ -241,29 +234,9 @@ async def _finalize_completed_jobs(db: AsyncSession, request: Request) -> None:
             }
         ]
 
-        if success_count > 0:
-            await _trigger_indexing(request)
-
-
-async def _trigger_indexing(request: Request) -> None:
-    base_url = str(request.base_url).rstrip("/")
-    url = f"{base_url}/api/v1/edge/index-documentation"
-    timeout = httpx.Timeout(30.0)
-    headers: dict[str, str] = {}
-    cron_secret = request.headers.get("x-cron-secret")
-    if cron_secret:
-        headers["x-cron-secret"] = cron_secret
-    authorization = request.headers.get("Authorization")
-    if authorization:
-        headers["Authorization"] = authorization
-    workspace_id = request.headers.get("x-workspace-id")
-    if workspace_id:
-        headers["x-workspace-id"] = workspace_id
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        try:
-            await client.post(url, headers=headers)
-        except httpx.HTTPError:
-            return
+        if success_count > 0 and job.workspace_id:
+            # Avoid an internal HTTP self-call (breaks behind reverse-proxy).
+            await run_index_documentation(db, job.workspace_id)
 
 
 async def _generate_documentation(
@@ -398,35 +371,68 @@ async def _write_to_github(
 ) -> None:
     timeout = httpx.Timeout(30.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
+        base_url = (provider.base_url or "https://api.github.com").rstrip("/")
         headers = {
             "Authorization": f"token {provider.token}",
             "Accept": "application/vnd.github.v3+json",
         }
-        repo_response = await client.get(
-            f"{provider.base_url or 'https://api.github.com'}/repos/{DOCUMENTATION_PROJECT}",
-            headers=headers,
-        )
-        if repo_response.status_code >= 400:
+
+        # Resolve Documentation repository full_name (GitHub requires owner/repo).
+        repo_full_name: str | None = None
+        default_branch: str | None = None
+        page = 1
+        while True:
+            resp = await client.get(
+                f"{base_url}/user/repos",
+                headers=headers,
+                params={"per_page": 100, "page": page, "sort": "updated"},
+            )
+            if resp.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"GitHub repos error: {resp.text}",
+                )
+            batch = resp.json() or []
+            if not batch:
+                break
+            for repo in batch:
+                if repo.get("name") == DOCUMENTATION_PROJECT:
+                    repo_full_name = repo.get("full_name")
+                    default_branch = repo.get("default_branch")
+                    break
+            if repo_full_name or len(batch) < 100:
+                break
+            page += 1
+
+        if not repo_full_name:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Documentation repository not found",
             )
-        repo = repo_response.json()
+
+        branch = default_branch or "main"
+        encoded_path = quote(path, safe="/")
 
         file_response = await client.get(
-            f"{provider.base_url or 'https://api.github.com'}/repos/{repo['full_name']}/contents/{path}",
+            f"{base_url}/repos/{repo_full_name}/contents/{encoded_path}",
             headers=headers,
+            params={"ref": branch},
         )
         existing_file = file_response.json() if file_response.status_code < 400 else {}
 
+        payload: dict[str, Any] = {
+            "message": f"Update documentation for {path}",
+            "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
+            "branch": branch,
+        }
+        sha = existing_file.get("sha") if isinstance(existing_file, dict) else None
+        if sha:
+            payload["sha"] = sha
+
         response = await client.put(
-            f"{provider.base_url or 'https://api.github.com'}/repos/{repo['full_name']}/contents/{path}",
+            f"{base_url}/repos/{repo_full_name}/contents/{encoded_path}",
             headers=headers,
-            json={
-                "message": f"Update documentation for {path}",
-                "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
-                "sha": existing_file.get("sha"),
-            },
+            json=payload,
         )
         if response.status_code >= 400:
             raise HTTPException(
@@ -442,9 +448,8 @@ async def _write_to_github(
 async def process_documentation_queue(
     request: Request,
     db: AsyncSession = Depends(get_db),
+    _: None = Depends(require_cron_secret),
 ) -> EdgeProcessDocumentationQueueResponse:
-    await _validate_cron_secret(request, db)
-
     async with db.begin():
         queue_item = await _fetch_next_queue_item(db)
         if queue_item:
@@ -455,7 +460,7 @@ async def process_documentation_queue(
                 job.current_file = queue_item.file_path
 
     if not queue_item:
-        await _finalize_completed_jobs(db, request)
+        await _finalize_completed_jobs(db)
         await db.commit()
         return EdgeProcessDocumentationQueueResponse(
             success=True,
@@ -514,7 +519,7 @@ async def process_documentation_queue(
         queue_item.completed_at = datetime.now(timezone.utc)
         queue_item.error_message = None
         await _update_job_progress(db, queue_item.job_id)
-        await _finalize_completed_jobs(db, request)
+        await _finalize_completed_jobs(db)
         await db.commit()
 
         return EdgeProcessDocumentationQueueResponse(

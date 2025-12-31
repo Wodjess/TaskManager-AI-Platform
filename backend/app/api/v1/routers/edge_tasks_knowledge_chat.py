@@ -23,6 +23,8 @@ from app.services.ai_client import AIClient
 
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
+MAX_TASKS_CONTEXT = 100
+
 ACTION_KEY = "tasks_knowledge_chat"
 MAX_TOKENS = 4000
 
@@ -127,6 +129,7 @@ def _build_system_prompt(tasks_context: str) -> str:
         "У тебя есть доступ ко всем задачам в системе. Отвечай на вопросы "
         "администраторов точно и информативно.\n\n"
         "КОНТЕКСТ ЗАДАЧ:\n"
+        f"(Показаны до {MAX_TASKS_CONTEXT} задач, отсортированных по created_at убыванию)\n"
         f"{tasks_context}\n\n"
         "ИНСТРУКЦИИ:\n"
         "- Отвечай на русском языке\n"
@@ -167,7 +170,7 @@ async def tasks_knowledge_chat(
         query = query.where(Task.created_at >= _parse_date(payload.start_date, False))
     if payload.end_date:
         query = query.where(Task.created_at <= _parse_date(payload.end_date, True))
-    query = query.order_by(Task.created_at.desc())
+    query = query.order_by(Task.created_at.desc()).limit(MAX_TASKS_CONTEXT)
 
     result = await db.execute(query)
     tasks = result.scalars().all()

@@ -1,9 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
-from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.task import Task
 from app.db.models.workspace_member import WorkspaceMember
@@ -22,42 +21,7 @@ from app.services.tasks import TaskService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
-ADMIN_ROLES = {"workspace_admin", "admin", "owner"}
-async def _get_user_from_token(db: AsyncSession, token: str) -> AuthCredentials:
-    try:
-        payload = decode_token(token)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
-        ) from exc
-    if payload.get("type") != "access":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type"
-        )
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
-        )
-    user = await db.get(AuthCredentials, user_id)
-    if not user or not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive"
-        )
-    return user
-
-
-def _extract_access_token(request: Request | None, fallback_token: str | None) -> str:
-    auth_header = request.headers.get("Authorization") if request else None
-    if auth_header:
-        token = auth_header.removeprefix("Bearer ").strip()
-        if token:
-            return token
-    if fallback_token:
-        return fallback_token
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
-    )
+ADMIN_ROLES = {"workspace_admin", "admin"}
 
 
 def _to_response(task: Task) -> TaskResponse:
@@ -98,7 +62,7 @@ async def create_task(
         db,
         workspace_id=payload.workspace_uuid,
         assigned_by=current_user.id,
-        payload=payload.model_dump(exclude={"workspace_uuid", "user_access_token"}),
+        payload=payload.model_dump(exclude={"workspace_uuid"}),
     )
     return _to_response(task)
 
@@ -218,13 +182,11 @@ async def delete_task(
 async def verify_code_with_ai(
     payload: TaskVerifyCodeRequest,
     db: AsyncSession = Depends(get_db),
-    request: Request | None = None,
+    current_user: AuthCredentials = Depends(get_current_user),
 ) -> TaskVerifyResponse:
-    token = _extract_access_token(request, payload.user_access_token)
-    user = await _get_user_from_token(db, token)
     return await TaskService.verify_code_with_ai(
         db,
-        user=user,
+        user=current_user,
         task_id=payload.task_id,
         workspace_id=payload.workspace_uuid,
         commit_sha=payload.commit_sha,

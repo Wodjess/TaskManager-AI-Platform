@@ -140,11 +140,10 @@ async def _get_user_and_payload(
 
 
 async def _get_cron_secret_value(db: AsyncSession) -> str | None:
-    result = await db.execute(
-        select(WorkspaceSecret)
-        .where(WorkspaceSecret.secret_key == "CRON_SECRET")
-        .order_by(WorkspaceSecret.updated_at.desc())
-    )
+    stmt = select(WorkspaceSecret).where(WorkspaceSecret.secret_key == "CRON_SECRET")
+    if settings.cron_secret_workspace_id:
+        stmt = stmt.where(WorkspaceSecret.workspace_id == settings.cron_secret_workspace_id)
+    result = await db.execute(stmt.order_by(WorkspaceSecret.updated_at.desc()))
     secret = result.scalars().first()
     if secret and secret.secret_value:
         return secret.secret_value

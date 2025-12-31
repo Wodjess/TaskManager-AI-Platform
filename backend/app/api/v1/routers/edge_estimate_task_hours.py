@@ -43,7 +43,7 @@ def _build_user_prompt(task_description: str) -> str:
     return (
         "Оцени время выполнения этой задачи:\n"
         f"Описание: {task_description}\n\n"
-        'Ответь в формате JSON: {"hours": <число>}."
+        'Ответь в формате JSON: {"hours": <число>}.'
     )
 
 
