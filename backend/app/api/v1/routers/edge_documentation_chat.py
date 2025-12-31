@@ -206,13 +206,15 @@ async def documentation_chat(
 
     semantic_query = text(
         """
-        SELECT file_path, content, similarity
-        FROM match_documents(
-            :query_embedding_text,
-            :match_threshold,
-            :match_count,
-            :p_workspace_id
-        )
+        SELECT
+            de.file_path,
+            de.content,
+            1 - (de.embedding <=> (:query_embedding_text)::vector) AS similarity
+        FROM documentation_embeddings de
+        WHERE 1 - (de.embedding <=> (:query_embedding_text)::vector) > :match_threshold
+          AND de.workspace_id = :workspace_id
+        ORDER BY de.embedding <=> (:query_embedding_text)::vector
+        LIMIT :match_count
         """
     )
 
@@ -222,7 +224,7 @@ async def documentation_chat(
             "query_embedding_text": embedding_literal,
             "match_threshold": 0,
             "match_count": SEMANTIC_MATCH_LIMIT,
-            "p_workspace_id": workspace_uuid,
+            "workspace_id": workspace_uuid,
         },
     )
     semantic_matches = [
