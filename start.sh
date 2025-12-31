@@ -14,10 +14,33 @@ if ! rg --quiet '^VITE_API_URL=' .env; then
   printf '\nVITE_API_URL="http://localhost:8000/api/v1"\n' >> .env
 fi
 
-if [[ ! -d node_modules ]]; then
-  echo "Installing frontend dependencies..."
-  npm install --legacy-peer-deps
+IMAGE_NAME="frontend"
+CONTAINER_NAME="frontend"
+NETWORK_NAME="bmnet"
+
+echo "Building Docker image ${IMAGE_NAME}..."
+docker build -t "${IMAGE_NAME}" -f Dockerfile.frontend .
+
+if docker ps -a --format '{{.Names}}' | rg --quiet "^${CONTAINER_NAME}$"; then
+  echo "Removing existing container ${CONTAINER_NAME}..."
+  docker rm -f "${CONTAINER_NAME}"
 fi
 
-echo "Starting frontend dev server on http://0.0.0.0:5173"
-npm run dev -- --host 0.0.0.0 --port 5173
+echo "Starting container ${CONTAINER_NAME} on http://0.0.0.0:5173..."
+docker run -d \
+  --name "${CONTAINER_NAME}" \
+  --env-file .env \
+  -p 5173:5173 \
+  "${IMAGE_NAME}"
+
+if ! docker network inspect "${NETWORK_NAME}" >/dev/null 2>&1; then
+  echo "Creating network ${NETWORK_NAME}..."
+  docker network create "${NETWORK_NAME}"
+fi
+
+if ! docker network inspect "${NETWORK_NAME}" \
+  -f '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' \
+  | rg --quiet "^${CONTAINER_NAME}$"; then
+  echo "Connecting ${CONTAINER_NAME} to network ${NETWORK_NAME}..."
+  docker network connect "${NETWORK_NAME}" "${CONTAINER_NAME}"
+fi
