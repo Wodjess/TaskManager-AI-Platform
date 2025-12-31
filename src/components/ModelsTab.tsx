@@ -47,13 +47,14 @@ const CODEX_MODELS = ["gpt-5.1-codex-max"];
 const DEFAULT_ACTIONS = [
   { action_key: "daily_summary", action_name: "Суммаризация дня", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "commits_chat", action_name: "Чат о коммитах", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "task_verification", action_name: "Верификация задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "task_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "commit_hours", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "code_verification", action_name: "Верификация кода задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "task_hours_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "commit_hours_estimation", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
   { action_key: "documentation_chat", action_name: "Чат по документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "documentation_update", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "documentation_index", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "tasks_knowledge", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_query_expansion", action_name: "Расширение запроса документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "documentation_generation", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_embeddings", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "tasks_knowledge_chat", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
 ];
 
 export const ModelsTab = () => {

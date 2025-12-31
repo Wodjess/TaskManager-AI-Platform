@@ -59,3 +59,22 @@ BEGIN
       UNIQUE (file_path, workspace_id);
   END IF;
 END $$;
+
+UPDATE public.ai_model_settings
+SET action_key = CASE action_key
+  WHEN 'task_verification' THEN 'code_verification'
+  WHEN 'task_estimation' THEN 'task_hours_estimation'
+  WHEN 'commit_hours' THEN 'commit_hours_estimation'
+  WHEN 'documentation_update' THEN 'documentation_generation'
+  WHEN 'documentation_index' THEN 'documentation_embeddings'
+  WHEN 'tasks_knowledge' THEN 'tasks_knowledge_chat'
+  ELSE action_key
+END
+WHERE action_key IN (
+  'task_verification',
+  'task_estimation',
+  'commit_hours',
+  'documentation_update',
+  'documentation_index',
+  'tasks_knowledge'
+);
