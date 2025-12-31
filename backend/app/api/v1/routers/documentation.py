@@ -170,14 +170,14 @@ async def delete_queue_items(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> dict:
-    if payload.workspace_id:
-        await _ensure_admin(db, current_user, payload.workspace_id)
+    if not payload.workspace_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="workspace_id required")
+    await _ensure_admin(db, current_user, payload.workspace_id)
 
     stmt = delete(DocumentationQueue).where(
-        DocumentationQueue.status.in_(payload.statuses)
+        DocumentationQueue.status.in_(payload.statuses),
+        DocumentationQueue.workspace_id == payload.workspace_id,
     )
-    if payload.workspace_id:
-        stmt = stmt.where(DocumentationQueue.workspace_id == payload.workspace_id)
 
     await db.execute(stmt)
     await db.commit()
@@ -190,16 +190,18 @@ async def update_documentation_updates(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> dict:
-    if payload.workspace_id:
-        await _ensure_admin(db, current_user, payload.workspace_id)
+    if not payload.workspace_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="workspace_id required")
+    await _ensure_admin(db, current_user, payload.workspace_id)
 
     stmt = (
         update(DocumentationUpdate)
-        .where(DocumentationUpdate.status.in_(payload.statuses))
+        .where(
+            DocumentationUpdate.status.in_(payload.statuses),
+            DocumentationUpdate.workspace_id == payload.workspace_id,
+        )
         .values(status=payload.status)
     )
-    if payload.workspace_id:
-        stmt = stmt.where(DocumentationUpdate.workspace_id == payload.workspace_id)
 
     await db.execute(stmt)
     await db.commit()
