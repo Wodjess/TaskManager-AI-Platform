@@ -13,6 +13,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_ALLOWED_ORIGINS = [
     "https://swifttask.ru",
     "https://www.swifttask.ru",
+    "http://95.81.100.78:5173",
+    "http://localhost:5173",
 ]
 
 
