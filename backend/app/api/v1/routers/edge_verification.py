@@ -28,7 +28,7 @@ from app.services.git_providers import GitProviderService
 
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
-ACTION_KEY_START = "task_verification"
+ACTION_KEY_START = "code_verification"
 ACTION_KEY_CONTINUE = "continue_verification"
 MAX_TOKENS_START = 10000
 MAX_TOKENS_CONTINUE = 4000

@@ -48,6 +48,7 @@ const DEFAULT_ACTIONS = [
   { action_key: "daily_summary", action_name: "Суммаризация дня", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "commits_chat", action_name: "Чат о коммитах", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "code_verification", action_name: "Верификация кода задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "continue_verification", action_name: "Продолжение верификации кода", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
   { action_key: "task_hours_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "commit_hours_estimation", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
   { action_key: "documentation_chat", action_name: "Чат по документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
