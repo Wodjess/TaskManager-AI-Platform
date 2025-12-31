@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -95,17 +95,13 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     setIsSending(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke('continue-verification-chat', {
-        body: {
-          messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
-            role: m.role,
-            content: m.content,
-          })),
-          originalContext: task.ai_verification_context,
-        },
+      const data = await api.post<{ response: string }>('/edge/continue-verification-chat', {
+        messages: [...messages, userMessage].filter(m => m.role !== 'context').map(m => ({
+          role: m.role,
+          content: m.content,
+        })),
+        originalContext: task.ai_verification_context,
       });
-
-      if (error) throw error;
 
       setMessages(prev => [...prev, {
         role: 'assistant',

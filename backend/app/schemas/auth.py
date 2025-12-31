@@ -32,3 +32,17 @@ class InvitationCreateRequest(BaseModel):
     email: EmailStr
     workspace_id: str
     role: str = "user"
+
+
+class InvitationCheckRequest(BaseModel):
+    email: EmailStr
+
+
+class InvitationCheckResponse(BaseModel):
+    invitation_id: str | None
+
+
+class InvitationEligibilityResponse(BaseModel):
+    can_invite: bool
+    reason: str | None = None
+    workspace_name: str | None = None

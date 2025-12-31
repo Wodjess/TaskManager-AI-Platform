@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.profile import Profile
+from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
 
@@ -69,9 +70,13 @@ async def list_workspace_profiles(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> list[ProfileResponse]:
-    membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
-    if not membership or membership.role not in ADMIN_ROLES:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
+    role = await UserRole.fetch_primary_role(db, current_user.id)
+    if role != "super_admin":
+        membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
+        if not membership or membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
 
     result = await db.execute(
         select(Profile)
@@ -80,3 +85,45 @@ async def list_workspace_profiles(
     )
     profiles = result.scalars().all()
     return [_to_response(profile) for profile in profiles]
+
+
+@router.patch("/{user_id}", response_model=ProfileResponse)
+async def update_profile_by_admin(
+    user_id: str,
+    payload: ProfileUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> ProfileResponse:
+    role = await UserRole.fetch_primary_role(db, current_user.id)
+    if role != "super_admin":
+        workspace_id = await WorkspaceMember.fetch_primary_workspace(db, current_user.id)
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
+        membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
+        if not membership or membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
+
+        target_membership = await WorkspaceMember.fetch_member(
+            db, user_id, str(membership.workspace_id)
+        )
+        if not target_membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="User not in workspace"
+            )
+
+    result = await db.execute(select(Profile).where(Profile.user_id == user_id))
+    profile = result.scalars().first()
+    if not profile:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found")
+
+    data = payload.model_dump(exclude_unset=True)
+    for key, value in data.items():
+        setattr(profile, key, value)
+
+    await db.commit()
+    await db.refresh(profile)
+    return _to_response(profile)

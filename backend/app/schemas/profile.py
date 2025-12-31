@@ -25,5 +25,7 @@ class ProfileUpdateRequest(BaseModel):
     salary: float | None = None
     penalty_percentage: float | None = None
     bonus_percentage: float | None = None
+    safety_score: float | None = None
+    safety_score_last_updated: datetime | None = None
     auto_time_enabled: bool | None = None
     gitlab_username: str | None = None

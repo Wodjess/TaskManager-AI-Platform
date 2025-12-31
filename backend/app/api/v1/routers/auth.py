@@ -20,6 +20,9 @@ from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.auth import (
     InvitationCreateRequest,
+    InvitationCheckRequest,
+    InvitationCheckResponse,
+    InvitationEligibilityResponse,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
@@ -236,3 +239,62 @@ async def invite_member(
     db.add(invitation)
     await db.commit()
     return {"invitation_id": str(invitation.id)}
+
+
+@router.post("/invitations/check", response_model=InvitationCheckResponse)
+async def check_invitation(
+    payload: InvitationCheckRequest,
+    db: AsyncSession = Depends(get_db),
+) -> InvitationCheckResponse:
+    result = await db.execute(
+        select(Invitation).where(Invitation.email == payload.email)
+    )
+    invitation = result.scalars().first()
+    if not invitation:
+        return InvitationCheckResponse(invitation_id=None)
+    if invitation.used_at:
+        return InvitationCheckResponse(invitation_id=None)
+    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
+        return InvitationCheckResponse(invitation_id=None)
+    return InvitationCheckResponse(invitation_id=str(invitation.id))
+
+
+@router.post("/invitations/check-user", response_model=InvitationEligibilityResponse)
+async def check_user_can_be_invited(
+    payload: InvitationCheckRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> InvitationEligibilityResponse:
+    existing_invitation = await db.execute(
+        select(Invitation).where(
+            Invitation.email == payload.email,
+            Invitation.used_at.is_(None),
+        )
+    )
+    invitation = existing_invitation.scalars().first()
+    if invitation:
+        workspace = await db.get(Workspace, invitation.workspace_id)
+        return InvitationEligibilityResponse(
+            can_invite=False,
+            reason="already_invited",
+            workspace_name=workspace.name if workspace else None,
+        )
+
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        membership_row = membership.scalars().first()
+        if membership_row:
+            workspace = await db.get(Workspace, membership_row.workspace_id)
+            return InvitationEligibilityResponse(
+                can_invite=False,
+                reason="already_registered",
+                workspace_name=workspace.name if workspace else None,
+            )
+
+    return InvitationEligibilityResponse(can_invite=True)

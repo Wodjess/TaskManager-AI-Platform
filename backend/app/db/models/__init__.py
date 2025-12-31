@@ -7,6 +7,7 @@ from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.invitation import Invitation
+from app.db.models.kpi_setting import KPISetting
 from app.db.models.profile import Profile
 from app.db.models.task import Task
 from app.db.models.token_usage_log import TokenUsageLog
@@ -26,6 +27,7 @@ __all__ = [
     "DocumentationQueue",
     "DocumentationUpdate",
     "Invitation",
+    "KPISetting",
     "Profile",
     "Task",
     "TokenUsageLog",

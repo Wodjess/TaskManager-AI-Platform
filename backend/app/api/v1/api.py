@@ -1,8 +1,13 @@
 from fastapi import APIRouter
 
 from app.api.v1.routers import (
+    admin,
     ai_client,
+    ai_model_settings,
+    ai_writer_settings,
     auth,
+    daily_summaries,
+    documentation,
     edge_chat_about_commits,
     edge_documentation_chat,
     edge_auto_time_scheduler,
@@ -24,6 +29,8 @@ from app.api.v1.routers import (
     edge_verify_code_with_ai,
     git_providers,
     profiles,
+    kpi_settings,
+    token_usage,
     tasks,
     workspace_secrets,
     workspaces,
@@ -31,10 +38,17 @@ from app.api.v1.routers import (
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(admin.router)
 api_router.include_router(workspaces.router)
 api_router.include_router(profiles.router)
 api_router.include_router(workspace_secrets.router)
+api_router.include_router(kpi_settings.router)
 api_router.include_router(ai_client.router)
+api_router.include_router(ai_model_settings.router)
+api_router.include_router(ai_writer_settings.router)
+api_router.include_router(token_usage.router)
+api_router.include_router(documentation.router)
+api_router.include_router(daily_summaries.router)
 api_router.include_router(edge_chat_about_commits.router)
 api_router.include_router(edge_documentation_chat.router)
 api_router.include_router(edge_auto_time_scheduler.router)

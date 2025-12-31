@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Loader2, Send, Trash2 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/integrations/api/client";
 import { toast } from "sonner";
 
 interface ChatMessage {
@@ -51,17 +51,13 @@ export const UserCommitsChat = ({ username, fullName, date, commits }: UserCommi
     setIsLoading(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke('chat-about-commits', {
-        body: {
-          username,
-          date,
-          question: input,
-          commits,
-          chatHistory: messages
-        }
+      const data = await api.post<{ answer: string }>('/edge/chat-about-commits', {
+        username,
+        date,
+        question: input,
+        commits,
+        chatHistory: messages,
       });
-
-      if (error) throw error;
 
       const assistantMessage: ChatMessage = { 
         role: 'assistant', 

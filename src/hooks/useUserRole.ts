@@ -1,46 +1,22 @@
-import { useState, useEffect } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { User } from '@supabase/supabase-js';
+import { useEffect, useState } from 'react';
+import { AuthUser } from '@/hooks/useAuth';
 
 type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace_user' | null;
 
-export const useUserRole = (user: User | null) => {
+export const useUserRole = (user: AuthUser | null) => {
   const [role, setRole] = useState<AppRole>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const fetchUserRole = async () => {
-      if (!user) {
-        setRole(null);
-        setLoading(false);
-        return;
-      }
+    if (!user) {
+      setRole(null);
+      setLoading(false);
+      return;
+    }
 
-      setLoading(true);
-
-      try {
-        const { data, error } = await supabase
-          .from('user_roles')
-          .select('role')
-          .eq('user_id', user.id)
-          .single();
-
-        if (error) {
-          console.error('Error fetching user role:', error);
-          setRole('user');
-        } else {
-          setRole(data.role as AppRole);
-        }
-      } catch (error) {
-        console.error('Error fetching user role:', error);
-        setRole('user');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchUserRole();
-  }, [user?.id]);
+    setRole((user.role as AppRole) ?? 'user');
+    setLoading(false);
+  }, [user?.id, user?.role]);
 
   const isSuperAdmin = role === 'super_admin';
   const isAdmin = role === 'admin' || role === 'workspace_admin' || role === 'super_admin';

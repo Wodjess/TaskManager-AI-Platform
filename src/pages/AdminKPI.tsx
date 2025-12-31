@@ -3,7 +3,7 @@ import { Navigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
@@ -118,29 +118,9 @@ const AdminKPI = () => {
     if (!currentWorkspaceId) return;
 
     try {
-      // First get workspace members
-      const { data: members, error: membersError } = await supabase
-        .from('workspace_members')
-        .select('user_id')
-        .eq('workspace_id', currentWorkspaceId);
-
-      if (membersError) throw membersError;
-
-      const userIds = members?.map(m => m.user_id) || [];
-      
-      if (userIds.length === 0) {
-        setUsers([]);
-        return;
-      }
-
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('user_id, username, salary, penalty_percentage, bonus_percentage, safety_score, safety_score_last_updated')
-        .in('user_id', userIds)
-        .order('username');
-
-      if (error) throw error;
-      setUsers(data as UserProfile[]);
+      const profiles = await api.get<UserProfile[]>(`/profiles/workspace/${currentWorkspaceId}`);
+      const sorted = [...profiles].sort((a, b) => (a.username || '').localeCompare(b.username || ''));
+      setUsers(sorted);
     } catch (error) {
       console.error('Error fetching users:', error);
       toast({
@@ -174,15 +154,10 @@ const AdminKPI = () => {
     }
 
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ 
-          safety_score: safetyScore,
-          safety_score_last_updated: new Date().toISOString()
-        })
-        .eq('user_id', userId);
-
-      if (error) throw error;
+      await api.patch(`/profiles/${userId}`, {
+        safety_score: safetyScore,
+        safety_score_last_updated: new Date().toISOString(),
+      });
 
       toast({
         title: "Балл безопасности обновлен",
@@ -235,40 +210,24 @@ const AdminKPI = () => {
     if (!currentWorkspaceId) return;
 
     try {
-      // First get workspace members
-      const { data: members, error: membersError } = await supabase
-        .from('workspace_members')
-        .select('user_id')
-        .eq('workspace_id', currentWorkspaceId);
-
-      if (membersError) throw membersError;
-
-      const userIds = members?.map(m => m.user_id) || [];
-      
-      if (userIds.length === 0) {
+      const usersData = await api.get<UserProfile[]>(`/profiles/workspace/${currentWorkspaceId}`);
+      if (usersData.length === 0) {
         setEmployeeKPIs([]);
         return;
       }
 
-      // Fetch all completed tasks for this workspace
-      const { data: tasksData, error: tasksError } = await supabase
-        .from('tasks')
-        .select('assigned_to, estimated_hours, completed_at, updated_at, deadline')
-        .eq('status', 'completed')
-        .eq('workspace_id', currentWorkspaceId)
-        .not('assigned_to', 'is', null);
+      const taskResponse = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        filters: {
+          status: ['completed'],
+        },
+        pagination: {
+          limit: 200,
+          offset: 0,
+        },
+      });
 
-      if (tasksError) throw tasksError;
-
-      console.log('Completed tasks:', tasksData);
-
-      // Fetch users with their salaries (only workspace members)
-      const { data: usersData, error: usersError } = await supabase
-        .from('profiles')
-        .select('user_id, username, salary, penalty_percentage, bonus_percentage')
-        .in('user_id', userIds);
-
-      if (usersError) throw usersError;
+      const tasksData = taskResponse.items.filter((task) => task.assigned_to);
 
       // Get current month start and end dates for filtering
       const now = new Date();
@@ -336,28 +295,20 @@ const AdminKPI = () => {
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-      const { data: tasksData, error } = await supabase
-        .from('tasks')
-        .select(`
-          id,
-          title,
-          description,
-          status,
-          estimated_hours,
-          assigned_to,
-          completed_at,
-          updated_at,
-          deadline
-        `)
-        .eq('assigned_to', userId)
-        .eq('workspace_id', currentWorkspaceId)
-        .eq('status', 'completed')
-        .order('completed_at', { ascending: false });
-
-      if (error) throw error;
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        filters: {
+          assigned_to: userId,
+          status: ['completed'],
+        },
+        sort: {
+          field: 'updated_at',
+          direction: 'desc',
+        },
+      });
 
       // Filter ONLY by completion date in current month
-      const filteredTasks = (tasksData || []).filter(t => {
+      const filteredTasks = (response.items || []).filter(t => {
         const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
         return completedDate >= monthStart && completedDate <= monthEnd;
       });
@@ -390,13 +341,8 @@ const AdminKPI = () => {
       const updateData = type === 'penalty' 
         ? { penalty_percentage: value }
         : { bonus_percentage: value };
-      
-      const { error } = await supabase
-        .from('profiles')
-        .update(updateData)
-        .eq('user_id', selectedEmployee.user_id);
 
-      if (error) throw error;
+      await api.patch(`/profiles/${selectedEmployee.user_id}`, updateData);
 
       toast({
         title: "Успешно обновлено",
@@ -433,37 +379,29 @@ const AdminKPI = () => {
 
     try {
       setLoading(true);
-      const { data: tasksData, error: tasksError } = await supabase
-        .from('tasks')
-        .select(`
-          id,
-          title,
-          description,
-          status,
-          estimated_hours,
-          assigned_to,
-          created_at
-        `)
-        .eq('workspace_id', currentWorkspaceId)
-        .order('created_at', { ascending: false });
-
-      if (tasksError) throw tasksError;
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        sort: {
+          field: 'created_at',
+          direction: 'desc',
+        },
+        pagination: {
+          limit: 200,
+          offset: 0,
+        },
+      });
 
       const assignedUserIds = Array.from(
-        new Set((tasksData || []).map(t => t.assigned_to).filter(Boolean) as string[])
+        new Set(response.items.map(t => t.assigned_to).filter(Boolean) as string[])
       );
 
       const profilesMap: Record<string, { username?: string }> = {};
       if (assignedUserIds.length > 0) {
-        const { data: profiles, error: profilesError } = await supabase
-          .from('profiles')
-          .select('user_id, username')
-          .in('user_id', assignedUserIds);
-        if (profilesError) throw profilesError;
-        profiles?.forEach(p => { profilesMap[p.user_id] = { username: p.username || 'Unknown' }; });
+        const profiles = await api.get<UserProfile[]>(`/profiles/workspace/${currentWorkspaceId}`);
+        profiles.forEach(p => { profilesMap[p.user_id] = { username: p.username || 'Unknown' }; });
       }
 
-      const tasksWithProfiles = (tasksData || []).map(t => ({
+      const tasksWithProfiles = response.items.map(t => ({
         ...t,
         profiles: t.assigned_to ? profilesMap[t.assigned_to] : undefined,
       }));
@@ -500,6 +438,7 @@ const AdminKPI = () => {
   };
 
   const estimateTask = async (task: Task) => {
+    if (!currentWorkspaceId) return;
     setEstimatingTaskId(task.id);
     
     try {
@@ -508,23 +447,17 @@ const AdminKPI = () => {
         description: `Оцениваем задачу "${task.title}"...`,
       });
 
-      const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
-        body: {
-          title: task.title,
-          description: task.description,
-          taskId: task.id
-        }
+      const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
+        title: task.title,
+        description: task.description,
+        taskId: task.id,
       });
 
-      if (error) throw error;
-
-      // Update task in database
-      const { error: updateError } = await supabase
-        .from('tasks')
-        .update({ estimated_hours: data.hours })
-        .eq('id', task.id);
-
-      if (updateError) throw updateError;
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspaceId,
+        task_id: task.id,
+        patch: { estimated_hours: data.hours },
+      });
 
       toast({
         title: "Оценка завершена",
@@ -546,6 +479,7 @@ const AdminKPI = () => {
   };
 
   const estimateAllTasks = async () => {
+    if (!currentWorkspaceId) return;
     // Get current month start and end dates
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -585,21 +519,17 @@ const AdminKPI = () => {
       setEstimationProgress({ current: i + 1, total: tasksToEstimate.length });
       
       try {
-        const { data, error } = await supabase.functions.invoke('estimate-task-hours', {
-          body: {
-            title: task.title,
-            description: task.description,
-            taskId: task.id
-          }
+        const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
+          title: task.title,
+          description: task.description,
+          taskId: task.id,
         });
 
-        if (error) throw error;
-
-        // Update task in database
-        await supabase
-          .from('tasks')
-          .update({ estimated_hours: data.hours })
-          .eq('id', task.id);
+        await api.post('/tasks/update', {
+          workspace_uuid: currentWorkspaceId,
+          task_id: task.id,
+          patch: { estimated_hours: data.hours },
+        });
 
         successCount++;
       } catch (error) {
@@ -637,6 +567,7 @@ const AdminKPI = () => {
   };
 
   const saveEstimation = async (taskId: string) => {
+    if (!currentWorkspaceId) return;
     const hours = parseFloat(editValue);
     
     if (isNaN(hours) || hours < 0) {
@@ -649,12 +580,11 @@ const AdminKPI = () => {
     }
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({ estimated_hours: hours })
-        .eq('id', taskId);
-
-      if (error) throw error;
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspaceId,
+        task_id: taskId,
+        patch: { estimated_hours: hours },
+      });
 
       toast({
         title: "Оценка обновлена",
@@ -697,12 +627,7 @@ const AdminKPI = () => {
     }
 
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ salary })
-        .eq('user_id', userId);
-
-      if (error) throw error;
+      await api.patch(`/profiles/${userId}`, { salary });
 
       toast({
         title: "Зарплата обновлена",
@@ -725,19 +650,10 @@ const AdminKPI = () => {
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const { data, error } = await supabase
-        .from('kpi_settings')
-        .select('hours_multiplier')
-        .eq('workspace_id', currentWorkspaceId)
-        .maybeSingle();
-
-      if (error) throw error;
-
-      if (data) {
-        const value = data.hours_multiplier;
-        setHoursMultiplier(value);
-        setTempMultiplier(value.toString());
-      }
+      const response = await api.get<{ hours_multiplier: number }>(`/kpi-settings/${currentWorkspaceId}`);
+      const value = response.hours_multiplier ?? 1;
+      setHoursMultiplier(value);
+      setTempMultiplier(value.toString());
     } catch (error) {
       console.error('Error fetching settings:', error);
     }
@@ -755,29 +671,7 @@ const AdminKPI = () => {
     }
     
     try {
-      // Get existing settings for this workspace
-      const { data: existingSettings } = await supabase
-        .from('kpi_settings')
-        .select('id')
-        .eq('workspace_id', currentWorkspaceId)
-        .maybeSingle();
-
-      if (existingSettings) {
-        // Update existing
-        const { error } = await supabase
-          .from('kpi_settings')
-          .update({ hours_multiplier: value })
-          .eq('id', existingSettings.id);
-
-        if (error) throw error;
-      } else {
-        // Insert new with workspace_id
-        const { error } = await supabase
-          .from('kpi_settings')
-          .insert({ hours_multiplier: value, workspace_id: currentWorkspaceId });
-
-        if (error) throw error;
-      }
+      await api.post(`/kpi-settings/${currentWorkspaceId}`, { hours_multiplier: value });
 
       setHoursMultiplier(value);
       setSettingsOpen(false);
@@ -841,14 +735,10 @@ const AdminKPI = () => {
     setChatLoading(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke('tasks-knowledge-chat', {
-        body: {
-          question: chatInput,
-          chatHistory: chatMessages
-        }
+      const data = await api.post<{ answer: string }>('/edge/tasks-knowledge-chat', {
+        question: chatInput,
+        chatHistory: chatMessages,
       });
-
-      if (error) throw error;
 
       const assistantMessage = { 
         role: 'assistant' as const, 

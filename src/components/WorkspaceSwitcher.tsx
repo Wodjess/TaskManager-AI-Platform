@@ -7,7 +7,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
 
 interface Workspace {
@@ -42,38 +42,7 @@ const WorkspaceSwitcher = () => {
     
     const fetchWorkspaces = async () => {
       try {
-        // Fetch workspaces user is a member of
-        const { data: memberData, error: memberError } = await supabase
-          .from('workspace_members')
-          .select('workspace_id')
-          .eq('user_id', user.id);
-
-        if (memberError) {
-          console.error('Error fetching workspace memberships:', memberError);
-          setLoading(false);
-          return;
-        }
-
-        if (!memberData || memberData.length === 0) {
-          setLoading(false);
-          return;
-        }
-
-        const workspaceIds = memberData.map(m => m.workspace_id);
-
-        // Fetch workspace details
-        const { data: workspacesData, error: workspacesError } = await supabase
-          .from('workspaces')
-          .select('id, name, description')
-          .in('id', workspaceIds)
-          .eq('is_active', true);
-
-        if (workspacesError) {
-          console.error('Error fetching workspaces:', workspacesError);
-          setLoading(false);
-          return;
-        }
-
+        const workspacesData = await api.get<Workspace[]>('/workspaces');
         setWorkspaces(workspacesData || []);
 
         // Set current workspace from localStorage or default to first
