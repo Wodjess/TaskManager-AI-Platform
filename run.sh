@@ -15,8 +15,8 @@ docker compose up --build -d
 
 echo ""
 echo "Backend is running:"
-echo "  - Health: http://localhost:8000/health"
-echo "  - OpenAPI: http://localhost:8000/docs"
+echo "  - Health: http://95.81.100.78:8000/health"
+echo "  - OpenAPI: http://95.81.100.78:8000/docs"
 echo ""
 echo "To view logs: docker compose logs -f backend"
 echo "To stop:      docker compose down"
