@@ -17,7 +17,13 @@ def verify_password(password: str, hashed_password: str) -> bool:
     return pwd_context.verify(password, hashed_password)
 
 
-def create_access_token(subject: str, role: str, workspace_id: str | None) -> str:
+def create_access_token(
+    subject: str,
+    role: str,
+    workspace_id: str | None,
+    *,
+    is_super_admin: bool = False,
+) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.access_token_exp_minutes
     )
@@ -25,6 +31,7 @@ def create_access_token(subject: str, role: str, workspace_id: str | None) -> st
         "sub": subject,
         "role": role,
         "workspace_id": workspace_id,
+        "is_super_admin": is_super_admin,
         "type": "access",
         "exp": expire,
     }

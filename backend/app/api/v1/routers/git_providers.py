@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.git_providers import (
     CommitsRequest,
@@ -17,9 +16,6 @@ from app.schemas.git_providers import (
 from app.services.git_providers import GitProviderService
 
 router = APIRouter(prefix="/git-providers", tags=["git-providers"])
-
-ADMIN_ROLES = {"workspace_admin", "admin"}
-
 
 @router.post("/repos", response_model=ReposResponse)
 async def list_repos(
@@ -76,8 +72,7 @@ async def get_commit_files(
     SEC-005: Authorization must be provided via `Authorization: Bearer <jwt>`.
     """
 
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, str(payload.workspace_uuid)
         )

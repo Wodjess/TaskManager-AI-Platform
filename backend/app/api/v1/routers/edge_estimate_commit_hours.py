@@ -16,7 +16,6 @@ from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.profile import Profile
 from app.db.models.task import Task
-from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
@@ -190,8 +189,7 @@ async def _resolve_workspace_access(
         )
 
     if user:
-        role = await UserRole.fetch_primary_role(db, user.id)
-        if role != "super_admin":
+        if not user.is_super_admin:
             membership = await WorkspaceMember.fetch_member(
                 db, user.id, str(resolved_workspace_id)
             )
@@ -662,7 +660,7 @@ async def _get_workspace_admin_id(db: AsyncSession, workspace_id: str) -> uuid.U
     result = await db.execute(
         select(WorkspaceMember.user_id)
         .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.role.in_(["workspace_admin", "admin"]))
+        .where(WorkspaceMember.role.in_(["admin"]))
         .limit(1)
     )
     return result.scalars().first()

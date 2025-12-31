@@ -7,6 +7,7 @@ export interface AccessTokenPayload {
   sub: string;
   role?: string;
   workspace_id?: string;
+  is_super_admin?: boolean;
   exp?: number;
 }
 

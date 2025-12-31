@@ -8,7 +8,6 @@ from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.invitation import Invitation
 from app.db.models.workspace import Workspace
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.workspace import (
     WorkspaceInviteRequest,
@@ -18,7 +17,7 @@ from app.schemas.workspace import (
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 @router.get("", response_model=list[WorkspaceResponse])
@@ -52,8 +51,7 @@ async def list_members(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> list[WorkspaceMemberResponse]:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
         if not membership or membership.role not in ADMIN_ROLES:
             raise HTTPException(
@@ -85,8 +83,8 @@ async def invite_member(
     membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-    # Only "user" / "workspace_user" are allowed for a normal invite.
-    if payload.role not in {"user", "workspace_user"}:
+    # Only "user" is allowed for a normal invite.
+    if payload.role not in {"user"}:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
         )
@@ -129,14 +127,13 @@ async def update_member_role(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> dict:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
         if not membership or membership.role not in ADMIN_ROLES:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
 
     new_role = payload.get("role")
-    if new_role not in ADMIN_ROLES and new_role not in {"workspace_user", "user"}:
+    if new_role not in ADMIN_ROLES and new_role not in {"user"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
 
     member = await WorkspaceMember.fetch_member(db, user_id, workspace_id)

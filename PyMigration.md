@@ -105,7 +105,7 @@ backend/
 Рекомендуемая модель:
 - **JWT** (access + refresh) с хранением в HTTP-only cookies или localStorage.
 - Таблица `users` + `password_hash`, связь с `profiles`.
-- Роли `super_admin`, `workspace_admin`, `admin`, `member` в `user_roles`.
+- Роли `admin` и `user` в `user_roles`, флаг `is_super_admin` в `auth_credentials`.
 - Везде проверка принадлежности к workspace (`workspace_members`).
 
 ## AI/LLM интеграции

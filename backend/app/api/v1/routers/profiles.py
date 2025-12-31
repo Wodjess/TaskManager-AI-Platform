@@ -5,13 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.profile import Profile
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.profile import ProfileResponse, ProfileUpdateRequest
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 def _to_response(profile: Profile) -> ProfileResponse:
@@ -70,8 +69,7 @@ async def list_workspace_profiles(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> list[ProfileResponse]:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
         if not membership or membership.role not in ADMIN_ROLES:
             raise HTTPException(
@@ -94,8 +92,7 @@ async def update_profile_by_admin(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> ProfileResponse:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         workspace_id = await WorkspaceMember.fetch_primary_workspace(db, current_user.id)
         if not workspace_id:
             raise HTTPException(

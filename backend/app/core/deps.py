@@ -7,7 +7,6 @@ from app.core.config import settings
 from app.core.security import decode_token
 from app.db.session import get_session
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 
@@ -96,8 +95,7 @@ async def require_cron_secret(
         token = auth_header.removeprefix("Bearer ").strip()
         if token:
             user = await _get_user_from_token(db, token)
-            role = await UserRole.fetch_primary_role(db, user.id)
-            if role == "super_admin":
+            if user.is_super_admin:
                 return
 
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
@@ -107,8 +105,7 @@ async def require_super_admin(
     current_user: AuthCredentials = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> AuthCredentials:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Super admin required"
         )
@@ -121,7 +118,7 @@ async def require_workspace_admin(
     db: AsyncSession = Depends(get_db),
 ) -> AuthCredentials:
     membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
-    if not membership or membership.role not in {"workspace_admin", "admin"}:
+    if not membership or membership.role not in {"admin"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Workspace admin required"
         )

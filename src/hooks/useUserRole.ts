@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AuthUser } from '@/hooks/useAuth';
 
-type AppRole = 'admin' | 'user' | 'super_admin' | 'workspace_admin' | 'workspace_user' | null;
+type AppRole = 'admin' | 'user' | null;
 
 export const useUserRole = (user: AuthUser | null) => {
   const [role, setRole] = useState<AppRole>(null);
@@ -18,9 +18,9 @@ export const useUserRole = (user: AuthUser | null) => {
     setLoading(false);
   }, [user?.id, user?.role]);
 
-  const isSuperAdmin = role === 'super_admin';
-  const isAdmin = role === 'admin' || role === 'workspace_admin' || role === 'super_admin';
-  const isUser = role === 'user' || role === 'workspace_user';
+  const isSuperAdmin = Boolean(user?.is_super_admin);
+  const isAdmin = role === 'admin';
+  const isUser = role === 'user';
 
   return {
     role,

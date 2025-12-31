@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_db
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.daily_summary import DailySummary
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.daily_summary import DailySummaryCacheResponse
 
@@ -19,8 +18,7 @@ router = APIRouter(prefix="/daily-summaries", tags=["daily-summaries"])
 async def _ensure_member(
     db: AsyncSession, user: AuthCredentials, workspace_id: str
 ) -> None:
-    role = await UserRole.fetch_primary_role(db, user.id)
-    if role == "super_admin":
+    if user.is_super_admin:
         return
     membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
     if not membership:

@@ -12,12 +12,11 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 
 router = APIRouter(prefix="/documentation", tags=["documentation"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 class DocumentationQueueDeleteRequest(BaseModel):
@@ -71,8 +70,7 @@ def _serialize_queue(record: DocumentationQueue) -> dict[str, Any]:
 async def _ensure_member(
     db: AsyncSession, user: AuthCredentials, workspace_id: str
 ) -> None:
-    role = await UserRole.fetch_primary_role(db, user.id)
-    if role == "super_admin":
+    if user.is_super_admin:
         return
     membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
     if not membership:
@@ -82,8 +80,7 @@ async def _ensure_member(
 async def _ensure_admin(
     db: AsyncSession, user: AuthCredentials, workspace_id: str
 ) -> None:
-    role = await UserRole.fetch_primary_role(db, user.id)
-    if role == "super_admin":
+    if user.is_super_admin:
         return
     membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:

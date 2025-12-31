@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.user_role import UserRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.workspace_secret import (
@@ -19,7 +18,7 @@ from app.schemas.workspace_secret import (
 
 router = APIRouter(prefix="/workspace-secrets", tags=["workspace-secrets"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 def _serialize_secret(secret: WorkspaceSecret) -> dict:
@@ -42,8 +41,7 @@ async def upsert_workspace_secrets(
     SEC-005: Authorization must be provided via `Authorization: Bearer <jwt>`.
     """
 
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, payload.workspace_id
         )
@@ -54,7 +52,7 @@ async def upsert_workspace_secrets(
 
     for item in payload.secrets:
         # CRON_SECRET is global-service infrastructure: only super_admin can set it.
-        if item.secret_key == "CRON_SECRET" and role != "super_admin":
+        if item.secret_key == "CRON_SECRET" and not current_user.is_super_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only super_admin can update CRON_SECRET",
@@ -94,8 +92,7 @@ async def get_workspace_secret_value(
     by Authorization + workspace membership.
     """
 
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, payload.workspace_id
         )
@@ -124,8 +121,7 @@ async def list_workspace_secrets(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> list[dict]:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
         if not membership or membership.role not in ADMIN_ROLES:
             raise HTTPException(
@@ -144,7 +140,6 @@ async def delete_workspace_secret(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> dict:
-    role = await UserRole.fetch_primary_role(db, current_user.id)
     try:
         secret_uuid = uuid.UUID(secret_id)
     except ValueError as exc:
@@ -154,7 +149,7 @@ async def delete_workspace_secret(
     if not secret:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
 
-    if role != "super_admin":
+    if not current_user.is_super_admin:
         membership = await WorkspaceMember.fetch_member(
             db, current_user.id, str(secret.workspace_id)
         )

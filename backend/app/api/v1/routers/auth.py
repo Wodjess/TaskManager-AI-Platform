@@ -32,7 +32,7 @@ from app.schemas.auth import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-ADMIN_ROLES = {"workspace_admin", "admin"}
+ADMIN_ROLES = {"admin"}
 
 
 async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
@@ -55,7 +55,12 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
     role = await UserRole.fetch_primary_role(db, user.id)
     workspace_id = await _get_user_workspace_id(db, user.id)
-    access_token = create_access_token(str(user.id), role or "user", workspace_id)
+    access_token = create_access_token(
+        str(user.id),
+        role or "user",
+        workspace_id,
+        is_super_admin=user.is_super_admin,
+    )
     refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
@@ -78,7 +83,12 @@ async def refresh_token(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
     role = await UserRole.fetch_primary_role(db, user.id)
     workspace_id = await _get_user_workspace_id(db, user.id)
-    access_token = create_access_token(str(user.id), role or "user", workspace_id)
+    access_token = create_access_token(
+        str(user.id),
+        role or "user",
+        workspace_id,
+        is_super_admin=user.is_super_admin,
+    )
     new_refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
 
@@ -135,7 +145,12 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
     invitation.used_at = datetime.now(timezone.utc)
     await db.commit()
 
-    access_token = create_access_token(str(new_user.id), invitation.role, str(invitation.workspace_id))
+    access_token = create_access_token(
+        str(new_user.id),
+        invitation.role,
+        str(invitation.workspace_id),
+        is_super_admin=new_user.is_super_admin,
+    )
     refresh_token = create_refresh_token(str(new_user.id))
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
@@ -208,7 +223,7 @@ async def invite_member(
     membership = await WorkspaceMember.fetch_member(db, current_user.id, payload.workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-    if payload.role not in {"user", "workspace_user"}:
+    if payload.role not in {"user"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
 
     workspace = await db.get(Workspace, payload.workspace_id)
