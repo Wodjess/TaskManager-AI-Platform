@@ -133,6 +133,8 @@ async def update_member_role(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
 
     new_role = payload.get("role")
+    if isinstance(new_role, str):
+        new_role = new_role.lower()
     if new_role not in ADMIN_ROLES and new_role not in {"user"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
 

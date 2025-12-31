@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, String
+from sqlalchemy import DateTime, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.app_role import AppRole
+from app.db.models.app_role import APP_ROLE_ENUM, AppRole
 from app.db.models.base import Base
 
 
@@ -18,7 +18,7 @@ class Invitation(Base):
     email: Mapped[str] = mapped_column(String)
     workspace_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     role: Mapped[str] = mapped_column(
-        Enum(AppRole, name="app_role", native_enum=True), default=AppRole.USER
+        APP_ROLE_ENUM, default=AppRole.USER
     )
     invited_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)

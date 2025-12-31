@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
+
+from app.db.models.app_role import AppRole
 
 
 class TokenPair(BaseModel):
@@ -31,7 +33,14 @@ class WorkspaceCreateRequest(BaseModel):
 class InvitationCreateRequest(BaseModel):
     email: EmailStr
     workspace_id: str
-    role: str = "user"
+    role: AppRole = AppRole.USER
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def normalize_role(cls, value: str) -> str:
+        if isinstance(value, str):
+            return value.lower()
+        return value
 
 
 class InvitationCheckRequest(BaseModel):

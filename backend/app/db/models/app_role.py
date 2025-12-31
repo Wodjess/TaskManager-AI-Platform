@@ -1,9 +1,21 @@
 from enum import StrEnum
 
+from sqlalchemy import Enum as SqlEnum
+
 
 class AppRole(StrEnum):
     ADMIN = "admin"
     USER = "user"
-    SUPER_ADMIN = "super_admin"
-    WORKSPACE_ADMIN = "workspace_admin"
-    WORKSPACE_USER = "workspace_user"
+
+
+def _app_role_values(enum_class: type[AppRole]) -> list[str]:
+    return [role.value for role in enum_class]
+
+
+APP_ROLE_ENUM = SqlEnum(
+    AppRole,
+    name="app_role",
+    native_enum=True,
+    values_callable=_app_role_values,
+    validate_strings=True,
+)
