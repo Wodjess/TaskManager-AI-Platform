@@ -19,7 +19,17 @@ async def increment_safety_scores(
     _: None = Depends(require_cron_secret),
 ) -> EdgeIncrementSafetyScoresResponse:
     try:
-        await db.execute(text("SELECT public.increment_monthly_safety_scores();"))
+        await db.execute(
+            text(
+                """
+                UPDATE public.profiles
+                SET
+                    safety_score = safety_score + 25,
+                    safety_score_last_updated = now()
+                WHERE safety_score_last_updated < (now() - interval '1 month')
+                """
+            )
+        )
         await db.commit()
     except Exception as exc:
         await db.rollback()
