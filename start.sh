@@ -5,9 +5,13 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 if [[ ! -f .env ]]; then
-  echo "ERROR: .env not found in project root: $ROOT_DIR/.env" >&2
-  echo "Create a .env file with at least VITE_API_URL." >&2
-  exit 1
+  echo "Creating .env with VITE_API_URL for the frontend..."
+  printf 'VITE_API_URL="http://localhost:8000/api/v1"\n' > .env
+fi
+
+if ! rg --quiet '^VITE_API_URL=' .env; then
+  echo "Adding VITE_API_URL to existing .env..."
+  printf '\nVITE_API_URL="http://localhost:8000/api/v1"\n' >> .env
 fi
 
 if [[ ! -d node_modules ]]; then
