@@ -1,8 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, field_validator
-
-from app.db.models.app_role import AppRole
+from pydantic import BaseModel, EmailStr
 
 
 class WorkspaceResponse(BaseModel):
@@ -24,11 +22,4 @@ class WorkspaceMemberResponse(BaseModel):
 
 class WorkspaceInviteRequest(BaseModel):
     email: EmailStr
-    role: AppRole = AppRole.USER
-
-    @field_validator("role", mode="before")
-    @classmethod
-    def normalize_role(cls, value: str) -> str:
-        if isinstance(value, str):
-            return value.lower()
-        return value
+    role: str = "user"
