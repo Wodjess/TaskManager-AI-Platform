@@ -1,12 +1,12 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, select
+from sqlalchemy import DateTime, Enum, String, select
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.models.app_role import APP_ROLE_ENUM, AppRole
+from app.db.models.app_role import AppRole
 from app.db.models.base import Base
 
 
@@ -18,7 +18,7 @@ class UserRole(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     role: Mapped[str] = mapped_column(
-        APP_ROLE_ENUM, default=AppRole.USER
+        Enum(AppRole, name="app_role", native_enum=True), default=AppRole.USER
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
