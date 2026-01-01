@@ -1,25 +1,28 @@
-# Design Doc Index — PostgreSQL schema (public)
+# Everything Package — Design Docs + Table Docs + Runbook + Source SQL
 
-Это набор markdown-файлов, где **один файл = один раздел design doc**.  
-Содержимое отражает **строго то, что присутствует в предоставленном SQL-скрипте** (DDL/DML/проверки existence), без добавления сторонних предположений.
+This zip contains **everything** a reader needs to understand how the database works, based strictly on the provided SQL script.
 
-## Оглавление
+## Folder map
 
-1. [00-transaction.md](./00-transaction.md) — обёртка транзакции
-2. [01-extensions.md](./01-extensions.md) — extensions (`pgcrypto`, `vector`)
-3. [02-types.md](./02-types.md) — type `public.app_role`
-4. [03-base-tables-auth-workspaces.md](./03-base-tables-auth-workspaces.md) — базовые таблицы: `auth_credentials`, `workspaces`
-5. [04-ai-and-documentation-tables.md](./04-ai-and-documentation-tables.md) — AI+docs: `ai_model_settings`, `ai_writer_settings`, `daily_summaries`, `documentation_*`
-6. [05-users-roles-invites-kpi-secrets.md](./05-users-roles-invites-kpi-secrets.md) — пользователи/роли/инвайты/KPI/secrets: `invitations`, `profiles`, `user_roles`, `workspace_members`, `workspace_secrets`, `kpi_settings`
-7. [06-tasks-token-logs-verification.md](./06-tasks-token-logs-verification.md) — задачи/логи/верификации: `tasks`, `token_usage_logs`, `verification_jobs`
-8. [07-embedded-migrations-3-1.md](./07-embedded-migrations-3-1.md) — embedded migrations 3.1 (DDL+DML)
-9. [08-embedded-migrations-3-2.md](./08-embedded-migrations-3-2.md) — embedded migrations 3.2 (new addition)
-10. [09-indexes.md](./09-indexes.md) — индексы
-11. [10-dependency-map.md](./10-dependency-map.md) — карта зависимостей (выведено из FK в скрипте)
-12. [11-dml-effects.md](./11-dml-effects.md) — список DML-операций из скрипта (что меняют в данных)
+### `/source/`
+- `schema.sql` — the exact SQL script (source of truth)
 
-## Нотация
+### `/design-sections/`
+- One `.md` per “design doc section” (transaction/extensions/types/groups/migrations/indexes/dependencies/etc.)
 
-- Если у колонки **нет** `NOT NULL` — она *nullable*.
-- Если `DEFAULT` есть, но `NOT NULL` нет — колонка nullable, но при вставке без значения получит default.
-- Таблицы/constraints/indexes названы так, как в скрипте.
+### `/tables/`
+- One `.md` per table (17 tables) + overview + flows
+
+### `/runbook/`
+- Operational runbook: invariants, delete behaviors, flows, integrity queries, troubleshooting, migration notes
+
+## Recommended reading order (new reader)
+1) `runbook/00-START-HERE.md`
+2) `runbook/01-DOMAIN-MODEL.md`
+3) `runbook/02-INVARIANTS-AND-CONSTRAINTS.md`
+4) `runbook/03-DELETE-BEHAVIOR.md`
+5) `runbook/04-FLOWS-END-TO-END.md`
+6) `runbook/05-INTEGRITY-QUERIES.md`
+7) `runbook/06-TROUBLESHOOTING.md`
+8) `runbook/07-MIGRATIONS-NOTES.md`
+9) Any specific table in `/tables/*.md` as needed
