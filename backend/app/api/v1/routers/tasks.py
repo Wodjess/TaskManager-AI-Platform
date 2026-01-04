@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.task import Task
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.task import (
     TaskCreateRequest,
@@ -21,7 +22,7 @@ from app.services.tasks import TaskService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 def _to_response(task: Task) -> TaskResponse:

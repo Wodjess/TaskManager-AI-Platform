@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.security import decode_token
 from app.db.session import get_session
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 
@@ -118,7 +119,7 @@ async def require_workspace_admin(
     db: AsyncSession = Depends(get_db),
 ) -> AuthCredentials:
     membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
-    if not membership or membership.role not in {"admin"}:
+    if not membership or membership.role not in {AppRole.ADMIN}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Workspace admin required"
         )

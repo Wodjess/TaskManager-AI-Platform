@@ -12,11 +12,12 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 
 router = APIRouter(prefix="/documentation", tags=["documentation"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 class DocumentationQueueDeleteRequest(BaseModel):

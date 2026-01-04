@@ -14,6 +14,7 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.workspace import Workspace
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.edge_update_documentation import (
     EdgeUpdateDocumentationRequest,
@@ -23,7 +24,7 @@ from app.services.git_providers import GitProviderService
 
 router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 SUPPORTED_EXTENSIONS = {".cs", ".py", ".js", ".sh"}
 MAX_RETRIES = 3
