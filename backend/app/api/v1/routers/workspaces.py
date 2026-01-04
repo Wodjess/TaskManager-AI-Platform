@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole, parse_app_role, role_to_api
 from app.db.models.invitation import Invitation
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
@@ -17,7 +18,7 @@ from app.schemas.workspace import (
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 @router.get("", response_model=list[WorkspaceResponse])
@@ -66,7 +67,7 @@ async def list_members(
         WorkspaceMemberResponse(
             id=str(member.id),
             user_id=str(member.user_id),
-            role=member.role,
+            role=role_to_api(member.role),
             created_at=member.created_at,
         )
         for member in members
@@ -84,7 +85,13 @@ async def invite_member(
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
     # Only "user" is allowed for a normal invite.
-    if payload.role not in {"user"}:
+    try:
+        invite_role = parse_app_role(payload.role)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
+        ) from exc
+    if invite_role != AppRole.USER:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
         )
@@ -110,7 +117,7 @@ async def invite_member(
     invitation = Invitation(
         email=payload.email,
         workspace_id=workspace.id,
-        role=payload.role,
+        role=invite_role,
         invited_by=current_user.id,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
@@ -132,8 +139,14 @@ async def update_member_role(
         if not membership or membership.role not in ADMIN_ROLES:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
 
-    new_role = payload.get("role")
-    if new_role not in ADMIN_ROLES and new_role not in {"user"}:
+    new_role_value = payload.get("role")
+    try:
+        new_role = parse_app_role(new_role_value)
+    except (AttributeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role"
+        ) from exc
+    if new_role not in ADMIN_ROLES and new_role != AppRole.USER:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid role")
 
     member = await WorkspaceMember.fetch_member(db, user_id, workspace_id)

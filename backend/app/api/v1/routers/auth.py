@@ -12,6 +12,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.db.models.app_role import AppRole, parse_app_role, role_to_api
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.invitation import Invitation
 from app.db.models.profile import Profile
@@ -32,7 +33,7 @@ from app.schemas.auth import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
@@ -57,7 +58,7 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     workspace_id = await _get_user_workspace_id(db, user.id)
     access_token = create_access_token(
         str(user.id),
-        role or "user",
+        role_to_api(role) or role_to_api(AppRole.USER),
         workspace_id,
         is_super_admin=user.is_super_admin,
     )
@@ -85,7 +86,7 @@ async def refresh_token(
     workspace_id = await _get_user_workspace_id(db, user.id)
     access_token = create_access_token(
         str(user.id),
-        role or "user",
+        role_to_api(role) or role_to_api(AppRole.USER),
         workspace_id,
         is_super_admin=user.is_super_admin,
     )
@@ -147,7 +148,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 
     access_token = create_access_token(
         str(new_user.id),
-        invitation.role,
+        role_to_api(invitation.role),
         str(invitation.workspace_id),
         is_super_admin=new_user.is_super_admin,
     )
@@ -182,7 +183,13 @@ async def invite_admin(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(require_super_admin),
 ) -> dict:
-    if payload.role not in ADMIN_ROLES:
+    try:
+        invite_role = parse_app_role(payload.role)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid admin role"
+        ) from exc
+    if invite_role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid admin role")
     workspace = await db.get(Workspace, payload.workspace_id)
     if not workspace:
@@ -205,7 +212,7 @@ async def invite_admin(
     invitation = Invitation(
         email=payload.email,
         workspace_id=workspace.id,
-        role=payload.role,
+        role=invite_role,
         invited_by=current_user.id,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
@@ -223,7 +230,13 @@ async def invite_member(
     membership = await WorkspaceMember.fetch_member(db, current_user.id, payload.workspace_id)
     if not membership or membership.role not in ADMIN_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-    if payload.role not in {"user"}:
+    try:
+        invite_role = parse_app_role(payload.role)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
+        ) from exc
+    if invite_role != AppRole.USER:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
 
     workspace = await db.get(Workspace, payload.workspace_id)
@@ -247,7 +260,7 @@ async def invite_member(
     invitation = Invitation(
         email=payload.email,
         workspace_id=workspace.id,
-        role=payload.role,
+        role=invite_role,
         invited_by=current_user.id,
         expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )

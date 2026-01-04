@@ -17,14 +17,16 @@ class UserRole(Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    role: Mapped[str] = mapped_column(
+    role: Mapped[AppRole] = mapped_column(
         Enum(AppRole, name="app_role", native_enum=True), default=AppRole.USER
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     @staticmethod
-    async def fetch_primary_role(db: AsyncSession, user_id: uuid.UUID) -> str | None:
+    async def fetch_primary_role(
+        db: AsyncSession, user_id: uuid.UUID
+    ) -> AppRole | None:
         result = await db.execute(select(UserRole).where(UserRole.user_id == user_id))
         role = result.scalars().first()
         return role.role if role else None

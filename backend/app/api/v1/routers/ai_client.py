@@ -7,13 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai import ChatRequest, ChatResponse, ChangeModelRequest, ChangeModelResponse
 from app.services.ai_client import AIClient
 
 router = APIRouter(tags=["ai-client"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 @router.post("/chat", response_model=ChatResponse)

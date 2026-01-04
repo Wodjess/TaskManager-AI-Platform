@@ -9,12 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_db
 from app.db.models.ai_writer_setting import AIWriterSetting
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai_writer_setting import AIWriterSettingResponse, AIWriterSettingUpdateRequest
 
 router = APIRouter(prefix="/ai-writer-settings", tags=["ai-writer-settings"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 def _to_response(setting: AIWriterSetting) -> AIWriterSettingResponse:

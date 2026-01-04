@@ -7,12 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_db
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.kpi_setting import KPISetting
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.kpi_settings import KPISettingsResponse, KPISettingsUpdateRequest
 
 router = APIRouter(prefix="/kpi-settings", tags=["kpi-settings"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 async def _ensure_member(db: AsyncSession, user: AuthCredentials, workspace_id: str) -> None:
