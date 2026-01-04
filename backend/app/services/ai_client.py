@@ -55,6 +55,33 @@ class AIClient:
         self._ensure_model_provider_compatible(model_name, provider)
         api_key = await self._get_api_key(workspace_id, provider)
 
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        if model_name == "gpt-5.1-codex-max":
+            endpoint = "https://api.openai.com/v1/responses"
+            payload = {
+                "model": model_name,
+                "max_output_tokens": max_tokens,
+                "reasoning": {"effort": "high"},
+                "input": messages,
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            answer = self._extract_response_answer(response_data)
+            usage = response_data.get("usage", {})
+            await self._log_usage_counts(
+                action_key,
+                model_name,
+                int(usage.get("input_tokens") or 0),
+                int(usage.get("output_tokens") or 0),
+                int(usage.get("input_tokens") or 0)
+                + int(usage.get("output_tokens") or 0),
+                workspace_id,
+            )
+            return answer
+
         payload = {
             "model": model_name,
             "messages": messages,
@@ -62,10 +89,6 @@ class AIClient:
         }
         if model_name in REASONING_EFFORT_MODELS:
             payload["reasoning"] = {"effort": "high"}
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
 
         response_data = await self._post_chat(settings.api_endpoint, headers, payload)
         answer = self._extract_answer(response_data)
@@ -372,6 +395,26 @@ class AIClient:
             )
         message = choices[0].get("message") or {}
         content = message.get("content")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return content
+
+    @staticmethod
+    def _extract_response_answer(response_data: dict) -> str:
+        output = response_data.get("output") or []
+        message_output = None
+        for item in output:
+            if item.get("type") == "message":
+                message_output = item
+                break
+        content_items = message_output.get("content") if message_output else None
+        first_content = content_items[0] if isinstance(content_items, list) and content_items else None
+        content = None
+        if isinstance(first_content, dict):
+            content = first_content.get("text") or first_content.get("output_text")
         if not content:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
