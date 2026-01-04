@@ -18,7 +18,13 @@ class UserRole(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     role: Mapped[AppRole] = mapped_column(
-        Enum(AppRole, name="app_role", native_enum=True), default=AppRole.USER
+        Enum(
+            AppRole,
+            name="app_role",
+            native_enum=True,
+            values_callable=lambda enum: [entry.value for entry in enum],
+        ),
+        default=AppRole.USER,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
