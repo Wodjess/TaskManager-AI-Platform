@@ -59,6 +59,7 @@ cp "${SEED_PATH}" "${TEMP_DIR}/02-seed-super-admin.sql"
 echo "Starting ${CONTAINER_NAME}..."
 docker run -d \
   --name "${CONTAINER_NAME}" \
+  --restart unless-stopped \
   --network "${NETWORK_NAME}" \
   -p 5432:5432 \
   -e POSTGRES_DB="${POSTGRES_DB}" \
