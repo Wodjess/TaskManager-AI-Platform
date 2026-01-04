@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.workspace_secret import (
@@ -18,7 +19,7 @@ from app.schemas.workspace_secret import (
 
 router = APIRouter(prefix="/workspace-secrets", tags=["workspace-secrets"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 def _serialize_secret(secret: WorkspaceSecret) -> dict:

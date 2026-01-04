@@ -17,6 +17,7 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.profile import Profile
 from app.db.models.task import Task
 from app.db.models.workspace import Workspace
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.edge_estimate_commit_hours import (
@@ -660,7 +661,7 @@ async def _get_workspace_admin_id(db: AsyncSession, workspace_id: str) -> uuid.U
     result = await db.execute(
         select(WorkspaceMember.user_id)
         .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.role.in_(["admin"]))
+        .where(WorkspaceMember.role.in_([AppRole.ADMIN]))
         .limit(1)
     )
     return result.scalars().first()

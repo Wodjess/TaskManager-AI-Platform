@@ -9,11 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_current_user, get_db
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.token_usage_log import TokenUsageLog
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 
 router = APIRouter(prefix="/token-usage", tags=["token-usage"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 async def _ensure_admin(

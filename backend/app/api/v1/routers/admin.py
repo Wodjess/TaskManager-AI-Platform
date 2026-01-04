@@ -13,6 +13,7 @@ from app.db.models.daily_summary import DailySummary
 from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
+from app.db.models.app_role import role_to_api
 from app.db.models.invitation import Invitation
 from app.db.models.kpi_setting import KPISetting
 from app.db.models.task import Task
@@ -123,7 +124,7 @@ async def list_invitations(
                 "id": str(invitation.id),
                 "email": invitation.email,
                 "workspace_id": str(invitation.workspace_id),
-                "role": invitation.role,
+                "role": role_to_api(invitation.role),
                 "created_at": invitation.created_at,
                 "expires_at": invitation.expires_at,
                 "used_at": invitation.used_at,

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.deps import get_db, get_current_user
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai_model_setting import (
     AIModelSettingBulkCreateRequest,
@@ -20,7 +21,7 @@ from app.schemas.ai_model_setting import (
 
 router = APIRouter(prefix="/ai-model-settings", tags=["ai-model-settings"])
 
-ADMIN_ROLES = {"admin"}
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 def _to_response(setting: AIModelSetting) -> AIModelSettingResponse:
