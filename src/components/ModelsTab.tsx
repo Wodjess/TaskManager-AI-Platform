@@ -43,6 +43,10 @@ const DEEPSEEK_MODELS = [
 // Models that require Responses API (only work with OpenAI)
 const CODEX_MODELS = ["gpt-5.1-codex-max"];
 
+// Embedding model - fixed, cannot be changed
+const EMBEDDING_MODEL = "text-embedding-3-large";
+const EMBEDDING_ACTION_KEY = "documentation_embeddings";
+
 // Default AI actions that should exist for each workspace
 const DEFAULT_ACTIONS = [
   { action_key: "daily_summary", action_name: "Суммаризация дня", default_model: "gpt-5-mini", default_provider: "openai" },
@@ -54,7 +58,7 @@ const DEFAULT_ACTIONS = [
   { action_key: "documentation_chat", action_name: "Чат по документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
   { action_key: "documentation_query_expansion", action_name: "Расширение запроса документации", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "documentation_generation", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "documentation_embeddings", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "documentation_embeddings", action_name: "Индексация документации", default_model: EMBEDDING_MODEL, default_provider: "openai" },
   { action_key: "tasks_knowledge_chat", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
 ];
 
@@ -441,38 +445,50 @@ export const ModelsTab = () => {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <Select
-                          value={currentProvider}
-                          onValueChange={(value) => handleProviderChange(model.action_key, value)}
-                        >
-                          <SelectTrigger className="w-[130px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="openai">OpenAI</SelectItem>
-                            <SelectItem value="deepseek">DeepSeek</SelectItem>
-                          </SelectContent>
-                        </Select>
+                        {model.action_key === EMBEDDING_ACTION_KEY ? (
+                          <Badge variant="outline" className="bg-amber-500/20 text-amber-400 border-amber-500/30">
+                            OpenAI (фикс.)
+                          </Badge>
+                        ) : (
+                          <Select
+                            value={currentProvider}
+                            onValueChange={(value) => handleProviderChange(model.action_key, value)}
+                          >
+                            <SelectTrigger className="w-[130px]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="openai">OpenAI</SelectItem>
+                              <SelectItem value="deepseek">DeepSeek</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        )}
                       </TableCell>
                       <TableCell>
-                        <Select
-                          value={currentModel}
-                          onValueChange={(value) => handleModelChange(model.action_key, value)}
-                        >
-                          <SelectTrigger className="w-[200px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {availableModels.map((m) => (
-                              <SelectItem key={m.value} value={m.value}>
-                                <div className="flex flex-col">
-                                  <span>{m.label}</span>
-                                  <span className="text-xs text-muted-foreground">{m.description}</span>
-                                </div>
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        {model.action_key === EMBEDDING_ACTION_KEY ? (
+                          <Badge variant="outline" className="bg-amber-500/20 text-amber-400 border-amber-500/30">
+                            {EMBEDDING_MODEL}
+                          </Badge>
+                        ) : (
+                          <Select
+                            value={currentModel}
+                            onValueChange={(value) => handleModelChange(model.action_key, value)}
+                          >
+                            <SelectTrigger className="w-[200px]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {availableModels.map((m) => (
+                                <SelectItem key={m.value} value={m.value}>
+                                  <div className="flex flex-col">
+                                    <span>{m.label}</span>
+                                    <span className="text-xs text-muted-foreground">{m.description}</span>
+                                  </div>
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Button
