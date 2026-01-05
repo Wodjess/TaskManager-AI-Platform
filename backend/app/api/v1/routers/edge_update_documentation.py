@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -31,8 +30,6 @@ from app.api.v1.routers.edge_process_documentation_queue import (
     _update_job_progress,
     _finalize_completed_jobs,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
@@ -332,7 +329,7 @@ async def _process_queue_background(
     workspace_id: uuid.UUID,
 ) -> None:
     """Background task для обработки очереди документации."""
-    logger.info(f"[BG-TASK] Starting background queue processing for job {job_id}, workspace {workspace_id}")
+    print(f"[BG-TASK] Starting background queue processing for job {job_id}, workspace {workspace_id}", flush=True)
     
     processed_count = 0
     error_count = 0
@@ -344,7 +341,7 @@ async def _process_queue_background(
         db: AsyncSession | None = None
         try:
             db = SessionLocal()
-            logger.info(f"[BG-TASK] Fetching next pending item for job {job_id}")
+            print(f"[BG-TASK] Fetching next pending item for job {job_id}", flush=True)
             
             # Получить следующий pending элемент для этого job
             result = await db.execute(
@@ -359,16 +356,17 @@ async def _process_queue_background(
             
             if not queue_item:
                 # Очередь пуста - финализируем и завершаем
-                logger.info(f"[BG-TASK] No pending items, finalizing job {job_id}")
+                print(f"[BG-TASK] No pending items, finalizing job {job_id}", flush=True)
                 await _finalize_completed_jobs(db)
                 await db.commit()
-                logger.info(
+                print(
                     f"[BG-TASK] Queue processing complete for job {job_id}: "
-                    f"{processed_count} processed, {error_count} errors"
+                    f"{processed_count} processed, {error_count} errors",
+                    flush=True
                 )
                 break
             
-            logger.info(f"[BG-TASK] Processing file: {queue_item.file_path}")
+            print(f"[BG-TASK] Processing file: {queue_item.file_path}", flush=True)
             
             # Обновляем статус на processing
             queue_item.status = "processing"
@@ -389,12 +387,12 @@ async def _process_queue_background(
                 # Получаем конфиг провайдера
                 service = GitProviderService(db)
                 provider = await service.get_provider_config(str(workspace_id))
-                logger.info(f"[BG-TASK] Got provider config: {provider.provider}")
+                print(f"[BG-TASK] Got provider config: {provider.provider}", flush=True)
                 
                 # Получаем содержимое файла
                 file_content = file_content_copy
                 if not file_content:
-                    logger.info(f"[BG-TASK] Fetching file content for {file_path_copy}")
+                    print(f"[BG-TASK] Fetching file content for {file_path_copy}", flush=True)
                     file_content = await service.get_file_content(
                         workspace_id=str(workspace_id),
                         repo=repo_name_copy,
@@ -405,7 +403,7 @@ async def _process_queue_background(
                 if not file_content:
                     raise ValueError("Failed to fetch file content")
                 
-                logger.info(f"[BG-TASK] Generating documentation for {file_path_copy}")
+                print(f"[BG-TASK] Generating documentation for {file_path_copy}", flush=True)
                 
                 # Генерируем документацию через AI
                 ai_client = AIClient(db)
@@ -418,7 +416,7 @@ async def _process_queue_background(
                     file_content,
                 )
                 
-                logger.info(f"[BG-TASK] Writing documentation to repo for {file_path_copy}")
+                print(f"[BG-TASK] Writing documentation to repo for {file_path_copy}", flush=True)
                 
                 # Записываем в Documentation репозиторий
                 doc_path = (
@@ -435,10 +433,12 @@ async def _process_queue_background(
                     queue_item_refresh.error_message = None
                 processed_count += 1
                 
-                logger.info(f"[BG-TASK] Successfully processed: {file_path_copy}")
+                print(f"[BG-TASK] Successfully processed: {file_path_copy}", flush=True)
                 
             except Exception as exc:
-                logger.error(f"[BG-TASK] Error processing {file_path_copy}: {exc}", exc_info=True)
+                import traceback
+                print(f"[BG-TASK] Error processing {file_path_copy}: {exc}", flush=True)
+                print(f"[BG-TASK] Traceback: {traceback.format_exc()}", flush=True)
                 queue_item_refresh = await db.get(DocumentationQueue, queue_item_id)
                 if queue_item_refresh:
                     queue_item_refresh.status = "error"
@@ -451,7 +451,9 @@ async def _process_queue_background(
             await db.commit()
                 
         except Exception as exc:
-            logger.error(f"[BG-TASK] Background queue error: {exc}", exc_info=True)
+            import traceback
+            print(f"[BG-TASK] Background queue error: {exc}", flush=True)
+            print(f"[BG-TASK] Traceback: {traceback.format_exc()}", flush=True)
             error_count += 1
         finally:
             if db:

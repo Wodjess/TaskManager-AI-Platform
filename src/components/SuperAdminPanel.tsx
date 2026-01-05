@@ -30,8 +30,8 @@ interface WorkspaceMember {
   created_at: string;
   profiles?: {
     user_id: string;
-    username?: string | null;
-    full_name?: string | null;
+    username?: string;
+    full_name?: string;
   } | null;
 }
 
