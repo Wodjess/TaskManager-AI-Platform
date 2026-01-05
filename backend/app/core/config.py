@@ -15,6 +15,7 @@ DEFAULT_ALLOWED_ORIGINS = [
     "https://www.swifttask.ru",
     "http://95.81.100.78:5173",
     "http://localhost:5173",
+    "https://5d9ea5a0-60e2-48d6-9a0a-2bd6944b8b7b.lovableproject.com",
 ]
 
 
