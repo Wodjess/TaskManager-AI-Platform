@@ -95,6 +95,12 @@ const request = async <T>(
     body: hasBody ? JSON.stringify(body) : undefined,
   });
 
+  if (response.status === 401) {
+    clearAuthTokens();
+    window.location.href = '/auth';
+    throw new Error('Unauthorized');
+  }
+
   if (response.status === 204) {
     return null as T;
   }
