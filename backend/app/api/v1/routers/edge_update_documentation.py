@@ -246,12 +246,12 @@ async def run_update_documentation(
                             continue
                         if file_info.get("deleted"):
                             continue
-                        key = (filename, repo_name or repo_ref, branch_name)
+                        key = (filename, repo_ref, branch_name)
                         if key in changed_files:
                             continue
                         changed_files[key] = ChangedFile(
                             filename=filename,
-                            repo=repo_name or repo_ref,
+                            repo=repo_ref,
                             branch=branch_name,
                         )
                 await asyncio.sleep(0.05)
