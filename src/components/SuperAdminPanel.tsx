@@ -122,9 +122,9 @@ const SuperAdminPanel = () => {
         `/profiles/workspace/${workspaceId}`
       );
 
-      const membersWithProfiles = members?.map(member => ({
+      const membersWithProfiles: WorkspaceMember[] = members?.map(member => ({
         ...member,
-        profiles: profiles?.find(p => p.user_id === member.user_id),
+        profiles: profiles?.find(p => p.user_id === member.user_id) ?? null,
       })) || [];
 
       setWorkspaceMembers(membersWithProfiles);
