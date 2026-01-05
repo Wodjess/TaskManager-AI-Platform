@@ -6,12 +6,12 @@ cd "$ROOT_DIR"
 
 if [[ ! -f .env ]]; then
   echo "Creating .env with VITE_API_URL for the frontend..."
-  printf 'VITE_API_URL="http://95.81.100.78:8000/api/v1"\n' > .env
+  printf 'VITE_API_URL="https://dev.swifttask.ru/api/v1"\n' > .env
 fi
 
 if ! rg --quiet '^VITE_API_URL=' .env; then
   echo "Adding VITE_API_URL to existing .env..."
-  printf '\nVITE_API_URL="http://95.81.100.78:8000/api/v1"\n' >> .env
+  printf '\nVITE_API_URL="https://dev.swifttask.ru/api/v1"\n' >> .env
 fi
 
 IMAGE_NAME="frontend"
