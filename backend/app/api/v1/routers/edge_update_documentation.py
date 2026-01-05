@@ -332,103 +332,130 @@ async def _process_queue_background(
     workspace_id: uuid.UUID,
 ) -> None:
     """Background task для обработки очереди документации."""
-    logger.info(f"Starting background queue processing for job {job_id}")
+    logger.info(f"[BG-TASK] Starting background queue processing for job {job_id}, workspace {workspace_id}")
     
     processed_count = 0
     error_count = 0
     
+    # Небольшая задержка перед стартом, чтобы основной запрос успел закоммититься
+    await asyncio.sleep(1)
+    
     while True:
+        db: AsyncSession | None = None
         try:
-            async with SessionLocal() as db:
-                # Получить следующий pending элемент для этого job
-                result = await db.execute(
-                    select(DocumentationQueue)
-                    .where(DocumentationQueue.job_id == job_id)
-                    .where(DocumentationQueue.status == "pending")
-                    .order_by(DocumentationQueue.created_at.asc())
-                    .limit(1)
-                    .with_for_update(skip_locked=True)
+            db = SessionLocal()
+            logger.info(f"[BG-TASK] Fetching next pending item for job {job_id}")
+            
+            # Получить следующий pending элемент для этого job
+            result = await db.execute(
+                select(DocumentationQueue)
+                .where(DocumentationQueue.job_id == job_id)
+                .where(DocumentationQueue.status == "pending")
+                .order_by(DocumentationQueue.created_at.asc())
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            queue_item = result.scalars().first()
+            
+            if not queue_item:
+                # Очередь пуста - финализируем и завершаем
+                logger.info(f"[BG-TASK] No pending items, finalizing job {job_id}")
+                await _finalize_completed_jobs(db)
+                await db.commit()
+                logger.info(
+                    f"[BG-TASK] Queue processing complete for job {job_id}: "
+                    f"{processed_count} processed, {error_count} errors"
                 )
-                queue_item = result.scalars().first()
+                break
+            
+            logger.info(f"[BG-TASK] Processing file: {queue_item.file_path}")
+            
+            # Обновляем статус на processing
+            queue_item.status = "processing"
+            queue_item.started_at = datetime.now(timezone.utc)
+            
+            job = await db.get(DocumentationUpdate, job_id)
+            if job:
+                job.current_file = queue_item.file_path
+            await db.commit()
+            
+            file_path_copy = queue_item.file_path
+            repo_name_copy = queue_item.repo_name
+            branch_name_copy = queue_item.branch_name
+            file_content_copy = queue_item.file_content
+            queue_item_id = queue_item.id
+            
+            try:
+                # Получаем конфиг провайдера
+                service = GitProviderService(db)
+                provider = await service.get_provider_config(str(workspace_id))
+                logger.info(f"[BG-TASK] Got provider config: {provider.provider}")
                 
-                if not queue_item:
-                    # Очередь пуста - финализируем и завершаем
-                    await _finalize_completed_jobs(db)
-                    await db.commit()
-                    logger.info(
-                        f"Queue processing complete for job {job_id}: "
-                        f"{processed_count} processed, {error_count} errors"
+                # Получаем содержимое файла
+                file_content = file_content_copy
+                if not file_content:
+                    logger.info(f"[BG-TASK] Fetching file content for {file_path_copy}")
+                    file_content = await service.get_file_content(
+                        workspace_id=str(workspace_id),
+                        repo=repo_name_copy,
+                        file_path=file_path_copy,
+                        branch=branch_name_copy,
                     )
-                    break
                 
-                # Обновляем статус на processing
-                queue_item.status = "processing"
-                queue_item.started_at = datetime.now(timezone.utc)
+                if not file_content:
+                    raise ValueError("Failed to fetch file content")
                 
-                job = await db.get(DocumentationUpdate, job_id)
-                if job:
-                    job.current_file = queue_item.file_path
-                await db.commit()
+                logger.info(f"[BG-TASK] Generating documentation for {file_path_copy}")
                 
-                try:
-                    # Получаем конфиг провайдера
-                    service = GitProviderService(db)
-                    provider = await service.get_provider_config(str(workspace_id))
-                    
-                    # Получаем содержимое файла
-                    file_content = queue_item.file_content
-                    if not file_content:
-                        file_content = await service.get_file_content(
-                            workspace_id=str(workspace_id),
-                            repo=queue_item.repo_name,
-                            file_path=queue_item.file_path,
-                            branch=queue_item.branch_name,
-                        )
-                    
-                    if not file_content:
-                        raise ValueError("Failed to fetch file content")
-                    
-                    # Генерируем документацию через AI
-                    ai_client = AIClient(db)
-                    documentation = await _generate_documentation(
-                        ai_client,
-                        workspace_id,
-                        queue_item.file_path,
-                        queue_item.repo_name,
-                        queue_item.branch_name,
-                        file_content,
-                    )
-                    
-                    # Записываем в Documentation репозиторий
-                    doc_path = (
-                        f"{queue_item.repo_name}/{queue_item.branch_name}/"
-                        f"{queue_item.file_path}.Doc(1).txt"
-                    )
-                    await _write_to_documentation_repo(provider, doc_path, documentation)
-                    
-                    # Успешно обработано
-                    queue_item.status = "success"
-                    queue_item.completed_at = datetime.now(timezone.utc)
-                    queue_item.error_message = None
-                    processed_count += 1
-                    
-                    logger.info(f"Successfully processed: {queue_item.file_path}")
-                    
-                except Exception as exc:
-                    queue_item.status = "error"
-                    queue_item.error_message = str(exc)
-                    queue_item.completed_at = datetime.now(timezone.utc)
-                    error_count += 1
-                    
-                    logger.error(f"Error processing {queue_item.file_path}: {exc}")
+                # Генерируем документацию через AI
+                ai_client = AIClient(db)
+                documentation = await _generate_documentation(
+                    ai_client,
+                    workspace_id,
+                    file_path_copy,
+                    repo_name_copy,
+                    branch_name_copy,
+                    file_content,
+                )
                 
-                # Обновляем прогресс job
-                await _update_job_progress(db, job_id)
-                await db.commit()
+                logger.info(f"[BG-TASK] Writing documentation to repo for {file_path_copy}")
+                
+                # Записываем в Documentation репозиторий
+                doc_path = (
+                    f"{repo_name_copy}/{branch_name_copy}/"
+                    f"{file_path_copy}.Doc(1).txt"
+                )
+                await _write_to_documentation_repo(provider, doc_path, documentation)
+                
+                # Успешно обработано - обновляем в новой сессии
+                queue_item_refresh = await db.get(DocumentationQueue, queue_item_id)
+                if queue_item_refresh:
+                    queue_item_refresh.status = "success"
+                    queue_item_refresh.completed_at = datetime.now(timezone.utc)
+                    queue_item_refresh.error_message = None
+                processed_count += 1
+                
+                logger.info(f"[BG-TASK] Successfully processed: {file_path_copy}")
+                
+            except Exception as exc:
+                logger.error(f"[BG-TASK] Error processing {file_path_copy}: {exc}", exc_info=True)
+                queue_item_refresh = await db.get(DocumentationQueue, queue_item_id)
+                if queue_item_refresh:
+                    queue_item_refresh.status = "error"
+                    queue_item_refresh.error_message = str(exc)
+                    queue_item_refresh.completed_at = datetime.now(timezone.utc)
+                error_count += 1
+            
+            # Обновляем прогресс job
+            await _update_job_progress(db, job_id)
+            await db.commit()
                 
         except Exception as exc:
-            logger.error(f"Background queue error: {exc}")
+            logger.error(f"[BG-TASK] Background queue error: {exc}", exc_info=True)
             error_count += 1
+        finally:
+            if db:
+                await db.close()
         
         # Пауза между файлами (чтобы не перегружать API)
         await asyncio.sleep(2)
