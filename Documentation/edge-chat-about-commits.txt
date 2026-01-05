@@ -1,0 +1,30 @@
+https://dev.swifttask.ru/api/v1/edge/chat-about-commits
+Эндпоинт формирует ответ LLM на вопрос администратора о коммитах разработчика за выбранную дату. Доступ разрешён только участникам workspace (или супер-админу с is_super_admin), а токены LLM берутся из workspace_secrets.
+
+[пример input json]:
+{
+  "username": "ivan.petrov",
+  "date": "2024-05-20",
+  "question": "Какие изменения были сделаны в сервисе оплаты?",
+  "commits": [
+    {
+      "sha": "abc123def456",
+      "message": "Fix payment retry logic",
+      "date": "2024-05-20T10:15:00Z",
+      "author": "Ivan Petrov",
+      "repository": "payments-service",
+      "branch": "main",
+      "diff": "diff --git a/src/retry.ts b/src/retry.ts\n..."
+    }
+  ],
+  "chatHistory": [
+    {
+      "role": "user",
+      "content": "Сконцентрируйся на изменениях в ретраях"
+    }
+  ],
+  "workspaceId": "11111111-2222-3333-4444-555555555555"
+}
+
+[пример success json output]:
+{"answer": "Разработчик обновил логику повторных попыток оплаты..."}

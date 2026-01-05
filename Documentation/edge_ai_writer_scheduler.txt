@@ -1,0 +1,25 @@
+https://dev.swifttask.ru/api/v1/edge/ai-writer-scheduler
+Этот эндпоинт предназначен для cron-запуска AI Writer: он читает ai_writer_settings, берет все активные workspace с enabled=true и запускает внутреннюю логику update-documentation с days_period. Доступ разрешен только по заголовку x-cron-secret. Можно ограничить запуск конкретным workspace через заголовок x-workspace-id. Эндпоинт не вызывает Supabase HTTP и использует внутреннюю функцию FastAPI.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{
+  "message": "AI Writer Scheduler completed",
+  "total_workspaces": 2,
+  "processed_workspaces": 1,
+  "results": [
+    {
+      "workspace_id": "uuid",
+      "workspace_name": "Acme",
+      "status": "success"
+    },
+    {
+      "workspace_id": "uuid",
+      "workspace_name": "Beta",
+      "status": "skipped",
+      "error": "No Git provider configured"
+    }
+  ]
+}

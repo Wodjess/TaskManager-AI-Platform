@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { AuthBackground } from '@/components/AuthBackground';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 
 const Auth = () => {
   const {
@@ -24,16 +24,16 @@ const Auth = () => {
     return <Navigate to="/" replace />;
   }
 
-  const checkInvitation = async (email: string): Promise<boolean> => {
-    const { data, error } = await supabase
-      .rpc('check_invitation_exists', { check_email: email });
-
-    if (error) {
+  const checkInvitation = async (email: string): Promise<string | null> => {
+    try {
+      const response = await api.post<{ invitation_id: string | null }>('/auth/invitations/check', {
+        email,
+      });
+      return response.invitation_id;
+    } catch (error) {
       console.error('Error checking invitation:', error);
-      return false;
+      return null;
     }
-
-    return data === true;
   };
 
   const handleSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -56,8 +56,8 @@ const Auth = () => {
     const fullName = formData.get('fullName') as string;
 
     // Check invitation before registration
-    const hasInvitation = await checkInvitation(email);
-    if (!hasInvitation) {
+    const invitationId = await checkInvitation(email);
+    if (!invitationId) {
       toast({
         variant: "destructive",
         title: "Регистрация невозможна",
@@ -67,7 +67,7 @@ const Auth = () => {
       return;
     }
 
-    await signUp(email, password, username, fullName);
+    await signUp(invitationId, password, username, fullName);
     setIsLoading(false);
   };
   return (

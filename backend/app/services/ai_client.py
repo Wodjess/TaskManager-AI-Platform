@@ -1,0 +1,590 @@
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.ai_model_setting import AIModelSetting
+from app.db.models.token_usage_log import TokenUsageLog
+from app.db.models.workspace_secret import WorkspaceSecret
+
+MODEL_ALIASES = {
+    "deepseek v3.2 thinking": "deepseek-reasoner",
+    "deepseek v3.2 non-thinking": "deepseek-chat",
+    "deepseek v3.2 non thinking": "deepseek-chat",
+}
+
+ALLOWED_MODELS = {
+    "deepseek-reasoner",
+    "deepseek-chat",
+    "gpt-5-mini",
+    "gpt-5.1-codex-max",
+}
+
+REASONING_EFFORT_MODELS = {
+    "gpt-5-mini",
+    "gpt-5.1-codex-max",
+}
+
+PROVIDER_SECRET_KEYS = {
+    "openai": ["OPENAI_KEY"],
+    "deepseek": ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
+}
+
+
+class AIClient:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def chat(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+    ) -> str:
+        settings = await self._get_model_settings(action_key, workspace_id)
+        model_name = self._normalize_model_name(settings.model_name)
+        provider = self._normalize_provider(settings.api_provider)
+        self._ensure_model_provider_compatible(model_name, provider)
+        api_key = await self._get_api_key(workspace_id, provider)
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        if model_name == "gpt-5.1-codex-max":
+            endpoint = "https://api.openai.com/v1/responses"
+            payload = {
+                "model": model_name,
+                "max_output_tokens": max_tokens,
+                "reasoning": {"effort": "high"},
+                "input": messages,
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            answer = self._extract_response_answer(response_data)
+            usage = response_data.get("usage", {})
+            await self._log_usage_counts(
+                action_key,
+                model_name,
+                int(usage.get("input_tokens") or 0),
+                int(usage.get("output_tokens") or 0),
+                int(usage.get("input_tokens") or 0)
+                + int(usage.get("output_tokens") or 0),
+                workspace_id,
+            )
+            return answer
+
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "max_tokens": max_tokens,
+        }
+        if model_name in REASONING_EFFORT_MODELS:
+            payload["reasoning"] = {"effort": "high"}
+
+        response_data = await self._post_chat(settings.api_endpoint, headers, payload)
+        answer = self._extract_answer(response_data)
+        await self._log_usage(action_key, model_name, response_data, workspace_id)
+        return answer
+
+    async def embed_text(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        input_text: str,
+        model: str = "text-embedding-3-large",
+        dimensions: int = 1536,
+    ) -> list[float]:
+        api_key = await self._get_openai_key(workspace_id)
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "model": model,
+            "input": input_text,
+            "dimensions": dimensions,
+        }
+        response_data = await self._post_chat(
+            "https://api.openai.com/v1/embeddings", headers, payload
+        )
+        data = response_data.get("data") or []
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no embeddings",
+            )
+        embedding = data[0].get("embedding")
+        if not embedding:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty embedding",
+            )
+        usage = response_data.get("usage", {})
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        total_tokens = int(usage.get("total_tokens") or prompt_tokens)
+        await self._log_usage_counts(
+            action_key,
+            model,
+            prompt_tokens,
+            0,
+            total_tokens,
+            workspace_id,
+        )
+        return embedding
+
+    async def chat_json(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+    ) -> tuple[dict, dict]:
+        settings = await self._get_model_settings(action_key, workspace_id)
+        model_name = self._normalize_model_name(settings.model_name)
+        provider = self._normalize_provider(settings.api_provider)
+        self._ensure_model_provider_compatible(model_name, provider)
+        api_key = await self._get_api_key(workspace_id, provider)
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        if provider == "deepseek":
+            endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
+            payload = {
+                "model": model_name,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            parsed = self._parse_chat_json(response_data)
+            await self._log_usage(action_key, model_name, response_data, workspace_id)
+            return parsed, response_data
+
+        if model_name == "gpt-5.1-codex-max":
+            endpoint = "https://api.openai.com/v1/responses"
+            payload = {
+                "model": model_name,
+                "max_output_tokens": max_tokens,
+                "reasoning": {"effort": "low"},
+                "input": messages,
+                "text": {"format": {"type": "json_object"}},
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            parsed = self._parse_response_json(response_data)
+            usage = response_data.get("usage", {})
+            await self._log_usage_counts(
+                action_key,
+                model_name,
+                int(usage.get("input_tokens") or 0),
+                int(usage.get("output_tokens") or 0),
+                int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
+                workspace_id,
+            )
+            return parsed, response_data
+
+        endpoint = settings.api_endpoint
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        response_data = await self._post_chat(endpoint, headers, payload)
+        parsed = self._parse_chat_json(response_data)
+        await self._log_usage(action_key, model_name, response_data, workspace_id)
+        return parsed, response_data
+
+    async def chat_json_payload(
+        self,
+        action_key: str,
+        workspace_id: uuid.UUID,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+    ) -> dict:
+        settings = await self._get_model_settings(action_key, workspace_id)
+        model_name = self._normalize_model_name(settings.model_name)
+        provider = self._normalize_provider(settings.api_provider)
+        self._ensure_model_provider_compatible(model_name, provider)
+        api_key = await self._get_api_key(workspace_id, provider)
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+        if provider == "deepseek":
+            endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
+            payload = {
+                "model": model_name,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": 0,
+                "response_format": {"type": "json_object"},
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            parsed = self._parse_chat_json_payload(response_data)
+            await self._log_usage(action_key, model_name, response_data, workspace_id)
+            return parsed
+
+        if model_name == "gpt-5.1-codex-max":
+            endpoint = "https://api.openai.com/v1/responses"
+            payload = {
+                "model": model_name,
+                "max_output_tokens": max_tokens,
+                "reasoning": {"effort": "low"},
+                "input": messages,
+                "text": {"format": {"type": "json_object"}},
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            parsed = self._parse_response_json_payload(response_data)
+            usage = response_data.get("usage", {})
+            await self._log_usage_counts(
+                action_key,
+                model_name,
+                int(usage.get("input_tokens") or 0),
+                int(usage.get("output_tokens") or 0),
+                int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0),
+                workspace_id,
+            )
+            return parsed
+
+        endpoint = settings.api_endpoint
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        response_data = await self._post_chat(endpoint, headers, payload)
+        parsed = self._parse_chat_json_payload(response_data)
+        await self._log_usage(action_key, model_name, response_data, workspace_id)
+        return parsed
+
+    async def _get_model_settings(
+        self, action_key: str, workspace_id: uuid.UUID
+    ) -> AIModelSetting:
+        result = await self.db.execute(
+            select(AIModelSetting).where(
+                AIModelSetting.action_key == action_key,
+                AIModelSetting.workspace_id == workspace_id,
+            )
+        )
+        settings = result.scalars().first()
+        if not settings:
+            result = await self.db.execute(
+                select(AIModelSetting).where(
+                    AIModelSetting.action_key == action_key,
+                    AIModelSetting.workspace_id.is_(None),
+                )
+            )
+            settings = result.scalars().first()
+        if not settings:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Model settings not found",
+            )
+        return settings
+
+    async def _get_api_key(self, workspace_id: uuid.UUID, provider: str) -> str:
+        secret_keys = PROVIDER_SECRET_KEYS.get(provider)
+        if not secret_keys:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported provider",
+            )
+        for secret_key in secret_keys:
+            result = await self.db.execute(
+                select(WorkspaceSecret).where(
+                    WorkspaceSecret.workspace_id == workspace_id,
+                    WorkspaceSecret.secret_key == secret_key,
+                )
+            )
+            secret = result.scalars().first()
+            if secret:
+                return secret.secret_value
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Secret {', '.join(secret_keys)} not found",
+        )
+
+    async def _get_openai_key(self, workspace_id: uuid.UUID) -> str:
+        try:
+            return await self._get_api_key(workspace_id, "openai")
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+        env_key = os.getenv("OPENAI_KEY", "")
+        if env_key:
+            return env_key
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="OPENAI_KEY not found",
+        )
+
+    @staticmethod
+    def _normalize_model_name(model_name: str) -> str:
+        normalized = model_name.strip()
+        alias_key = normalized.lower()
+        normalized = MODEL_ALIASES.get(alias_key, normalized)
+        if normalized not in ALLOWED_MODELS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported model",
+            )
+        return normalized
+
+    @staticmethod
+    def _normalize_provider(provider: str) -> str:
+        normalized = provider.strip().lower()
+        if normalized not in PROVIDER_SECRET_KEYS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported provider",
+            )
+        return normalized
+
+    @staticmethod
+    def _ensure_model_provider_compatible(model_name: str, provider: str) -> None:
+        if model_name.startswith("deepseek") and provider != "deepseek":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="DeepSeek models require deepseek provider",
+            )
+        if model_name.startswith("gpt-") and provider != "openai":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="OpenAI models require openai provider",
+            )
+
+    @staticmethod
+    async def _post_chat(
+        endpoint: str,
+        headers: dict[str, str],
+        payload: dict[str, object],
+    ) -> dict:
+        timeout = httpx.Timeout(900.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(endpoint, json=payload, headers=headers)
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"LLM provider error: {response.text}",
+            )
+        return response.json()
+
+    @staticmethod
+    def _extract_answer(response_data: dict) -> str:
+        choices = response_data.get("choices") or []
+        if not choices:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no choices",
+            )
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return content
+
+    @staticmethod
+    def _extract_response_answer(response_data: dict) -> str:
+        output = response_data.get("output") or []
+        message_output = None
+        for item in output:
+            if item.get("type") == "message":
+                message_output = item
+                break
+        content_items = message_output.get("content") if message_output else None
+        first_content = content_items[0] if isinstance(content_items, list) and content_items else None
+        content = None
+        if isinstance(first_content, dict):
+            content = first_content.get("text") or first_content.get("output_text")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return content
+
+    @staticmethod
+    def _parse_chat_json(response_data: dict) -> dict:
+        choices = response_data.get("choices") or []
+        if not choices:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no choices",
+            )
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return AIClient._parse_json_content(content)
+
+    @staticmethod
+    def _parse_response_json(response_data: dict) -> dict:
+        output = response_data.get("output") or []
+        message_output = None
+        for item in output:
+            if item.get("type") == "message":
+                message_output = item
+                break
+        content_items = message_output.get("content") if message_output else None
+        first_content = content_items[0] if isinstance(content_items, list) and content_items else None
+        content = None
+        if isinstance(first_content, dict):
+            content = first_content.get("text") or first_content.get("output_text")
+        if content is None:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return AIClient._parse_json_content(content)
+
+    @staticmethod
+    def _parse_chat_json_payload(response_data: dict) -> dict:
+        choices = response_data.get("choices") or []
+        if not choices:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no choices",
+            )
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if not content:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return AIClient._parse_json_any_content(content)
+
+    @staticmethod
+    def _parse_response_json_payload(response_data: dict) -> dict:
+        output = response_data.get("output") or []
+        message_output = None
+        for item in output:
+            if item.get("type") == "message":
+                message_output = item
+                break
+        content_items = message_output.get("content") if message_output else None
+        first_content = content_items[0] if isinstance(content_items, list) and content_items else None
+        content = None
+        if isinstance(first_content, dict):
+            content = first_content.get("text") or first_content.get("output_text")
+        if content is None:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return AIClient._parse_json_any_content(content)
+
+    @staticmethod
+    def _parse_json_content(content: str | dict) -> dict:
+        try:
+            parsed = json.loads(content) if isinstance(content, str) else content
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned invalid JSON",
+            ) from exc
+
+        if not isinstance(parsed, dict):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned invalid JSON",
+            )
+
+        if not isinstance(parsed.get("passed"), bool):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail='Invalid "passed" field',
+            )
+        if not isinstance(parsed.get("confidence"), (int, float)):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail='Invalid "confidence" field',
+            )
+        if not isinstance(parsed.get("feedback"), str):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail='Invalid "feedback" field',
+            )
+        issues = parsed.get("issues")
+        if not isinstance(issues, list):
+            parsed["issues"] = []
+
+        return parsed
+
+    @staticmethod
+    def _parse_json_any_content(content: str | dict) -> dict:
+        try:
+            parsed = json.loads(content) if isinstance(content, str) else content
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned invalid JSON",
+            ) from exc
+
+        if not isinstance(parsed, dict):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned invalid JSON",
+            )
+
+        return parsed
+
+    async def _log_usage(
+        self,
+        action_key: str,
+        model_name: str,
+        response_data: dict,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        usage = response_data.get("usage", {})
+        await self._log_usage_counts(
+            action_key,
+            model_name,
+            int(usage.get("prompt_tokens") or 0),
+            int(usage.get("completion_tokens") or 0),
+            int(usage.get("total_tokens") or 0),
+            workspace_id,
+        )
+
+    async def _log_usage_counts(
+        self,
+        action_key: str,
+        model_name: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        log = TokenUsageLog(
+            action_key=action_key,
+            model_name=model_name,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            workspace_id=workspace_id,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.db.add(log)
+        await self.db.commit()

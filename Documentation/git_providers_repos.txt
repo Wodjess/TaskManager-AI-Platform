@@ -1,0 +1,15 @@
+https://dev.swifttask.ru/api/v1/git-providers/repos
+Этот эндпоинт возвращает список репозиториев и веток, доступных workspace, используя GitLab или GitHub ключи. Перед выполнением проверяется принадлежность пользователя к workspace по заголовку Authorization: Bearer <jwt>. В ответе каждый репозиторий содержит список веток.
+[пример input json]:
+
+{
+  "workspace_uuid": "uuid"
+}
+
+[пример success json output]:
+{
+  "repos": [
+    {"reponame": "org/repo1", "branches": [{"branch_name": "main"}]},
+    {"reponame": "org/repo2", "branches": [{"branch_name": "main"}]}
+  ]
+}

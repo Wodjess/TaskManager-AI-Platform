@@ -5,7 +5,7 @@ import { Badge } from './ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Calendar } from './ui/calendar';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { toast } from './ui/use-toast';
 import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon, MessageCircle } from 'lucide-react';
 import { format } from 'date-fns';
@@ -80,15 +80,12 @@ export const DailySummary = () => {
       
       // First check cache from daily_summaries table filtered by workspace
       if (!force) {
-        const { data: cachedData, error: cacheError } = await supabase
-          .from('daily_summaries')
-          .select('summary_data, updated_at')
-          .eq('date', dateStr)
-          .eq('workspace_id', currentWorkspaceId)
-          .maybeSingle();
-        
-        if (!cacheError && cachedData?.summary_data) {
-          const summaryData = cachedData.summary_data as unknown as DailySummaryData;
+        const cachedData = await api.get<{ summary_data?: DailySummaryData; updated_at?: string }>(
+          `/daily-summaries?workspace_id=${currentWorkspaceId}&date=${dateStr}`
+        );
+
+        if (cachedData?.summary_data) {
+          const summaryData = cachedData.summary_data;
           setData({
             ...summaryData,
             cached: true,
@@ -103,11 +100,11 @@ export const DailySummary = () => {
         }
       }
 
-      const { data: result, error } = await supabase.functions.invoke('summarize-daily-work', {
-        body: { date: dateStr, force, workspaceId: currentWorkspaceId }
+      const result = await api.post<DailySummaryData>('/edge/summarize-daily-work', {
+        date: dateStr,
+        force,
+        workspaceId: currentWorkspaceId,
       });
-
-      if (error) throw error;
 
       setData(result);
       toast({

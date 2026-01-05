@@ -1,5 +1,5 @@
 import { useState, useEffect, useImperativeHandle, forwardRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { Input } from '@/components/ui/input';
 import { Search, FileText, Folder, ChevronRight, ChevronDown } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -51,13 +51,9 @@ export const DocumentationList = forwardRef<DocumentationListRef, DocumentationL
     }
     
     try {
-      const { data, error } = await supabase
-        .from('documentation_embeddings')
-        .select('file_path, content')
-        .eq('workspace_id', workspaceId)
-        .order('file_path');
-
-      if (error) throw error;
+      const data = await api.get<DocumentFile[]>(
+        `/documentation/embeddings?workspace_id=${workspaceId}`
+      );
       setDocuments(data || []);
     } catch (error) {
       console.error('Error fetching documents:', error);

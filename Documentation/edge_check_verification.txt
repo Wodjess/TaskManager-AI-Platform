@@ -1,0 +1,29 @@
+https://dev.swifttask.ru/api/v1/edge/check-verification
+Этот эндпоинт возвращает статус verification job и результат проверки, если она завершена. Он валидирует access‑токен, проверяет доступ пользователя к workspace задачи и отдаёт информацию о job (status/result/error).
+[пример input json]:
+
+{
+  "jobId": "uuid"
+}
+
+[пример success json output]:
+{
+  "jobId": "uuid",
+  "status": "completed",
+  "result": {
+    "passed": true,
+    "confidence": 92,
+    "feedback": "Изменения соответствуют требованиям задачи.",
+    "issues": [],
+    "commitInfo": {
+      "sha": "abc123def456",
+      "message": "feat: add access checks",
+      "author": "Dev Name",
+      "date": "2025-12-28T10:11:12Z"
+    }
+  },
+  "errorMessage": null,
+  "createdAt": "2025-12-28T10:00:00Z",
+  "updatedAt": "2025-12-28T10:05:00Z",
+  "completedAt": "2025-12-28T10:05:00Z"
+}

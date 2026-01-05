@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+import uuid
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.task import Task
+from app.db.models.workspace_member import WorkspaceMember
+from app.db.models.auth_credentials import AuthCredentials
+from app.schemas.task import TaskVerifyResponse
+from app.services.ai_client import AIClient
+from app.services.git_providers import GitProviderService
+
+
+TRUSTED_EXTENSIONS = [".py", ".js", ".jsx", ".bsl", ".cs", ".sh"]
+TRUSTED_FILE_LIMIT = 50000
+
+
+async def create_task(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    assigned_by: uuid.UUID,
+    payload: dict[str, Any],
+) -> Task:
+    if not workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace ID required",
+        )
+
+    priority = payload.get("priority")
+    task = Task(
+        workspace_id=workspace_id,
+        assigned_by=assigned_by,
+        title=payload["title"],
+        description=payload.get("description"),
+        assigned_to=payload.get("assigned_to"),
+        priority=priority if priority is not None else 5,
+        deadline=payload.get("deadline"),
+        status="pending",
+    )
+    db.add(task)
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+def _apply_filters(query, filters: dict[str, Any]):
+    if statuses := filters.get("status"):
+        query = query.where(Task.status.in_(statuses))
+    if "assigned_to" in filters:
+        assigned_to = filters.get("assigned_to")
+        if assigned_to is None:
+            query = query.where(Task.assigned_to.is_(None))
+        else:
+            query = query.where(Task.assigned_to == assigned_to)
+    if "assigned_by" in filters:
+        assigned_by = filters.get("assigned_by")
+        if assigned_by is None:
+            query = query.where(Task.assigned_by.is_(None))
+        else:
+            query = query.where(Task.assigned_by == assigned_by)
+    if search := filters.get("search"):
+        like_term = f"%{search}%"
+        query = query.where(
+            or_(Task.title.ilike(like_term), Task.description.ilike(like_term))
+        )
+    if deadline_before := filters.get("deadline_before"):
+        query = query.where(Task.deadline <= deadline_before)
+    if deadline_after := filters.get("deadline_after"):
+        query = query.where(Task.deadline >= deadline_after)
+    if filters.get("priority_min") is not None:
+        query = query.where(Task.priority >= filters["priority_min"])
+    if filters.get("priority_max") is not None:
+        query = query.where(Task.priority <= filters["priority_max"])
+    if github_repo := filters.get("github_repo"):
+        query = query.where(Task.github_repo == github_repo)
+    if branch := filters.get("branch"):
+        query = query.where(Task.branch == branch)
+    if filters.get("code_review_passed") is not None:
+        query = query.where(Task.code_review_passed == filters["code_review_passed"])
+    return query
+
+
+async def list_tasks(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    user_id: uuid.UUID,
+    is_admin: bool,
+    filters: dict[str, Any],
+    pagination: dict[str, Any],
+    sort: dict[str, Any],
+) -> tuple[list[Task], int]:
+    base_query = select(Task).where(Task.workspace_id == workspace_id)
+    if not is_admin:
+        base_query = base_query.where(Task.assigned_to == user_id)
+
+    base_query = _apply_filters(base_query, filters)
+
+    sort_field = getattr(Task, sort.get("field", "created_at"), Task.created_at)
+    if sort.get("direction", "desc") == "asc":
+        base_query = base_query.order_by(sort_field.asc())
+    else:
+        base_query = base_query.order_by(sort_field.desc())
+
+    limit = pagination.get("limit", 50)
+    offset = pagination.get("offset", 0)
+    paged_query = base_query.limit(limit).offset(offset)
+
+    count_query = select(func.count()).select_from(Task).where(
+        Task.workspace_id == workspace_id
+    )
+    if not is_admin:
+        count_query = count_query.where(Task.assigned_to == user_id)
+    count_query = _apply_filters(count_query, filters)
+
+    total_result = await db.execute(count_query)
+    total = total_result.scalar_one() or 0
+
+    result = await db.execute(paged_query)
+    tasks = result.scalars().all()
+    return tasks, total
+
+
+async def update_task(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    task_id: str,
+    user_id: uuid.UUID,
+    is_admin: bool,
+    patch: dict[str, Any],
+) -> Task:
+    result = await db.execute(
+        select(Task).where(Task.id == task_id, Task.workspace_id == workspace_id)
+    )
+    task = result.scalars().first()
+    if not task:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+        )
+
+    if not is_admin:
+        if task.assigned_to != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only assigned members can update task status",
+            )
+        allowed_fields = {
+            "status",
+            "completed_at",
+            "github_repo",
+            "commit_sha",
+            "branch",
+            "code_review_passed",
+            "last_ai_verification_at",
+            "last_ai_verification_by",
+            "verification_history",
+            "ai_verification_context",
+            "ai_reasoning_summary",
+            "ai_full_response",
+        }
+        extra_fields = set(patch.keys()) - allowed_fields
+        if extra_fields:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only assigned members can update task status",
+            )
+
+    now = datetime.now(timezone.utc)
+    if "status" in patch:
+        status_value = patch["status"]
+        if status_value == "completed":
+            if patch.get("completed_at") is None:
+                patch["completed_at"] = now
+        else:
+            if "completed_at" not in patch:
+                patch["completed_at"] = None
+
+    for key, value in patch.items():
+        setattr(task, key, value)
+
+    task.updated_at = now
+    await db.commit()
+    await db.refresh(task)
+    return task
+
+
+async def delete_task(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    task_id: str,
+) -> None:
+    result = await db.execute(
+        select(Task).where(Task.id == task_id, Task.workspace_id == workspace_id)
+    )
+    task = result.scalars().first()
+    if not task:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+        )
+    await db.delete(task)
+    await db.commit()
+
+
+def _build_history_context(verification_history: list[dict]) -> str:
+    if not verification_history:
+        return ""
+    entries: list[str] = []
+    for index, attempt in enumerate(verification_history):
+        timestamp = attempt.get("timestamp") or ""
+        commit_sha = attempt.get("commit_sha") or ""
+        commit_message = attempt.get("commit_message") or ""
+        result = attempt.get("result") or {}
+        issues = result.get("issues") or []
+        issues_text = (
+            f"Issues: {'; '.join(issues)}" if isinstance(issues, list) and issues else ""
+        )
+        entries.append(
+            "\n".join(
+                [
+                    f"Attempt {index + 1} ({timestamp}):",
+                    f"Commit: {commit_sha[:7]} - {commit_message}",
+                    f"Result: {'PASSED' if result.get('passed') else 'FAILED'} "
+                    f"(Confidence: {result.get('confidence')}%)",
+                    f"Feedback: {result.get('feedback')}",
+                    issues_text,
+                ]
+            ).strip()
+        )
+    return "\n\nPrevious verification attempts:\n" + "\n---\n".join(entries)
+
+
+class TaskService:
+    @staticmethod
+    async def verify_code_with_ai(
+        db: AsyncSession,
+        *,
+        user: AuthCredentials,
+        task_id: str | None,
+        workspace_id: str | None,
+        commit_sha: str,
+        repo: str | None,
+        task_description: str | None,
+    ) -> TaskVerifyResponse:
+        task: Task | None = None
+        if task_id:
+            # Avoid leaking task existence across workspaces:
+            # - if the caller provided workspace_id: query by (task_id, workspace_id)
+            # - else: query by (task_id, membership for the current user)
+            stmt = select(Task).where(Task.id == task_id)
+            if workspace_id:
+                stmt = stmt.where(Task.workspace_id == workspace_id)
+            elif not user.is_super_admin:
+                stmt = (
+                    stmt.join(
+                        WorkspaceMember,
+                        WorkspaceMember.workspace_id == Task.workspace_id,
+                    ).where(WorkspaceMember.user_id == user.id)
+                )
+            result = await db.execute(stmt)
+            task = result.scalars().first()
+            if not task or not task.workspace_id:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+                )
+            workspace_id = str(task.workspace_id)
+        elif not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Workspace ID is required",
+            )
+
+        if not user.is_super_admin:
+            membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
+            if not membership:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden"
+                )
+
+        repo = repo or (task.github_repo if task else None)
+        if not repo:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Repository is required",
+            )
+        task_description = task_description or (task.description if task else None)
+        if not task_description:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Task description is required",
+            )
+
+        if task and task.last_ai_verification_at:
+            now = datetime.now(timezone.utc)
+            if now - task.last_ai_verification_at < timedelta(minutes=30):
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many requests",
+                )
+
+        git_service = GitProviderService(db)
+        trusted_extensions = [
+            {"extension_name": ext, "file_limit": TRUSTED_FILE_LIMIT}
+            for ext in TRUSTED_EXTENSIONS
+        ]
+        commit_changes = await git_service.get_commit_files(
+            workspace_id,
+            commit_sha,
+            trusted_extensions,
+        )
+        commit_meta = await git_service.get_commit_meta(workspace_id, repo, commit_sha)
+
+        history_context = _build_history_context(
+            task.verification_history if task else []
+        )
+
+        prompt = (
+            "You are a code reviewer. Verify if the code changes match the task requirements.\n\n"
+            "Task Description:\n"
+            f"{task_description}\n"
+            f"{history_context}\n\n"
+            "Current commit being verified:\n"
+            f"Commit Message: {commit_meta.get('message')}\n\n"
+            "Changed Files:\n"
+            f"{commit_changes}\n\n"
+            "Analyze if the code properly implements the task. Consider:\n"
+            "1. Does the code address the task requirements?\n"
+            "2. Is the implementation complete?\n"
+            "3. IMPORTANT: Consider all previous verification attempts.\n\n"
+            "Respond with JSON:\n"
+            "{\n"
+            '  "passed": true/false,\n'
+            '  "confidence": 0-100,\n'
+            '  "feedback": "short explanation",\n'
+            '  "issues": ["list of the most important issues or empty array"]\n'
+            "}"
+        )
+        system_prompt = (
+            "You are a helpful code reviewer. Always respond with valid JSON. Be concise."
+        )
+
+        client = AIClient(db)
+        parsed_response, raw_response = await client.chat_json(
+            action_key="code_verification",
+            workspace_id=uuid.UUID(workspace_id),
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=10100,
+        )
+
+        if task:
+            now = datetime.now(timezone.utc)
+            verification_history = (
+                list(task.verification_history) if task.verification_history else []
+            )
+            verification_history.append(
+                {
+                    "timestamp": now.isoformat(),
+                    "commit_sha": commit_sha,
+                    "commit_message": commit_meta.get("message"),
+                    "commit_author": commit_meta.get("author"),
+                    "files_changed": commit_meta.get("filesChanged"),
+                    "changes_diff": commit_changes,
+                    "result": parsed_response,
+                }
+            )
+            task.ai_verification_context = prompt
+            task.ai_full_response = raw_response
+            task.verification_history = verification_history
+            task.last_ai_verification_at = now
+            task.last_ai_verification_by = user.id
+            await db.commit()
+
+        return TaskVerifyResponse(
+            passed=bool(parsed_response["passed"]),
+            confidence=float(parsed_response["confidence"]),
+            feedback=str(parsed_response["feedback"]),
+            issues=[str(issue) for issue in parsed_response.get("issues") or []],
+            commitInfo=commit_meta,
+        )

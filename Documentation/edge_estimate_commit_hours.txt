@@ -1,0 +1,26 @@
+https://dev.swifttask.ru/api/v1/edge/estimate-commit-hours
+Этот эндпоинт собирает коммиты пользователей workspace за указанную дату, оценивает затраченное время через AI и создает/обновляет задачи в таблице tasks. Он принимает x-cron-secret для cron-запуска либо JWT для ручного запуска, проверяет принадлежность пользователя к workspace и использует секреты/настройки модели из базы данных. В ответе возвращается статус обработки по каждому пользователю.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "date": "2024-05-20",
+  "userId": "uuid",
+  "force": false
+}
+
+[пример success json output]:
+{
+  "success": true,
+  "date": "2024-05-20",
+  "results": [
+    {
+      "userId": "uuid",
+      "username": "ivan",
+      "status": "success",
+      "hours": 6,
+      "reasoning": "Сделаны изменения в API и UI, затронуто несколько модулей.",
+      "commitsCount": 4
+    }
+  ]
+}

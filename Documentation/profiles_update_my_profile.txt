@@ -1,0 +1,31 @@
+Endpoint: https://dev.swifttask.ru/api/v1/profiles/me (PATCH)
+
+Эта функция обновляет профиль текущего пользователя по переданным полям. Позволяет менять имя, username и настройки профиля.
+
+[input json]
+{
+  "username": "ivan",
+  "full_name": "Ivan Petrov",
+  "salary": 1000,
+  "penalty_percentage": 5,
+  "bonus_percentage": 10,
+  "auto_time_enabled": true,
+  "gitlab_username": "ivan_gitlab"
+}
+
+[success output]
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "username": "ivan",
+  "full_name": "Ivan Petrov",
+  "created_at": "2024-01-01T00:00:00Z",
+  "updated_at": "2024-01-02T00:00:00Z",
+  "salary": 1000,
+  "penalty_percentage": 5,
+  "bonus_percentage": 10,
+  "safety_score": 0,
+  "safety_score_last_updated": "2024-01-01T00:00:00Z",
+  "auto_time_enabled": true,
+  "gitlab_username": "ivan_gitlab"
+}

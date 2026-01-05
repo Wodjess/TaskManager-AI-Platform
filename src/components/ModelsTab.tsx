@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/integrations/api/client";
 import { useToast } from "@/hooks/use-toast";
 import { Save, RefreshCw, Cpu, Coins, AlertTriangle } from "lucide-react";
 import { useWorkspace } from "@/hooks/useWorkspace";
@@ -47,13 +47,15 @@ const CODEX_MODELS = ["gpt-5.1-codex-max"];
 const DEFAULT_ACTIONS = [
   { action_key: "daily_summary", action_name: "Суммаризация дня", default_model: "gpt-5-mini", default_provider: "openai" },
   { action_key: "commits_chat", action_name: "Чат о коммитах", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "task_verification", action_name: "Верификация задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "task_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "commit_hours", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "code_verification", action_name: "Верификация кода задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "continue_verification", action_name: "Продолжение верификации кода", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "task_hours_estimation", action_name: "Оценка задач", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "commit_hours_estimation", action_name: "Оценка часов коммитов", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
   { action_key: "documentation_chat", action_name: "Чат по документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "documentation_update", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
-  { action_key: "documentation_index", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
-  { action_key: "tasks_knowledge", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_query_expansion", action_name: "Расширение запроса документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "documentation_generation", action_name: "Обновление документации", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
+  { action_key: "documentation_embeddings", action_name: "Индексация документации", default_model: "gpt-5-mini", default_provider: "openai" },
+  { action_key: "tasks_knowledge_chat", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
 ];
 
 export const ModelsTab = () => {
@@ -78,13 +80,9 @@ export const ModelsTab = () => {
     if (!currentWorkspaceId) return;
     
     try {
-      const { data, error } = await supabase
-        .from("ai_model_settings")
-        .select("*")
-        .eq("workspace_id", currentWorkspaceId)
-        .order("action_name");
-
-      if (error) throw error;
+      const data = await api.get<ModelSetting[]>(
+        `/ai-model-settings?workspace_id=${currentWorkspaceId}`
+      );
       setModels(data || []);
     } catch (error) {
       console.error("Error fetching models:", error);
@@ -106,15 +104,13 @@ export const ModelsTab = () => {
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
       const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString();
 
-      const { data, error } = await supabase
-        .from("token_usage_logs")
-        .select("action_key, model_name, prompt_tokens, completion_tokens, total_tokens")
-        .eq("workspace_id", currentWorkspaceId)
-        .gte("created_at", firstDay)
-        .lte("created_at", lastDay);
-
-      if (error) throw error;
-
+      const data = await api.get<{
+        action_key: string;
+        model_name: string;
+        prompt_tokens: number;
+        completion_tokens: number;
+        total_tokens: number;
+      }[]>(`/token-usage?workspace_id=${currentWorkspaceId}&from=${firstDay}&to=${lastDay}`);
       const aggregated: Record<string, TokenUsageSummary> = {};
       (data || []).forEach((log) => {
         const key = log.action_key;
@@ -156,9 +152,7 @@ export const ModelsTab = () => {
           : "https://api.openai.com/v1/chat/completions",
       }));
 
-      const { error } = await supabase.from("ai_model_settings").insert(settingsToCreate);
-
-      if (error) throw error;
+      await api.post("/ai-model-settings/bulk", { items: settingsToCreate });
 
       toast({
         title: "Успешно",
@@ -245,9 +239,7 @@ export const ModelsTab = () => {
             : "https://api.openai.com/v1/chat/completions";
       }
 
-      const { error } = await supabase.from("ai_model_settings").update(updateData).eq("id", model.id);
-
-      if (error) throw error;
+      await api.patch(`/ai-model-settings/${model.id}`, updateData);
 
       toast({
         title: "Сохранено",

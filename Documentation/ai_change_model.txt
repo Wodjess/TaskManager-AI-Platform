@@ -1,0 +1,17 @@
+Endpoint: https://dev.swifttask.ru/api/v1/changeModel
+
+Этот эндпоинт позволяет администратору workspace задать или обновить модель и провайдера для action_key. Если запись настроек отсутствует, она создается заново с action_name равным action_key. Требуется заголовок Authorization: Bearer <jwt>.
+
+[пример input json]:
+{
+  "workspace_uuid": "workspace_uuid",
+  "action_key": "key",
+  "model_name": "gpt-5-mini",
+  "api_endpoint": "https://api.openai.com/v1/chat/completions",
+  "provider": "openai"
+}
+
+[пример success json output]:
+{
+  "message": "Model settings updated"
+}
