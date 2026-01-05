@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, _get_cron_secret_value
@@ -16,11 +18,21 @@ from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.workspace import Workspace
 from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
+from app.db.session import SessionLocal
 from app.schemas.edge_update_documentation import (
     EdgeUpdateDocumentationRequest,
     EdgeUpdateDocumentationResponse,
 )
-from app.services.git_providers import GitProviderService
+from app.services.git_providers import GitProviderService, GitProviderConfig
+from app.services.ai_client import AIClient
+from app.api.v1.routers.edge_process_documentation_queue import (
+    _generate_documentation,
+    _write_to_documentation_repo,
+    _update_job_progress,
+    _finalize_completed_jobs,
+)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
@@ -292,12 +304,17 @@ async def run_update_documentation(
         ]
         await db.commit()
 
+        # Запускаем фоновую обработку очереди
+        asyncio.create_task(
+            _process_queue_background(job.id, workspace_uuid)
+        )
+
         return EdgeUpdateDocumentationResponse(
             jobId=str(job.id),
             filesFound=len(queue_items),
             message=(
                 f"Найдено {len(queue_items)} файлов. "
-                "Обработка по очереди каждые 2 минуты."
+                "Обработка запущена автоматически."
             ),
         )
     except Exception as exc:  # noqa: BLE001 - keep parity with edge function
@@ -308,6 +325,113 @@ async def run_update_documentation(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
+
+
+async def _process_queue_background(
+    job_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Background task для обработки очереди документации."""
+    logger.info(f"Starting background queue processing for job {job_id}")
+    
+    processed_count = 0
+    error_count = 0
+    
+    while True:
+        try:
+            async with SessionLocal() as db:
+                # Получить следующий pending элемент для этого job
+                result = await db.execute(
+                    select(DocumentationQueue)
+                    .where(DocumentationQueue.job_id == job_id)
+                    .where(DocumentationQueue.status == "pending")
+                    .order_by(DocumentationQueue.created_at.asc())
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+                queue_item = result.scalars().first()
+                
+                if not queue_item:
+                    # Очередь пуста - финализируем и завершаем
+                    await _finalize_completed_jobs(db)
+                    await db.commit()
+                    logger.info(
+                        f"Queue processing complete for job {job_id}: "
+                        f"{processed_count} processed, {error_count} errors"
+                    )
+                    break
+                
+                # Обновляем статус на processing
+                queue_item.status = "processing"
+                queue_item.started_at = datetime.now(timezone.utc)
+                
+                job = await db.get(DocumentationUpdate, job_id)
+                if job:
+                    job.current_file = queue_item.file_path
+                await db.commit()
+                
+                try:
+                    # Получаем конфиг провайдера
+                    service = GitProviderService(db)
+                    provider = await service.get_provider_config(str(workspace_id))
+                    
+                    # Получаем содержимое файла
+                    file_content = queue_item.file_content
+                    if not file_content:
+                        file_content = await service.get_file_content(
+                            workspace_id=str(workspace_id),
+                            repo=queue_item.repo_name,
+                            file_path=queue_item.file_path,
+                            branch=queue_item.branch_name,
+                        )
+                    
+                    if not file_content:
+                        raise ValueError("Failed to fetch file content")
+                    
+                    # Генерируем документацию через AI
+                    ai_client = AIClient(db)
+                    documentation = await _generate_documentation(
+                        ai_client,
+                        workspace_id,
+                        queue_item.file_path,
+                        queue_item.repo_name,
+                        queue_item.branch_name,
+                        file_content,
+                    )
+                    
+                    # Записываем в Documentation репозиторий
+                    doc_path = (
+                        f"{queue_item.repo_name}/{queue_item.branch_name}/"
+                        f"{queue_item.file_path}.Doc(1).txt"
+                    )
+                    await _write_to_documentation_repo(provider, doc_path, documentation)
+                    
+                    # Успешно обработано
+                    queue_item.status = "success"
+                    queue_item.completed_at = datetime.now(timezone.utc)
+                    queue_item.error_message = None
+                    processed_count += 1
+                    
+                    logger.info(f"Successfully processed: {queue_item.file_path}")
+                    
+                except Exception as exc:
+                    queue_item.status = "error"
+                    queue_item.error_message = str(exc)
+                    queue_item.completed_at = datetime.now(timezone.utc)
+                    error_count += 1
+                    
+                    logger.error(f"Error processing {queue_item.file_path}: {exc}")
+                
+                # Обновляем прогресс job
+                await _update_job_progress(db, job_id)
+                await db.commit()
+                
+        except Exception as exc:
+            logger.error(f"Background queue error: {exc}")
+            error_count += 1
+        
+        # Пауза между файлами (чтобы не перегружать API)
+        await asyncio.sleep(2)
 
 
 @router.post(
