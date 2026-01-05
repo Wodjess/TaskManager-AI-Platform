@@ -1,0 +1,14 @@
+Endpoint: https://dev.swifttask.ru/api/v1/auth/workspaces
+
+Эта функция создаёт новый workspace только для супер-админа и возвращает его идентификатор. Membership и роли участников не создаются автоматически.
+
+[input json]
+{
+  "name": "Acme Workspace",
+  "description": "Main team workspace"
+}
+
+[success output]
+{
+  "workspace_id": "uuid"
+}

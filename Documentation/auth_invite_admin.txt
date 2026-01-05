@@ -1,0 +1,15 @@
+Endpoint: https://dev.swifttask.ru/api/v1/auth/invitations/admin
+
+Эта функция создаёт приглашение админа в выбранный workspace и доступна только супер-админу. Используется для выдачи роли admin по email.
+
+[input json]
+{
+  "email": "admin@mail.ru",
+  "workspace_id": "uuid",
+  "role": "admin"
+}
+
+[success output]
+{
+  "invitation_id": "uuid"
+}

@@ -1,0 +1,14 @@
+Endpoint: https://dev.swifttask.ru/api/v1/workspaces/{workspace_id}/members/invite
+
+Эта функция создаёт приглашение участника в workspace по email и доступна админам. Она повторяет логику приглашения исполнителей в рамках workspace API. workspace_id передаётся в пути.
+
+[input json]
+{
+  "email": "user@mail.ru",
+  "role": "user"
+}
+
+[success output]
+{
+  "invitation_id": "uuid"
+}

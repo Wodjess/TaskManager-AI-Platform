@@ -7,7 +7,7 @@ import TaskCanvas from './TaskCanvas';
 import { useState } from 'react';
 import CommitSelector from './CommitSelector';
 import { TaskVerificationChat } from './TaskVerificationChat';
-import { supabase } from '@/integrations/supabase/client';
+import { api, parseAccessToken } from '@/integrations/api/client';
 
 interface Task {
   id: string;
@@ -117,11 +117,14 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
 
   const handleCommitVerificationSuccess = async () => {
     // Reload task from database to get updated verification_history
-    const { data: updatedTask } = await supabase
-      .from('tasks')
-      .select('*')
-      .eq('id', task.id)
-      .single();
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) {
+      return;
+    }
+    const updatedTask = await api.post<Task>('/tasks/get', {
+      workspace_uuid: workspaceId,
+      task_id: task.id,
+    });
 
     if (updatedTask && onStatusChange) {
       // If verification passed, task status will be 'completed'

@@ -1,0 +1,22 @@
+https://dev.swifttask.ru/api/v1/git-providers/commits
+Этот эндпоинт возвращает коммиты выбранного репозитория и ветки. Внутри выполняется проверка принадлежности пользователя к workspace. Источник GitHub/GitLab выбирается по ключам workspace. Требуется заголовок Authorization: Bearer <jwt>.
+[пример input json]:
+
+{
+  "workspace_uuid": "uuid",
+  "Repo_name": "org/repo1",
+  "Branch_name": "main"
+}
+
+[пример success json output]:
+{
+  "commits": [
+    {
+      "id": "abc123def456",
+      "message": "fix: исправлен баг авторизации",
+      "author_name": "username",
+      "authored_date": "24.12.2025",
+      "web_url": "https://gitlab.example.com/org/repo1/-/commit/abc123"
+    }
+  ]
+}

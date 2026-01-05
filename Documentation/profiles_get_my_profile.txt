@@ -1,0 +1,20 @@
+Endpoint: https://dev.swifttask.ru/api/v1/profiles/me
+
+Эта функция возвращает профиль текущего пользователя по его user_id. Используется для отображения личных данных в кабинете. Метод: GET.
+
+[success output]
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "username": "ivan",
+  "full_name": "Ivan Petrov",
+  "created_at": "2024-01-01T00:00:00Z",
+  "updated_at": "2024-01-01T00:00:00Z",
+  "salary": 0,
+  "penalty_percentage": 0,
+  "bonus_percentage": 0,
+  "safety_score": 0,
+  "safety_score_last_updated": "2024-01-01T00:00:00Z",
+  "auto_time_enabled": false,
+  "gitlab_username": null
+}

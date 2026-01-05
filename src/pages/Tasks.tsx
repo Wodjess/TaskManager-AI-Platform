@@ -3,7 +3,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
@@ -14,6 +13,8 @@ import { CheckCircle2, ChevronDown, Eye } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import TaskDescription from '@/components/TaskDescription';
+import { api } from '@/integrations/api/client';
+import { useWorkspace } from '@/hooks/useWorkspace';
 
 interface Task {
   id: string;
@@ -39,6 +40,7 @@ interface Task {
 const Tasks = () => {
   const { user } = useAuth();
   const { isAdmin } = useUserRole(user);
+  const { currentWorkspaceId } = useWorkspace();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [isCompletedTasksOpen, setIsCompletedTasksOpen] = useState(false);
   const [userProfile, setUserProfile] = useState<{ username: string } | null>(null);
@@ -49,39 +51,42 @@ const Tasks = () => {
       fetchUserProfile();
       fetchUserTasks();
     }
-  }, [user]);
+  }, [user, currentWorkspaceId]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
     
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('username')
-        .eq('user_id', user.id)
-        .single();
-
-      if (error) throw error;
-      setUserProfile(data);
+      const profile = await api.get<{ username: string }>('/profiles/me');
+      setUserProfile(profile);
     } catch (error) {
       console.error('Error fetching user profile:', error);
     }
   };
 
   const fetchUserTasks = async () => {
-    if (!user) return;
+    if (!user || !currentWorkspaceId) return;
     
     try {
-      const { data, error } = await supabase
-        .from('tasks')
-        .select('*')
-        .eq('assigned_to', user.id)
-        .order('priority', { ascending: false })
-        .order('created_at', { ascending: false });
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        filters: {
+          assigned_to: user.id,
+        },
+        sort: {
+          field: 'priority',
+          direction: 'desc',
+        },
+      });
 
-      if (error) throw error;
+      const sorted = [...response.items].sort((a, b) => {
+        if (a.priority === b.priority) {
+          return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+        }
+        return b.priority - a.priority;
+      });
 
-      setTasks(data as Task[]);
+      setTasks(sorted);
     } catch (error) {
       console.error('Error fetching user tasks:', error);
       toast({
@@ -102,6 +107,7 @@ const Tasks = () => {
   };
 
   const handleStatusChange = async (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => {
+    if (!currentWorkspaceId) return;
     try {
       const updateData: any = {
         status: newStatus
@@ -114,12 +120,11 @@ const Tasks = () => {
         updateData.completed_at = null;
       }
 
-      const { error } = await supabase
-        .from('tasks')
-        .update(updateData)
-        .eq('id', taskId);
-
-      if (error) throw error;
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspaceId,
+        task_id: taskId,
+        patch: updateData,
+      });
 
       // Reload all tasks to get fresh verification_history and other fields
       await fetchUserTasks();

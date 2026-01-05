@@ -1,0 +1,23 @@
+https://dev.swifttask.ru/api/v1/edge/get-gitlab-commits
+Этот эндпоинт возвращает список коммитов по репозиторию и ветке для GitLab/GitHub, определяя провайдера по секретам workspace. Требуется заголовок Authorization: Bearer <jwt>, а workspaceId проверяется на членство пользователя. Ответ содержит массив коммитов и тип провайдера.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "repo": "group/repo",
+  "branch": "main",
+  "author": "john"
+}
+
+[пример success json output]:
+{
+  "commits": [
+    {
+      "sha": "abc123",
+      "message": "Fix bug",
+      "author": "John Doe",
+      "date": "2024-01-10T12:34:56.000Z"
+    }
+  ],
+  "provider": "gitlab"
+}

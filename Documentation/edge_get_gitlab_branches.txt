@@ -1,0 +1,17 @@
+https://dev.swifttask.ru/api/v1/edge/get-gitlab-branches
+Этот эндпоинт возвращает список веток выбранного репозитория (GitLab/GitHub) для workspace, определяя провайдера по секретам. Требуется заголовок Authorization: Bearer <jwt>, а workspaceId в теле запроса проверяется на членство пользователя. В ответе возвращаются ветки и тип провайдера.
+[пример input json]:
+
+{
+  "workspaceId": "uuid",
+  "repo": "group/repo"
+}
+
+[пример success json output]:
+{
+  "branches": [
+    {"name": "main", "sha": "abc123"},
+    {"name": "develop", "sha": "def456"}
+  ],
+  "provider": "gitlab"
+}

@@ -1,0 +1,328 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_db, get_current_user, require_super_admin
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
+from app.db.models.app_role import AppRole, parse_app_role, role_to_api
+from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.invitation import Invitation
+from app.db.models.profile import Profile
+from app.db.models.user_role import UserRole
+from app.db.models.workspace import Workspace
+from app.db.models.workspace_member import WorkspaceMember
+from app.schemas.auth import (
+    InvitationCreateRequest,
+    InvitationCheckRequest,
+    InvitationCheckResponse,
+    InvitationEligibilityResponse,
+    LoginRequest,
+    RefreshRequest,
+    RegisterRequest,
+    TokenPair,
+    WorkspaceCreateRequest,
+)
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+ADMIN_ROLES = {AppRole.ADMIN}
+
+
+async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
+    result = await db.execute(
+        select(WorkspaceMember).where(WorkspaceMember.user_id == user_id)
+    )
+    membership = result.scalars().first()
+    return str(membership.workspace_id) if membership else None
+
+
+@router.post("/login", response_model=TokenPair)
+async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    result = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = result.scalars().first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid login")
+    role = await UserRole.fetch_primary_role(db, user.id)
+    workspace_id = await _get_user_workspace_id(db, user.id)
+    access_token = create_access_token(
+        str(user.id),
+        role_to_api(role) or role_to_api(AppRole.USER),
+        workspace_id,
+        is_super_admin=user.is_super_admin,
+    )
+    refresh_token = create_refresh_token(str(user.id))
+    return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/refresh", response_model=TokenPair)
+async def refresh_token(
+    payload: RefreshRequest, db: AsyncSession = Depends(get_db)
+) -> TokenPair:
+    try:
+        token_payload = decode_token(payload.refresh_token)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from exc
+    if token_payload.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type")
+    user_id = token_payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")
+    user = await db.get(AuthCredentials, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
+    role = await UserRole.fetch_primary_role(db, user.id)
+    workspace_id = await _get_user_workspace_id(db, user.id)
+    access_token = create_access_token(
+        str(user.id),
+        role_to_api(role) or role_to_api(AppRole.USER),
+        workspace_id,
+        is_super_admin=user.is_super_admin,
+    )
+    new_refresh_token = create_refresh_token(str(user.id))
+    return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
+
+
+@router.post("/logout")
+async def logout() -> dict:
+    return {"status": "logged_out"}
+
+
+@router.post("/register", response_model=TokenPair)
+async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    invitation = await db.get(Invitation, payload.invitation_id)
+    if not invitation:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    if invitation.used_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation already used")
+    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation expired")
+
+    existing = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == invitation.email)
+    )
+    if existing.scalars().first():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+
+    new_user = AuthCredentials(
+        email=invitation.email,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(new_user)
+    await db.flush()
+
+    profile = Profile(
+        user_id=new_user.id,
+        full_name=payload.full_name,
+        username=payload.username,
+    )
+    db.add(profile)
+
+    user_role = UserRole(
+        user_id=new_user.id,
+        role=invitation.role,
+        workspace_id=invitation.workspace_id,
+    )
+    db.add(user_role)
+
+    member = WorkspaceMember(
+        workspace_id=invitation.workspace_id,
+        user_id=new_user.id,
+        role=invitation.role,
+    )
+    db.add(member)
+
+    invitation.used_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    access_token = create_access_token(
+        str(new_user.id),
+        role_to_api(invitation.role),
+        str(invitation.workspace_id),
+        is_super_admin=new_user.is_super_admin,
+    )
+    refresh_token = create_refresh_token(str(new_user.id))
+    return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/workspaces")
+async def create_workspace(
+    payload: WorkspaceCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> dict:
+    workspace = Workspace(
+        name=payload.name,
+        description=payload.description,
+        created_by=current_user.id,
+    )
+    db.add(workspace)
+    await db.flush()
+
+    # IMPORTANT: Constraint "1 user -> 1 workspace".
+    # super_admin is global and does not need membership in every workspace.
+
+    await db.commit()
+    return {"workspace_id": str(workspace.id)}
+
+
+@router.post("/invitations/admin")
+async def invite_admin(
+    payload: InvitationCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> dict:
+    try:
+        invite_role = parse_app_role(payload.role)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid admin role"
+        ) from exc
+    if invite_role not in ADMIN_ROLES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid admin role")
+    workspace = await db.get(Workspace, payload.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        existing_membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        if existing_membership.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User already belongs to a workspace",
+            )
+
+    invitation = Invitation(
+        email=payload.email,
+        workspace_id=workspace.id,
+        role=invite_role,
+        invited_by=current_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(invitation)
+    await db.commit()
+    return {"invitation_id": str(invitation.id)}
+
+
+@router.post("/invitations/member")
+async def invite_member(
+    payload: InvitationCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> dict:
+    membership = await WorkspaceMember.fetch_member(db, current_user.id, payload.workspace_id)
+    if not membership or membership.role not in ADMIN_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
+    try:
+        invite_role = parse_app_role(payload.role)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role"
+        ) from exc
+    if invite_role != AppRole.USER:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid member role")
+
+    workspace = await db.get(Workspace, payload.workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        existing_membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        if existing_membership.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User already belongs to a workspace",
+            )
+
+    invitation = Invitation(
+        email=payload.email,
+        workspace_id=workspace.id,
+        role=invite_role,
+        invited_by=current_user.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(invitation)
+    await db.commit()
+    return {"invitation_id": str(invitation.id)}
+
+
+@router.post("/invitations/check", response_model=InvitationCheckResponse)
+async def check_invitation(
+    payload: InvitationCheckRequest,
+    db: AsyncSession = Depends(get_db),
+) -> InvitationCheckResponse:
+    result = await db.execute(
+        select(Invitation).where(Invitation.email == payload.email)
+    )
+    invitation = result.scalars().first()
+    if not invitation:
+        return InvitationCheckResponse(invitation_id=None)
+    if invitation.used_at:
+        return InvitationCheckResponse(invitation_id=None)
+    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
+        return InvitationCheckResponse(invitation_id=None)
+    return InvitationCheckResponse(invitation_id=str(invitation.id))
+
+
+@router.post("/invitations/check-user", response_model=InvitationEligibilityResponse)
+async def check_user_can_be_invited(
+    payload: InvitationCheckRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(require_super_admin),
+) -> InvitationEligibilityResponse:
+    existing_invitation = await db.execute(
+        select(Invitation).where(
+            Invitation.email == payload.email,
+            Invitation.used_at.is_(None),
+        )
+    )
+    invitation = existing_invitation.scalars().first()
+    if invitation:
+        workspace = await db.get(Workspace, invitation.workspace_id)
+        return InvitationEligibilityResponse(
+            can_invite=False,
+            reason="already_invited",
+            workspace_name=workspace.name if workspace else None,
+        )
+
+    existing_user = await db.execute(
+        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+    )
+    user = existing_user.scalars().first()
+    if user:
+        membership = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        membership_row = membership.scalars().first()
+        if membership_row:
+            workspace = await db.get(Workspace, membership_row.workspace_id)
+            return InvitationEligibilityResponse(
+                can_invite=False,
+                reason="already_registered",
+                workspace_name=workspace.name if workspace else None,
+            )
+
+    return InvitationEligibilityResponse(can_invite=True)

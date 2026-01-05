@@ -1,0 +1,16 @@
+Endpoint: https://dev.swifttask.ru/api/v1/auth/login
+
+Эта функция выполняет вход по email и паролю, проверяя хэш в базе данных. При успешной проверке возвращает пару access/refresh токенов для дальнейшей авторизации.
+
+[input json]
+{
+  "email": "test@mail.ru",
+  "password": "valid_password"
+}
+
+[success output]
+{
+  "access_token": "eyJ...",
+  "refresh_token": "eyJ...",
+  "token_type": "bearer"
+}

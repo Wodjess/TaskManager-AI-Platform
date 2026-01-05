@@ -1,0 +1,29 @@
+Endpoint: https://dev.swifttask.ru/api/v1/tasks/create
+
+Создает новую задачу в рамках workspace. Перед выполнением проверяется, что пользователь является участником workspace и имеет роль администратора. Если роль не admin, возвращается 403. Требуется заголовок Authorization: Bearer <jwt>.
+
+[input json]
+{
+  "workspace_uuid": "uuid",
+  "title": "Подготовить отчет",
+  "description": "Собрать метрики за неделю",
+  "assigned_to": "uuid",
+  "priority": 5,
+  "deadline": "2024-01-10T12:00:00Z"
+}
+
+[success output]
+{
+  "id": "uuid",
+  "title": "Подготовить отчет",
+  "description": "Собрать метрики за неделю",
+  "assigned_to": "uuid",
+  "assigned_by": "uuid",
+  "status": "pending",
+  "priority": 5,
+  "deadline": "2024-01-10T12:00:00Z",
+  "created_at": "2024-01-01T00:00:00Z",
+  "updated_at": "2024-01-01T00:00:00Z",
+  "completed_at": null,
+  "workspace_id": "uuid"
+}

@@ -1,0 +1,26 @@
+https://dev.swifttask.ru/api/v1/edge/auto-time-scheduler
+Этот эндпоинт предназначен для cron-запуска авто‑подсчета времени: он обходит все активные workspaces, проверяет наличие git‑секретов и запускает estimate-commit-hours на текущую дату. Доступ разрешен только по заголовку x-cron-secret, а в ответе возвращается сводка по обработанным workspace. Можно ограничить запуск конкретным workspace через заголовок x-workspace-id. Эндпоинт не вызывает HTTP сам на себя и использует внутреннюю сервис‑логику.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{
+  "message": "Auto Time Scheduler completed",
+  "date": "2024-05-20",
+  "total_workspaces": 2,
+  "processed_workspaces": 1,
+  "results": [
+    {
+      "workspace_id": "uuid",
+      "workspace_name": "Acme",
+      "status": "success"
+    },
+    {
+      "workspace_id": "uuid",
+      "workspace_name": "Beta",
+      "status": "skipped",
+      "error": "No Git provider configured"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+https://dev.swifttask.ru/api/v1/edge/index-documentation
+Индексирует все .txt файлы из каталога Documentation, разбивает большие тексты на чанки и сохраняет эмбеддинги в documentation_embeddings для указанного workspace. Доступ разрешён через заголовок x-cron-secret или Authorization: Bearer <jwt>, при этом проверяется membership пользователя в workspace. workspace_id передаётся через заголовок x-workspace-id (в теле запроса параметров нет).
+Записи обновляются по уникальному ключу (file_path, workspace_id), чтобы повторная индексация перезаписывала существующий чанк.
+
+[пример headers]:
+Authorization: Bearer <jwt>
+x-workspace-id: uuid
+
+[пример success json output]:
+{
+  "success": true,
+  "summary": {
+    "repo": "Documentation",
+    "branch": "main",
+    "total_files": 12,
+    "total_chunks": 18,
+    "indexed": 10,
+    "updated": 2,
+    "skipped": 0,
+    "deleted": 0,
+    "errors": 0
+  }
+}

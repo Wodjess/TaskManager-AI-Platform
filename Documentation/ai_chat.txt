@@ -1,0 +1,29 @@
+Endpoint: https://dev.swifttask.ru/api/v1/chat
+
+Этот эндпоинт отправляет сообщения в выбранную LLM для указанной задачи и workspace. Он автоматически подбирает модель и провайдера по настройкам, подтягивает секреты и возвращает ответ модели.
+
+[пример input json]:
+{
+  "task": "action_key",
+  "MaxTokens": 500,
+  "workspace_uuid": "uuid",
+  "Messages": [
+    {
+      "role": "system",
+      "content": "Ты помощник для анализа кода..."
+    },
+    {
+      "role": "assistant",
+      "content": "Привет! Я готов помочь с анализом."
+    },
+    {
+      "role": "user",
+      "content": "Проверь мой коммит abc123"
+    }
+  ]
+}
+
+[пример success json output]:
+{
+  "answer": "Да, я действительно LLM модель которая может это сделать"
+}

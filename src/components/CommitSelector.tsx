@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { supabase } from '@/integrations/supabase/client';
+import { api, parseAccessToken } from '@/integrations/api/client';
 import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -85,11 +85,7 @@ const CommitSelector = ({
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
     try {
-      const { data, error } = await supabase.functions.invoke('get-gitlab-repos', {
-        body: {}
-      });
-
-      if (error) throw error;
+      const data = await api.post<{ repos: { full_name: string }[]; error?: string }>('/edge/get-gitlab-repos', {});
       if (data.error) throw new Error(data.error);
 
       const repoNames = data.repos.map((r: any) => r.full_name);
@@ -120,14 +116,10 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching branches for repo:', repo);
-      const { data, error } = await supabase.functions.invoke('get-gitlab-branches', {
-        body: { repo: repo }
-      });
-
-      if (error) {
-        console.error('Supabase function error:', error);
-        throw error;
-      }
+      const data = await api.post<{ branches: { name: string }[]; error?: string }>(
+        '/edge/get-gitlab-branches',
+        { repo }
+      );
 
       if (data.error) {
         console.error('GitLab API error:', data.error);
@@ -166,11 +158,10 @@ const CommitSelector = ({
 
     try {
       console.log('Fetching commits for:', repo, 'branch:', branch, 'author:', username);
-      const { data, error } = await supabase.functions.invoke('get-gitlab-commits', {
-        body: { repo: repo, branch, author: username }
-      });
-
-      if (error) throw error;
+      const data = await api.post<{ commits?: Commit[]; error?: string }>(
+        '/edge/get-gitlab-commits',
+        { repo, branch, author: username }
+      );
 
       if (data.error) {
         throw new Error(data.error);
@@ -187,14 +178,20 @@ const CommitSelector = ({
   const pollVerificationStatus = async (jobId: string) => {
     const maxAttempts = 180;
     let attempts = 0;
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось определить workspace для обновления задачи",
+      });
+      setIsVerifying(false);
+      return;
+    }
 
     const poll = async (): Promise<void> => {
       try {
-        const { data, error } = await supabase.functions.invoke('check-verification', {
-          body: { jobId }
-        });
-
-        if (error) throw error;
+        const data = await api.post<any>('/edge/check-verification', { jobId });
 
         console.log('Polling status:', data.status);
 
@@ -203,9 +200,10 @@ const CommitSelector = ({
           setIsVerifying(false);
 
           if (data.result.passed) {
-            const { error: updateError } = await supabase
-              .from('tasks')
-              .update({
+            await api.post('/tasks/update', {
+              workspace_uuid: workspaceId,
+              task_id: taskId,
+              patch: {
                 github_repo: repo,
                 commit_sha: selectedCommit,
                 branch: branch,
@@ -213,11 +211,9 @@ const CommitSelector = ({
                 status: 'completed',
                 completed_at: new Date().toISOString(),
                 last_ai_verification_at: new Date().toISOString(),
-                last_ai_verification_by: currentUserId
-              })
-              .eq('id', taskId);
-
-            if (updateError) throw updateError;
+                last_ai_verification_by: currentUserId,
+              },
+            });
 
             toast({
               title: "✅ Проверка пройдена!",
@@ -230,15 +226,14 @@ const CommitSelector = ({
               setShowVerificationDialog(false);
             }, 2000);
           } else {
-            const { error: updateError } = await supabase
-              .from('tasks')
-              .update({
+            await api.post('/tasks/update', {
+              workspace_uuid: workspaceId,
+              task_id: taskId,
+              patch: {
                 last_ai_verification_at: new Date().toISOString(),
-                last_ai_verification_by: currentUserId
-              })
-              .eq('id', taskId);
-
-            if (updateError) throw updateError;
+                last_ai_verification_by: currentUserId,
+              },
+            });
             onSuccess();
           }
           return;
@@ -304,16 +299,12 @@ const CommitSelector = ({
 
     try {
       console.log('Starting verification job...');
-      const { data, error } = await supabase.functions.invoke('start-verification', {
-        body: {
-          repo: repo,
-          commitSha: selectedCommit,
-          taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
-          taskId: taskId
-        }
+      const data = await api.post<{ jobId?: string; error?: string }>('/edge/start-verification', {
+        repo,
+        commitSha: selectedCommit,
+        taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
+        taskId,
       });
-
-      if (error) throw error;
 
       if (data.error) {
         throw new Error(data.error);
@@ -325,7 +316,9 @@ const CommitSelector = ({
         description: "Ожидайте результатов..."
       });
 
-      pollVerificationStatus(data.jobId);
+      if (data.jobId) {
+        pollVerificationStatus(data.jobId);
+      }
     } catch (error) {
       console.error('Error starting verification:', error);
       setIsVerifying(false);

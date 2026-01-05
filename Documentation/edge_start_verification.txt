@@ -1,0 +1,18 @@
+https://dev.swifttask.ru/api/v1/edge/start-verification
+Этот эндпоинт создаёт verification job для проверки коммита по описанию задачи и запускает фоновую AI‑проверку кода. Он валидирует access‑токен, проверяет membership пользователя в workspace и сохраняет результат в таблицу verification_jobs и историю задачи.
+[пример input json]:
+
+{
+  "repo": "org/repository",
+  "commitSha": "abc123def456",
+  "taskDescription": "Добавить проверку прав доступа к endpoint X",
+  "taskId": "uuid",
+  "workspaceId": "uuid"
+}
+
+[пример success json output]:
+{
+  "jobId": "uuid",
+  "status": "pending",
+  "message": "Verification started in background"
+}

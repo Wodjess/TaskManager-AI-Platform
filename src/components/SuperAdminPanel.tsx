@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Building2, Users, Key, Mail, Trash2, Edit, Shield, Settings, Loader2 } from 'lucide-react';
 
@@ -82,7 +82,7 @@ const SuperAdminPanel = () => {
   const [newWorkspaceDescription, setNewWorkspaceDescription] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteWorkspaceId, setInviteWorkspaceId] = useState('');
-  const [inviteRole, setInviteRole] = useState<'workspace_admin' | 'workspace_user'>('workspace_admin');
+  const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('admin');
   const [newSecretKey, setNewSecretKey] = useState('');
   const [newSecretValue, setNewSecretValue] = useState('');
 
@@ -102,25 +102,8 @@ const SuperAdminPanel = () => {
 
   const fetchWorkspaces = async () => {
     try {
-      const { data, error } = await supabase
-        .from('workspaces')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      // Get member counts
-      const workspacesWithCounts = await Promise.all(
-        (data || []).map(async (ws) => {
-          const { count } = await supabase
-            .from('workspace_members')
-            .select('*', { count: 'exact', head: true })
-            .eq('workspace_id', ws.id);
-          return { ...ws, member_count: count || 0 };
-        })
-      );
-
-      setWorkspaces(workspacesWithCounts);
+      const data = await api.get<Workspace[]>('/admin/workspaces');
+      setWorkspaces(data || []);
     } catch (error) {
       console.error('Error fetching workspaces:', error);
       toast({
@@ -133,19 +116,10 @@ const SuperAdminPanel = () => {
 
   const fetchWorkspaceMembers = async (workspaceId: string) => {
     try {
-      const { data: members, error } = await supabase
-        .from('workspace_members')
-        .select('id, user_id, role, created_at')
-        .eq('workspace_id', workspaceId);
-
-      if (error) throw error;
-
-      // Fetch profiles for members
-      const userIds = members?.map(m => m.user_id) || [];
-      const { data: profiles } = await supabase
-        .from('profiles')
-        .select('user_id, username, full_name')
-        .in('user_id', userIds);
+      const members = await api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`);
+      const profiles = await api.get<{ user_id: string; username?: string; full_name?: string }[]>(
+        `/profiles/workspace/${workspaceId}`
+      );
 
       const membersWithProfiles = members?.map(member => ({
         ...member,
@@ -160,12 +134,9 @@ const SuperAdminPanel = () => {
 
   const fetchWorkspaceSecrets = async (workspaceId: string) => {
     try {
-      const { data, error } = await supabase
-        .from('workspace_secrets')
-        .select('id, workspace_id, secret_key, created_at')
-        .eq('workspace_id', workspaceId);
-
-      if (error) throw error;
+      const data = await api.get<WorkspaceSecret[]>(
+        `/workspace-secrets?workspace_id=${workspaceId}`
+      );
       setWorkspaceSecrets(data || []);
     } catch (error) {
       console.error('Error fetching workspace secrets:', error);
@@ -174,34 +145,8 @@ const SuperAdminPanel = () => {
 
   const fetchInvitations = async () => {
     try {
-      const { data, error } = await supabase
-        .from('invitations')
-        .select(`
-          id,
-          email,
-          workspace_id,
-          role,
-          created_at,
-          expires_at,
-          used_at
-        `)
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      // Fetch workspace names
-      const workspaceIds = [...new Set(data?.map(i => i.workspace_id) || [])];
-      const { data: workspacesData } = await supabase
-        .from('workspaces')
-        .select('id, name')
-        .in('id', workspaceIds);
-
-      const invitationsWithWorkspace = data?.map(inv => ({
-        ...inv,
-        workspace: workspacesData?.find(w => w.id === inv.workspace_id),
-      })) || [];
-
-      setInvitations(invitationsWithWorkspace);
+      const data = await api.get<Invitation[]>('/admin/invitations');
+      setInvitations(data || []);
     } catch (error) {
       console.error('Error fetching invitations:', error);
     }
@@ -212,18 +157,10 @@ const SuperAdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
-
-      const { error } = await supabase
-        .from('workspaces')
-        .insert({
-          name: newWorkspaceName.trim(),
-          description: newWorkspaceDescription.trim() || null,
-          created_by: user.id,
-        });
-
-      if (error) throw error;
+      await api.post('/auth/workspaces', {
+        name: newWorkspaceName.trim(),
+        description: newWorkspaceDescription.trim() || null,
+      });
 
       toast({
         title: "Workspace создан",
@@ -251,19 +188,11 @@ const SuperAdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not authenticated');
-
       // Check if user can be invited (not already invited or registered anywhere)
-      const { data: checkResult, error: checkError } = await supabase
-        .rpc('check_user_can_be_invited', { check_email: inviteEmail.toLowerCase().trim() });
-
-      if (checkError) {
-        console.error('Error checking invitation:', checkError);
-        throw checkError;
-      }
-
-      const result = checkResult as { can_invite: boolean; reason?: string; workspace_name?: string } | null;
+      const result = await api.post<{ can_invite: boolean; reason?: string; workspace_name?: string }>(
+        '/auth/invitations/check-user',
+        { email: inviteEmail.toLowerCase().trim() }
+      );
       
       if (result && !result.can_invite) {
         const message = result.reason === 'already_invited'
@@ -278,18 +207,13 @@ const SuperAdminPanel = () => {
         return;
       }
 
-      const { error } = await supabase
-        .from('invitations')
-        .insert({
-          email: inviteEmail.toLowerCase().trim(),
-          workspace_id: inviteWorkspaceId,
-          role: inviteRole,
-          invited_by: user.id,
-        });
+      await api.post('/auth/invitations/admin', {
+        email: inviteEmail.toLowerCase().trim(),
+        workspace_id: inviteWorkspaceId,
+        role: inviteRole,
+      });
 
-      if (error) throw error;
-
-      const roleLabel = inviteRole === 'workspace_admin' ? 'администратора' : 'исполнителя';
+      const roleLabel = inviteRole === 'admin' ? 'администратора' : 'исполнителя';
       toast({
         title: "Приглашение отправлено",
         description: `Приглашение для ${inviteEmail} (${roleLabel}) создано`,
@@ -297,7 +221,7 @@ const SuperAdminPanel = () => {
 
       setInviteEmail('');
       setInviteWorkspaceId('');
-      setInviteRole('workspace_admin');
+      setInviteRole('admin');
       setIsInviteAdminOpen(false);
       fetchInvitations();
     } catch (error) {
@@ -317,17 +241,15 @@ const SuperAdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { error } = await supabase
-        .from('workspace_secrets')
-        .upsert({
-          workspace_id: selectedWorkspace.id,
-          secret_key: newSecretKey.trim(),
-          secret_value: newSecretValue.trim(),
-        }, {
-          onConflict: 'workspace_id,secret_key',
-        });
-
-      if (error) throw error;
+      await api.post('/workspace-secrets/upsert', {
+        workspace_id: selectedWorkspace.id,
+        secrets: [
+          {
+            secret_key: newSecretKey.trim(),
+            value: newSecretValue.trim(),
+          },
+        ],
+      });
 
       toast({
         title: "Секрет добавлен",
@@ -351,12 +273,7 @@ const SuperAdminPanel = () => {
 
   const handleDeleteSecret = async (secretId: string) => {
     try {
-      const { error } = await supabase
-        .from('workspace_secrets')
-        .delete()
-        .eq('id', secretId);
-
-      if (error) throw error;
+      await api.delete(`/workspace-secrets/${secretId}`);
 
       toast({
         title: "Секрет удален",
@@ -377,12 +294,7 @@ const SuperAdminPanel = () => {
 
   const handleDeleteInvitation = async (invitationId: string) => {
     try {
-      const { error } = await supabase
-        .from('invitations')
-        .delete()
-        .eq('id', invitationId);
-
-      if (error) throw error;
+      await api.delete(`/admin/invitations/${invitationId}`);
 
       toast({
         title: "Приглашение удалено",
@@ -404,16 +316,7 @@ const SuperAdminPanel = () => {
     setIsDeleting(true);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Not authenticated');
-
-      const response = await supabase.functions.invoke('delete-user', {
-        body: { userId: deleteUserDialog.userId },
-      });
-
-      if (response.error) {
-        throw new Error(response.error.message || 'Failed to delete user');
-      }
+      await api.post('/edge/delete-user', { userId: deleteUserDialog.userId });
 
       toast({
         title: "Пользователь удален",
@@ -447,37 +350,7 @@ const SuperAdminPanel = () => {
     const workspaceName = deleteWorkspaceDialog.workspace.name;
 
     try {
-      // Delete all related data in order (respecting foreign keys)
-      // 1. Delete invitations
-      await supabase.from('invitations').delete().eq('workspace_id', workspaceId);
-      // 2. Delete token_usage_logs
-      await supabase.from('token_usage_logs').delete().eq('workspace_id', workspaceId);
-      // 3. Delete documentation_queue
-      await supabase.from('documentation_queue').delete().eq('workspace_id', workspaceId);
-      // 4. Delete documentation_updates
-      await supabase.from('documentation_updates').delete().eq('workspace_id', workspaceId);
-      // 5. Delete documentation_embeddings
-      await supabase.from('documentation_embeddings').delete().eq('workspace_id', workspaceId);
-      // 6. Delete daily_summaries
-      await supabase.from('daily_summaries').delete().eq('workspace_id', workspaceId);
-      // 7. Delete tasks (and verification_jobs will be handled by foreign key cascade)
-      await supabase.from('tasks').delete().eq('workspace_id', workspaceId);
-      // 8. Delete ai_model_settings
-      await supabase.from('ai_model_settings').delete().eq('workspace_id', workspaceId);
-      // 9. Delete ai_writer_settings
-      await supabase.from('ai_writer_settings').delete().eq('workspace_id', workspaceId);
-      // 10. Delete kpi_settings
-      await supabase.from('kpi_settings').delete().eq('workspace_id', workspaceId);
-      // 11. Delete workspace_secrets
-      await supabase.from('workspace_secrets').delete().eq('workspace_id', workspaceId);
-      // 12. Delete workspace_members
-      await supabase.from('workspace_members').delete().eq('workspace_id', workspaceId);
-      // 13. Delete user_roles bound to this workspace (prevents FK violation)
-      await supabase.from('user_roles').delete().eq('workspace_id', workspaceId);
-      // 14. Finally delete the workspace itself
-      const { error } = await supabase.from('workspaces').delete().eq('id', workspaceId);
-
-      if (error) throw error;
+      await api.delete(`/admin/workspaces/${workspaceId}`);
 
       toast({
         title: "Workspace удален",
@@ -501,9 +374,9 @@ const SuperAdminPanel = () => {
 
   const getRoleBadgeVariant = (role: string) => {
     switch (role) {
-      case 'workspace_admin':
+      case 'admin':
         return 'default';
-      case 'workspace_user':
+      case 'user':
         return 'secondary';
       default:
         return 'outline';
@@ -512,14 +385,10 @@ const SuperAdminPanel = () => {
 
   const getRoleLabel = (role: string) => {
     switch (role) {
-      case 'workspace_admin':
-        return 'Администратор';
-      case 'workspace_user':
-        return 'Исполнитель';
       case 'admin':
-        return 'Админ (legacy)';
+        return 'Администратор';
       case 'user':
-        return 'Пользователь (legacy)';
+        return 'Исполнитель';
       default:
         return role;
     }
@@ -866,7 +735,7 @@ const SuperAdminPanel = () => {
                 <DialogHeader>
                   <DialogTitle>Пригласить пользователя</DialogTitle>
                   <DialogDescription>
-                    {inviteRole === 'workspace_admin' 
+                    {inviteRole === 'admin' 
                       ? 'Администратор workspace сможет создавать задачи и приглашать исполнителей'
                       : 'Исполнитель сможет выполнять назначенные задачи'}
                   </DialogDescription>
@@ -899,13 +768,13 @@ const SuperAdminPanel = () => {
                   </div>
                   <div className="space-y-2">
                     <Label>Роль</Label>
-                    <Select value={inviteRole} onValueChange={(value: 'workspace_admin' | 'workspace_user') => setInviteRole(value)}>
+                    <Select value={inviteRole} onValueChange={(value: 'admin' | 'user') => setInviteRole(value)}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="workspace_admin">Администратор</SelectItem>
-                        <SelectItem value="workspace_user">Исполнитель</SelectItem>
+                        <SelectItem value="admin">Администратор</SelectItem>
+                        <SelectItem value="user">Исполнитель</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

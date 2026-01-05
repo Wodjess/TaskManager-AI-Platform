@@ -1,0 +1,13 @@
+https://dev.swifttask.ru/api/v1/edge/increment-safety-scores
+Этот эндпоинт запускается cron-заданием и выполняет SQL функцию public.increment_monthly_safety_scores() для обновления safety_score у профилей. Доступ разрешен только по заголовку x-cron-secret, а в ответе возвращается success=true и данные о выполнении.
+[пример input json]:
+
+{}
+
+[пример success json output]:
+{
+  "success": true,
+  "data": {
+    "message": "Safety scores incremented successfully"
+  }
+}

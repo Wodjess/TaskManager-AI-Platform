@@ -1,0 +1,14 @@
+Endpoint: https://dev.swifttask.ru/api/v1/tasks/delete
+
+Удаляет задачу по id. Перед выполнением проверяется, что пользователь состоит в workspace и имеет роль администратора. Если роль не admin/owner, возвращается 403.
+
+[input json]
+{
+  "workspace_uuid": "uuid",
+  "task_id": "uuid"
+}
+
+[success output]
+{
+  "status": "deleted"
+}

@@ -5,7 +5,7 @@ import UserLayout from '@/components/UserLayout';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useWorkspace } from '@/hooks/useWorkspace';
@@ -52,14 +52,8 @@ const TasksKnowledge = () => {
     if (!currentWorkspaceId) return;
     
     try {
-      const { count, error } = await supabase
-        .from('documentation_embeddings')
-        .select('*', { count: 'exact', head: true })
-        .eq('workspace_id', currentWorkspaceId);
-      
-      if (!error) {
-        setDocsCount(count);
-      }
+      const response = await api.get<{ count: number }>(`/documentation/embeddings/count?workspace_id=${currentWorkspaceId}`);
+      setDocsCount(response.count);
     } catch (error) {
       console.error('Error fetching docs count:', error);
     }
@@ -68,9 +62,9 @@ const TasksKnowledge = () => {
   const handleIndexDocumentation = async () => {
     setIndexingLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('index-documentation');
-      
-      if (error) throw error;
+      const data = await api.post<{ summary: { total: number; indexed: number; updated: number; deleted: number } }>(
+        '/edge/index-documentation'
+      );
 
       toast({
         title: "Индексация завершена",
@@ -106,19 +100,15 @@ const TasksKnowledge = () => {
     setChatLoading(true);
     try {
       const {
-        data,
-        error
-      } = await supabase.functions.invoke('documentation-chat', {
-        body: {
-          question: chatInput,
-          chatHistory: chatMessages,
-          workspaceId: currentWorkspaceId
-        }
+        answer
+      } = await api.post<{ answer: string }>('/edge/documentation-chat', {
+        question: chatInput,
+        chatHistory: chatMessages,
+        workspaceId: currentWorkspaceId,
       });
-      if (error) throw error;
       const assistantMessage: ChatMessage = {
         role: 'assistant',
-        content: data.answer
+        content: answer
       };
       setChatMessages(prev => [...prev, assistantMessage]);
     } catch (error) {

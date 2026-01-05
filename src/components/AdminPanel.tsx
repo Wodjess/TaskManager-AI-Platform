@@ -12,7 +12,7 @@ import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { supabase } from '@/integrations/supabase/client';
+import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Users, CheckCircle2, Clock, Play, UserCog, Shield, Edit, CalendarIcon, Filter, ArrowUpDown, ChevronDown, Trash2, Key, RotateCcw, FileText, PenTool, Timer, Cpu, UserPlus, Mail } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -31,7 +31,7 @@ interface User {
   username: string;
   full_name: string;
   email: string;
-  role: 'admin' | 'user' | 'workspace_admin' | 'workspace_user';
+  role: 'admin' | 'user';
 }
 
 interface Task {
@@ -102,23 +102,10 @@ const AdminPanel = () => {
   // Fetch current user's workspace first
   const fetchCurrentWorkspace = async () => {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return null;
-
-      // Get user's workspace membership
-      const { data: membership, error } = await supabase
-        .from('workspace_members')
-        .select('workspace_id, workspaces(id, name)')
-        .eq('user_id', user.id)
-        .limit(1)
-        .maybeSingle();
-
-      if (error) throw error;
-
-      if (membership && membership.workspaces) {
-        const workspace = membership.workspaces as unknown as Workspace;
-        setCurrentWorkspace(workspace);
-        return workspace.id;
+      const workspaces = await api.get<Workspace[]>('/workspaces');
+      if (workspaces.length > 0) {
+        setCurrentWorkspace(workspaces[0]);
+        return workspaces[0].id;
       }
       return null;
     } catch (error) {
@@ -148,28 +135,18 @@ const AdminPanel = () => {
     if (!wsId) return;
     
     try {
-      // Get workspace members
-      const { data: members, error: membersError } = await supabase
-        .from('workspace_members')
-        .select('user_id, role')
-        .eq('workspace_id', wsId);
-
-      if (membersError) throw membersError;
+      const members = await api.get<{ user_id: string; role: string }[]>(
+        `/workspaces/${wsId}/members`
+      );
 
       if (!members || members.length === 0) {
         setUsers([]);
         return;
       }
 
-      const userIds = members.map(m => m.user_id);
-
-      // Get profiles for workspace members
-      const { data: profiles, error: profilesError } = await supabase
-        .from('profiles')
-        .select('user_id, username, full_name')
-        .in('user_id', userIds);
-
-      if (profilesError) throw profilesError;
+      const profiles = await api.get<{ user_id: string; username?: string; full_name?: string }[]>(
+        `/profiles/workspace/${wsId}`
+      );
 
       // Combine data
       const usersData = members.map((member) => {
@@ -179,7 +156,7 @@ const AdminPanel = () => {
           username: profile?.username || 'Unknown',
           full_name: profile?.full_name || 'Unknown',
           email: 'Hidden',
-          role: member.role as 'admin' | 'user' | 'workspace_admin' | 'workspace_user',
+          role: member.role as 'admin' | 'user',
         };
       });
 
@@ -194,21 +171,19 @@ const AdminPanel = () => {
     }
   };
 
-  const handleRoleChange = async (userId: string, newRole: 'workspace_admin' | 'workspace_user') => {
+  const handleRoleChange = async (userId: string, newRole: 'admin' | 'user') => {
     if (!currentWorkspace) return;
     
     try {
-      const { error } = await supabase
-        .from('workspace_members')
-        .update({ role: newRole })
-        .eq('user_id', userId)
-        .eq('workspace_id', currentWorkspace.id);
-
-      if (error) throw error;
+      await api.patch(`/workspaces/${currentWorkspace.id}/members/${userId}`, {
+        role: newRole,
+      });
 
       toast({
         title: "Роль изменена",
-        description: `Роль пользователя успешно изменена на ${newRole === 'workspace_admin' ? 'администратора' : 'пользователя'}`,
+        description: `Роль пользователя успешно изменена на ${
+          newRole === 'admin' ? 'администратора' : 'пользователя'
+        }`,
       });
 
       fetchUsers(); // Refresh users list
@@ -228,27 +203,11 @@ const AdminPanel = () => {
     setIsLoading(true);
     try {
       console.log('Attempting to delete user:', deleteDialogUser.id);
-      
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Не авторизован');
 
-      console.log('Session found, calling delete-user function');
-      
-      const { data, error } = await supabase.functions.invoke('delete-user', {
-        body: { userId: deleteDialogUser.id },
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
+      const data = await api.post('/edge/delete-user', {
+        userId: deleteDialogUser.id,
+        workspaceId: currentWorkspace?.id,
       });
-
-      console.log('Function response:', { data, error });
-
-      if (error) {
-        console.error('Function returned error:', error);
-        // Show the actual response data to debug
-        console.log('Response data:', data);
-        throw error;
-      }
 
       console.log('Function success, response data:', data);
 
@@ -278,27 +237,11 @@ const AdminPanel = () => {
     setIsLoading(true);
     try {
       console.log('Attempting to change password for user:', passwordDialogUser.id);
-      
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('Не авторизован');
 
-      console.log('Session found, calling change-user-password function');
-      
-      const { data, error } = await supabase.functions.invoke('change-user-password', {
-        body: { userId: passwordDialogUser.id, newPassword },
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
+      const data = await api.post('/edge/change-user-password', {
+        userId: passwordDialogUser.id,
+        newPassword,
       });
-
-      console.log('Function response:', { data, error });
-
-      if (error) {
-        console.error('Function returned error:', error);
-        // Show the actual response data to debug
-        console.log('Response data:', data);
-        throw error;
-      }
 
       console.log('Function success, response data:', data);
 
@@ -333,23 +276,7 @@ const AdminPanel = () => {
     
     setIsLoading(true);
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ username: newUsername.trim() })
-        .eq('user_id', editUsernameDialogUser.id);
-
-      if (error) {
-        // Проверяем ошибку уникальности
-        if (error.code === '23505' || error.message?.includes('unique') || error.message?.includes('duplicate')) {
-          toast({
-            variant: "destructive",
-            title: "Ошибка",
-            description: "Этот ник уже занят",
-          });
-          return;
-        }
-        throw error;
-      }
+      await api.patch(`/profiles/${editUsernameDialogUser.id}`, { username: newUsername.trim() });
 
       toast({
         title: "Никнейм изменен",
@@ -361,6 +288,15 @@ const AdminPanel = () => {
       await fetchUsers(); // Обновляем список пользователей
     } catch (error) {
       console.error('Error changing username:', error);
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('unique') || message.includes('duplicate')) {
+        toast({
+          variant: "destructive",
+          title: "Ошибка",
+          description: "Этот ник уже занят",
+        });
+        return;
+      }
       toast({
         variant: "destructive",
         title: "Ошибка",
@@ -377,34 +313,25 @@ const AdminPanel = () => {
     
     try {
       // Get tasks for this workspace
-      const { data: tasksData, error: tasksError } = await supabase
-        .from('tasks')
-        .select(`
-          id,
-          title,
-          description,
-          status,
-          priority,
-          deadline,
-          created_at,
-          assigned_to,
-          canvas_nodes,
-          canvas_edges,
-          workspace_id
-        `)
-        .eq('workspace_id', wsId)
-        .order('priority', { ascending: false })
-        .order('created_at', { ascending: false });
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: wsId,
+        sort: {
+          field: 'priority',
+          direction: 'desc',
+        },
+        pagination: {
+          limit: 200,
+          offset: 0,
+        },
+      });
 
-      if (tasksError) throw tasksError;
-
-      if (!tasksData || tasksData.length === 0) {
+      if (!response.items || response.items.length === 0) {
         setTasks([]);
         return;
       }
 
       // Get unique assigned user IDs
-      const assignedUserIds = [...new Set(tasksData
+      const assignedUserIds = [...new Set(response.items
         .map(task => task.assigned_to)
         .filter(Boolean))] as string[];
 
@@ -412,14 +339,10 @@ const AdminPanel = () => {
       const profilesMap: Record<string, { username: string; full_name: string }> = {};
       
       if (assignedUserIds.length > 0) {
-        const { data: profiles, error: profilesError } = await supabase
-          .from('profiles')
-          .select('user_id, username, full_name')
-          .in('user_id', assignedUserIds);
-
-        if (profilesError) throw profilesError;
-
-        profiles?.forEach(profile => {
+        const profiles = await api.get<{ user_id: string; username?: string; full_name?: string }[]>(
+          `/profiles/workspace/${wsId}`
+        );
+        profiles.forEach(profile => {
           profilesMap[profile.user_id] = {
             username: profile.username || 'Unknown',
             full_name: profile.full_name || 'Unknown',
@@ -428,7 +351,7 @@ const AdminPanel = () => {
       }
 
       // Combine tasks with profiles
-      const tasksWithProfiles = tasksData.map(task => ({
+      const tasksWithProfiles = response.items.map(task => ({
         ...task,
         profiles: task.assigned_to ? profilesMap[task.assigned_to] : undefined,
       }));
@@ -466,24 +389,16 @@ const AdminPanel = () => {
     const deadline = deadlineStr ? new Date(deadlineStr).toISOString() : null;
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Пользователь не авторизован');
-
-      const { error } = await supabase
-        .from('tasks')
-        .insert({
-          title,
-          description: description || null,
-          priority,
-          deadline,
-          assigned_to: assignedTo || null,
-          assigned_by: user.id,
-          workspace_id: currentWorkspace.id,
-          canvas_nodes: newTaskCanvas.nodes.length > 0 ? newTaskCanvas.nodes : null,
-          canvas_edges: newTaskCanvas.edges.length > 0 ? newTaskCanvas.edges : null,
-        });
-
-      if (error) throw error;
+      await api.post('/tasks/create', {
+        workspace_uuid: currentWorkspace.id,
+        title,
+        description: description || null,
+        priority,
+        deadline,
+        assigned_to: assignedTo || null,
+        canvas_nodes: newTaskCanvas.nodes.length > 0 ? newTaskCanvas.nodes : null,
+        canvas_edges: newTaskCanvas.edges.length > 0 ? newTaskCanvas.edges : null,
+      });
 
       toast({
         title: "Задача создана",
@@ -511,37 +426,10 @@ const AdminPanel = () => {
     
     setIsLoading(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error('Не авторизован');
-
-      // Check if invitation already exists
-      const { data: existing } = await supabase
-        .from('invitations')
-        .select('id')
-        .eq('email', inviteEmail.toLowerCase())
-        .eq('workspace_id', currentWorkspace.id)
-        .is('used_at', null)
-        .maybeSingle();
-
-      if (existing) {
-        toast({
-          variant: "destructive",
-          title: "Ошибка",
-          description: "Приглашение для этого email уже существует",
-        });
-        return;
-      }
-
-      const { error } = await supabase
-        .from('invitations')
-        .insert({
-          email: inviteEmail.toLowerCase(),
-          workspace_id: currentWorkspace.id,
-          role: 'workspace_user',
-          invited_by: user.id,
-        });
-
-      if (error) throw error;
+      await api.post(`/workspaces/${currentWorkspace.id}/members/invite`, {
+        email: inviteEmail.toLowerCase(),
+        role: 'user',
+      });
 
       toast({
         title: "Приглашение отправлено",
@@ -581,9 +469,10 @@ const AdminPanel = () => {
     const newAssignee = users.find(u => u.id === assignedTo)?.username;
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .update({
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspace?.id,
+        task_id: editingTask.id,
+        patch: {
           title,
           description: description || null,
           priority,
@@ -591,10 +480,8 @@ const AdminPanel = () => {
           assigned_to: assignedTo || null,
           canvas_nodes: editTaskCanvas.nodes.length > 0 ? editTaskCanvas.nodes : null,
           canvas_edges: editTaskCanvas.edges.length > 0 ? editTaskCanvas.edges : null,
-        })
-        .eq('id', editingTask.id);
-
-      if (error) throw error;
+        },
+      });
 
       let toastMessage = "Задача успешно изменена";
       if (wasAssigneeChanged) {
@@ -633,12 +520,10 @@ const AdminPanel = () => {
     setIsLoading(true);
 
     try {
-      const { error } = await supabase
-        .from('tasks')
-        .delete()
-        .eq('id', deletingTask.id);
-
-      if (error) throw error;
+      await api.post('/tasks/delete', {
+        workspace_uuid: currentWorkspace?.id,
+        task_id: deletingTask.id,
+      });
 
       toast({
         title: "Задача удалена",
@@ -663,15 +548,14 @@ const AdminPanel = () => {
   const handleStatusChange = async (taskId: string, newStatus: string) => {
     try {
       setIsLoading(true);
-      const { error } = await supabase
-        .from('tasks')
-        .update({ 
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspace?.id,
+        task_id: taskId,
+        patch: {
           status: newStatus,
-          completed_at: newStatus === 'completed' ? new Date().toISOString() : null
-        })
-        .eq('id', taskId);
-
-      if (error) throw error;
+          completed_at: newStatus === 'completed' ? new Date().toISOString() : null,
+        },
+      });
 
       toast({
         title: "Статус изменен",
@@ -1429,10 +1313,10 @@ const AdminPanel = () => {
                               <TableCell>{user.email}</TableCell>
                               <TableCell>
                                 <Badge 
-                                  variant={user.role === 'workspace_admin' || user.role === 'admin' ? 'default' : 'secondary'}
-                                  className={user.role === 'workspace_admin' || user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
+                                  variant={user.role === 'admin' ? 'default' : 'secondary'}
+                                  className={user.role === 'admin' ? 'bg-purple-600 hover:bg-purple-700' : ''}
                                 >
-                                  {user.role === 'workspace_admin' || user.role === 'admin' ? (
+                                  {user.role === 'admin' ? (
                                     <>
                                       <Shield className="w-3 h-3 mr-1" />
                                       Администратор
@@ -1444,11 +1328,11 @@ const AdminPanel = () => {
                               </TableCell>
                               <TableCell>
                                 <div className="flex gap-2">
-                                  {user.role === 'workspace_user' || user.role === 'user' ? (
+                                  {user.role === 'user' ? (
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'workspace_admin')}
+                                      onClick={() => handleRoleChange(user.id, 'admin')}
                                       className="text-purple-400 border-purple-400/50 hover:bg-purple-950/30 dark:hover:bg-purple-950/50"
                                     >
                                       <Shield className="w-3 h-3 mr-1" />
@@ -1458,7 +1342,7 @@ const AdminPanel = () => {
                                     <Button
                                       size="sm"
                                       variant="outline"
-                                      onClick={() => handleRoleChange(user.id, 'workspace_user')}
+                                      onClick={() => handleRoleChange(user.id, 'user')}
                                       className="text-slate-400 border-slate-400/50 hover:bg-slate-950/30 dark:hover:bg-slate-950/50"
                                     >
                                       Убрать права админа

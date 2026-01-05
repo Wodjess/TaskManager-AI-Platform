@@ -1,0 +1,14 @@
+https://dev.swifttask.ru/api/v1/edge/delete-user
+Этот эндпоинт выполняет безопасное удаление пользователя: помечает учетные данные как неактивные и очищает membership/roles/profiles/invitations. Доступен только для супер-админа (is_super_admin) и требует проверки принадлежности к workspace. Исторические задачи не изменяются. Требуется заголовок Authorization: Bearer <jwt>.
+
+[пример input json]:
+{
+  "workspaceId": "uuid",
+  "userId": "uuid"
+}
+
+[пример success json output]:
+{
+  "message": "User deleted successfully",
+  "deletedUserId": "uuid"
+}

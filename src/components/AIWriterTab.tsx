@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { api } from "@/integrations/api/client";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { format, addDays } from "date-fns";
@@ -108,33 +108,18 @@ export const AIWriterTab = () => {
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const { data, error } = await supabase
-        .from("ai_writer_settings")
-        .select("*")
-        .eq("workspace_id", currentWorkspaceId)
-        .limit(1)
-        .maybeSingle();
-      
-      if (error) {
-        console.error("Error fetching settings:", error);
-        return;
-      }
-      
-      // If no settings exist for this workspace, create default
+      const data = await api.get<AIWriterSettings | null>(`/ai-writer-settings/${currentWorkspaceId}`);
+
       if (!data) {
-        const { data: newSettings, error: createError } = await supabase
-          .from("ai_writer_settings")
-          .insert({ workspace_id: currentWorkspaceId, enabled: false, days_period: 7 })
-          .select()
-          .single();
-        
-        if (!createError && newSettings) {
-          setSettings(newSettings as AIWriterSettings);
-        }
+        const newSettings = await api.post<AIWriterSettings>(`/ai-writer-settings/${currentWorkspaceId}`, {
+          enabled: false,
+          days_period: 7,
+        });
+        setSettings(newSettings);
         return;
       }
-      
-      setSettings(data as AIWriterSettings);
+
+      setSettings(data);
     } catch (error) {
       console.error("Error fetching settings:", error);
     }
@@ -149,20 +134,9 @@ export const AIWriterTab = () => {
       if (newDaysPeriod !== undefined) updates.days_period = newDaysPeriod;
       if (newEnabled !== undefined) updates.enabled = newEnabled;
 
-      const { data, error } = await supabase
-        .from("ai_writer_settings")
-        .update(updates)
-        .eq("id", settings.id)
-        .select()
-        .single();
+      const data = await api.post<AIWriterSettings>(`/ai-writer-settings/${currentWorkspaceId}`, updates);
 
-      if (error) throw error;
-      
-      if (!data) {
-        throw new Error("Нет прав на изменение настроек");
-      }
-
-      setSettings(data as AIWriterSettings);
+      setSettings(data);
       
       toast({
         title: "Настройки сохранены",
@@ -185,18 +159,13 @@ export const AIWriterTab = () => {
   const fetchUpdates = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const { data, error } = await supabase
-        .from("documentation_updates")
-        .select("*")
-        .eq("workspace_id", currentWorkspaceId)
-        .order("run_date", { ascending: false })
-        .limit(50);
-      
-      if (error) throw error;
-      
+      const data = await api.get<DocumentationUpdate[]>(
+        `/documentation/updates?workspace_id=${currentWorkspaceId}&limit=50`
+      );
+
       const transformedData: DocumentationUpdate[] = (data || []).map(item => ({
         ...item,
-        details: Array.isArray(item.details) ? item.details as DocumentationUpdateDetail[] : null
+        details: Array.isArray(item.details) ? item.details as DocumentationUpdateDetail[] : null,
       }));
       setUpdates(transformedData);
     } catch (error) {
@@ -208,14 +177,10 @@ export const AIWriterTab = () => {
   const fetchQueueItems = async (jobId: string) => {
     if (!currentWorkspaceId) return;
     try {
-      const {
-        data,
-        error
-      } = await supabase.from("documentation_queue").select("*").eq("job_id", jobId).eq("workspace_id", currentWorkspaceId).order("created_at", {
-        ascending: true
-      });
-      if (error) throw error;
-      setQueueItems(data as QueueItem[] || []);
+      const data = await api.get<QueueItem[]>(
+        `/documentation/queue?workspace_id=${currentWorkspaceId}&job_id=${jobId}`
+      );
+      setQueueItems(data || []);
     } catch (error) {
       console.error("Error fetching queue items:", error);
     }
@@ -224,22 +189,17 @@ export const AIWriterTab = () => {
     if (!currentWorkspaceId) return;
     try {
       // Check for processing jobs - filter by workspace
-      const {
-        data,
-        error
-      } = await supabase.from("documentation_updates").select("*").eq("workspace_id", currentWorkspaceId).in("status", ["processing", "scanning"]).order("created_at", {
-        ascending: false
-      }).limit(1);
-      if (error) throw error;
+      const data = await api.get<DocumentationUpdate[]>(
+        `/documentation/updates?workspace_id=${currentWorkspaceId}&status=processing,scanning&limit=1`
+      );
       if (data && data.length > 0) {
         const lastUpdate = data[0];
         setCurrentJobId(lastUpdate.id);
 
         // Fetch queue items for this job
-        const {
-          data: queue
-        } = await supabase.from("documentation_queue").select("*").eq("job_id", lastUpdate.id);
-        const queueData = queue as QueueItem[] || [];
+        const queueData = await api.get<QueueItem[]>(
+          `/documentation/queue?workspace_id=${currentWorkspaceId}&job_id=${lastUpdate.id}`
+        );
         setQueueItems(queueData);
         const pendingCount = queueData.filter(q => q.status === "pending").length;
         const processingCount = queueData.filter(q => q.status === "processing").length;
@@ -288,32 +248,14 @@ export const AIWriterTab = () => {
       isRunning: true
     });
     try {
-      const {
-        data: {
-          session
-        }
-      } = await supabase.auth.getSession();
-      if (!session) throw new Error("Не авторизован");
       const dateStr = format(selectedDate, "yyyy-MM-dd");
-      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/update-documentation`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({
-          date: dateStr,
-          days: selectedDays
-        })
+      const result = await api.post<{ jobId?: string; message?: string }>('/edge/update-documentation', {
+        date: dateStr,
+        days: selectedDays,
       });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "Failed to start documentation update");
-      }
-      const result = await response.json();
-      if (result.job_id) {
-        setCurrentJobId(result.job_id);
-        fetchQueueItems(result.job_id);
+      if (result.jobId) {
+        setCurrentJobId(result.jobId);
+        fetchQueueItems(result.jobId);
       }
       toast({
         title: "Обновление запущено",
@@ -343,22 +285,17 @@ export const AIWriterTab = () => {
     setIsCancelling(true);
     try {
       // Delete all pending and processing items from queue
-      const {
-        error: deleteQueueError
-      } = await supabase.from("documentation_queue").delete().in("status", ["pending", "processing"]);
-      if (deleteQueueError) {
-        console.error("Error deleting queue items:", deleteQueueError);
-      }
+      await api.delete('/documentation/queue', {
+        workspace_id: currentWorkspaceId,
+        statuses: ["pending", "processing"],
+      });
 
       // Update all running jobs to cancelled
-      const {
-        error: updateJobError
-      } = await supabase.from("documentation_updates").update({
-        status: "cancelled"
-      }).in("status", ["processing", "scanning"]);
-      if (updateJobError) {
-        console.error("Error updating job status:", updateJobError);
-      }
+      await api.patch('/documentation/updates', {
+        workspace_id: currentWorkspaceId,
+        statuses: ["processing", "scanning"],
+        status: "cancelled",
+      });
       toast({
         title: "AI писатель остановлен",
         description: "Все задачи в очереди удалены. Cron job продолжает работать, но очередь пуста."
@@ -384,27 +321,10 @@ export const AIWriterTab = () => {
   const handleFullProjectScan = async () => {
     setIsFullScanRunning(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Не авторизован");
-
-      const response = await fetch(`https://jlqkeaggabfuqzskadto.supabase.co/functions/v1/full-project-documentation`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({})
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "Failed to start full project scan");
-      }
-
-      const result = await response.json();
-      if (result.job_id) {
-        setCurrentJobId(result.job_id);
-        fetchQueueItems(result.job_id);
+      const result = await api.post<{ jobId?: string }>('/edge/full-project-documentation', {});
+      if (result.jobId) {
+        setCurrentJobId(result.jobId);
+        fetchQueueItems(result.jobId);
       }
 
       toast({

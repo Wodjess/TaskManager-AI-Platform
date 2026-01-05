@@ -2,13 +2,13 @@ import { useState, useEffect } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useToast } from '@/hooks/use-toast';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import UserLayout from '@/components/UserLayout';
 import { TrendingUp, CheckCircle2, Clock, AlertCircle, RussianRuble, Shield } from 'lucide-react';
+import { api } from '@/integrations/api/client';
 interface Task {
   id: string;
   title: string;
@@ -57,14 +57,10 @@ const KPI = () => {
   const [loading, setLoading] = useState(true);
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
   const fetchUserProfile = async () => {
-    if (!user) return;
+    if (!user || !currentWorkspaceId) return;
     try {
-      const {
-        data,
-        error
-      } = await supabase.from('profiles').select('*').eq('user_id', user.id).single();
-      if (error) throw error;
-      setProfile(data);
+      const profileResponse = await api.get('/profiles/me');
+      setProfile(profileResponse);
     } catch (error) {
       console.error('Error fetching profile:', error);
     }
@@ -73,16 +69,8 @@ const KPI = () => {
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      // Use RPC to get multiplier without exposing the value to users
-      const { data, error } = await supabase.rpc('get_hours_multiplier', { 
-        _workspace_id: currentWorkspaceId 
-      });
-
-      if (error) throw error;
-
-      if (data) {
-        setHoursMultiplier(data);
-      }
+      const response = await api.get<{ hours_multiplier: number }>(`/kpi-settings/${currentWorkspaceId}`);
+      setHoursMultiplier(response.hours_multiplier ?? 1);
     } catch (error) {
       console.error('Error fetching settings:', error);
     }
@@ -125,14 +113,15 @@ const KPI = () => {
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
       
-      const {
-        data,
-        error
-      } = await supabase.from('tasks').select('id, title, description, status, estimated_hours, deadline, completed_at, updated_at').eq('assigned_to', user.id);
-      if (error) throw error;
+      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+        workspace_uuid: currentWorkspaceId,
+        filters: {
+          assigned_to: user.id,
+        },
+      });
       
       // Filter completed tasks that were completed in current month
-      const completedTasksThisMonth = (data as Task[]).filter(t => {
+      const completedTasksThisMonth = response.items.filter(t => {
         if (t.status !== 'completed') return false;
         
         // Filter ONLY by completion date
@@ -201,32 +190,6 @@ const KPI = () => {
     if (user && !isAdmin && profile) {
       fetchTaskStats();
     }
-  }, [user, isAdmin, profile, hoursMultiplier]);
-
-  // Subscribe to task updates
-  useEffect(() => {
-    if (!user || isAdmin) return;
-
-    const channel = supabase
-      .channel('kpi-task-updates')
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'tasks',
-          filter: `assigned_to=eq.${user.id}`
-        },
-        () => {
-          // Refetch stats when any task is updated
-          fetchTaskStats();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
   }, [user, isAdmin, profile, hoursMultiplier]);
 
   // Authentication redirect check

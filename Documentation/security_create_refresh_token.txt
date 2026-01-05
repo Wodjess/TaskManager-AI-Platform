@@ -1,0 +1,13 @@
+Endpoint: N/A (internal helper, no HTTP endpoint)
+
+Эта функция создаёт refresh-токен с длительным сроком жизни. Он позволяет обновлять access-токены без повторного логина.
+
+[input json]
+{
+  "subject": "uuid"
+}
+
+[success output]
+{
+  "refresh_token": "eyJ..."
+}

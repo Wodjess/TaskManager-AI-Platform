@@ -1,0 +1,23 @@
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class EdgeAIWriterSchedulerResult(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    workspace_id: str = Field(..., alias="workspaceId")
+    workspace_name: str = Field(..., alias="workspaceName")
+    status: str
+    error: str | None = None
+
+
+class EdgeAIWriterSchedulerResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    success: bool
+    total_workspaces: int = Field(..., alias="totalWorkspaces")
+    success_count: int = Field(..., alias="successCount")
+    error_count: int = Field(..., alias="errorCount")
+    skipped_count: int = Field(..., alias="skippedCount")
+    results: list[EdgeAIWriterSchedulerResult]
