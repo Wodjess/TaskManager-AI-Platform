@@ -176,7 +176,7 @@ export function AutoTimeTab() {
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar mode="single" selected={new Date(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus className="pointer-events-auto" />
+                <Calendar mode="single" selected={new Date(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus locale={ru} />
               </PopoverContent>
             </Popover>
             <Button onClick={() => runEstimation(false)} disabled={running || enabledCount === 0}>
