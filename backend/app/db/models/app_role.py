@@ -2,11 +2,11 @@ from enum import StrEnum
 
 
 class AppRole(StrEnum):
-    ADMIN = "ADMIN"
-    USER = "USER"
-    SUPER_ADMIN = "SUPER_ADMIN"
-    WORKSPACE_ADMIN = "WORKSPACE_ADMIN"
-    WORKSPACE_USER = "WORKSPACE_USER"
+    ADMIN = "admin"
+    USER = "user"
+    SUPER_ADMIN = "super_admin"
+    WORKSPACE_ADMIN = "workspace_admin"
+    WORKSPACE_USER = "workspace_user"
 
 
 def parse_app_role(value: str | AppRole) -> AppRole:
