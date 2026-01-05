@@ -171,28 +171,44 @@ async def _resolve_workspace_access_strict(db: AsyncSession, request: Request) -
 
 
 async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
-    async with SessionLocal() as db:
+    import asyncio
+    print(f"[FULL-DOC] Starting background task for job {job_id}", flush=True)
+    
+    await asyncio.sleep(1)
+    
+    db = SessionLocal()
+    try:
         try:
             job_uuid = uuid.UUID(job_id)
         except ValueError:
-            logger.warning("Invalid job id for full documentation: %s", job_id)
+            print(f"[FULL-DOC] Invalid job id: {job_id}", flush=True)
             return
+        
         job = await db.get(DocumentationUpdate, job_uuid)
         if not job:
+            print(f"[FULL-DOC] Job not found: {job_id}", flush=True)
             return
 
+        print(f"[FULL-DOC] Job found, getting provider config", flush=True)
         service = GitProviderService(db)
+        
         try:
             provider = await service.get_provider_config(workspace_id)
+            print(f"[FULL-DOC] Got provider: {provider.provider}", flush=True)
+            
             _, repos = await service.list_repos_edge(workspace_id)
+            print(f"[FULL-DOC] Found {len(repos)} repositories", flush=True)
 
             all_files: list[FileEntry] = []
 
             for repo in repos:
                 repo_name = repo.get("name") or repo.get("full_name") or ""
-                repo_ref = repo.get("full_name") or repo.get("name") or ""
+                repo_ref = repo.get("full_name") or repo.get("path_with_namespace") or repo.get("name") or ""
                 if not repo_name or not repo_ref:
                     continue
+                    
+                print(f"[FULL-DOC] Processing repo: {repo_ref}", flush=True)
+                
                 try:
                     _, branches = await service.list_branches_edge(
                         workspace_id, repo_ref
@@ -200,7 +216,10 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                     branch_name = _select_default_branch(
                         branches, repo.get("default_branch") or ""
                     )
+                    print(f"[FULL-DOC] Using branch: {branch_name} for {repo_ref}", flush=True)
+                    
                     tree = await _fetch_repo_tree(provider, repo_ref, branch_name)
+                    print(f"[FULL-DOC] Got {len(tree)} items in tree for {repo_ref}", flush=True)
 
                     for item in tree:
                         item_type = item.get("type")
@@ -213,17 +232,17 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                             continue
                         all_files.append(
                             FileEntry(
-                                repo_name=repo_name,
+                                repo_name=repo_ref,
                                 branch_name=branch_name,
                                 file_path=path,
                             )
                         )
-                except Exception:  # noqa: BLE001 - keep processing other repos
-                    logger.exception(
-                        "Failed to process repo %s for full documentation", repo_name
-                    )
+                except Exception as repo_exc:
+                    print(f"[FULL-DOC] Error processing repo {repo_ref}: {repo_exc}", flush=True)
                     continue
 
+            print(f"[FULL-DOC] Total files found: {len(all_files)}", flush=True)
+            
             job.status = "processing"
             job.total_files = len(all_files)
             job.details = [
@@ -249,9 +268,14 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                 ]
                 db.add_all(entries)
                 await db.commit()
+                print(f"[FULL-DOC] Added batch {idx // BATCH_SIZE + 1}, {len(entries)} files", flush=True)
 
-        except Exception as exc:  # noqa: BLE001 - background failure handling
-            logger.exception("Failed to process full documentation job %s", job_id)
+            print(f"[FULL-DOC] Job {job_id} completed successfully", flush=True)
+
+        except Exception as exc:
+            import traceback
+            print(f"[FULL-DOC] Error in job {job_id}: {exc}", flush=True)
+            print(f"[FULL-DOC] Traceback: {traceback.format_exc()}", flush=True)
             job.status = "error"
             job.details = [
                 {
@@ -260,6 +284,9 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                 }
             ]
             await db.commit()
+    finally:
+        await db.close()
+        print(f"[FULL-DOC] Background task finished for job {job_id}", flush=True)
 
 
 @router.post(
