@@ -100,7 +100,7 @@ async def _upsert_embedding(
             :file_path,
             :file_sha,
             :content,
-            :embedding::vector,
+            CAST(:embedding AS vector),
             :workspace_id,
             :updated_at
         )
