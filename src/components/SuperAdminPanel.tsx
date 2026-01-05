@@ -29,8 +29,9 @@ interface WorkspaceMember {
   role: string;
   created_at: string;
   profiles?: {
-    username: string;
-    full_name: string;
+    user_id: string;
+    username?: string;
+    full_name?: string;
   };
 }
 
