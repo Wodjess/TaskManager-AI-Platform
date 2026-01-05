@@ -8,7 +8,7 @@ import { Calendar } from './ui/calendar';
 import { api } from '@/integrations/api/client';
 import { toast } from './ui/use-toast';
 import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon, MessageCircle } from 'lucide-react';
-import { format } from 'date-fns';
+import { format, startOfDay } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { UserCommitsChat } from './UserCommitsChat';
@@ -150,7 +150,7 @@ export const DailySummary = () => {
               mode="single"
               selected={selectedDate}
               onSelect={(date) => date && setSelectedDate(date)}
-              disabled={(date) => date > new Date()}
+              disabled={(date) => startOfDay(date) > startOfDay(new Date())}
               initialFocus
               className={cn("p-3 pointer-events-auto")}
             />
