@@ -30,8 +30,8 @@ interface WorkspaceMember {
   created_at: string;
   profiles?: {
     user_id: string;
-    username?: string | null;
-    full_name?: string | null;
+    username?: string;
+    full_name?: string;
   } | null;
 }
 
@@ -122,10 +122,10 @@ const SuperAdminPanel = () => {
         `/profiles/workspace/${workspaceId}`
       );
 
-      const membersWithProfiles: WorkspaceMember[] = members?.map(member => ({
+      const membersWithProfiles = (members || []).map(member => ({
         ...member,
         profiles: profiles?.find(p => p.user_id === member.user_id) ?? null,
-      })) || [];
+      }));
 
       setWorkspaceMembers(membersWithProfiles);
     } catch (error) {
