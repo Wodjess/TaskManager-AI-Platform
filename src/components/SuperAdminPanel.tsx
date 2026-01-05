@@ -117,15 +117,27 @@ const SuperAdminPanel = () => {
 
   const fetchWorkspaceMembers = async (workspaceId: string) => {
     try {
-      const members = await api.get<WorkspaceMember[]>(`/workspaces/${workspaceId}/members`);
+      const members = await api.get<Array<{
+        id: string;
+        user_id: string;
+        role: string;
+        created_at: string;
+      }>>(`/workspaces/${workspaceId}/members`);
       const profiles = await api.get<{ user_id: string; username?: string; full_name?: string }[]>(
         `/profiles/workspace/${workspaceId}`
       );
 
-      const membersWithProfiles: WorkspaceMember[] = (members || []).map(member => ({
-        ...member,
-        profiles: profiles?.find(p => p.user_id === member.user_id) ?? null,
-      }));
+      const membersWithProfiles: WorkspaceMember[] = (members || []).map(member => {
+        const profile = profiles?.find(p => p.user_id === member.user_id);
+        return {
+          ...member,
+          profiles: profile ? {
+            user_id: profile.user_id,
+            username: profile.username,
+            full_name: profile.full_name,
+          } : null,
+        };
+      });
 
       setWorkspaceMembers(membersWithProfiles);
     } catch (error) {
