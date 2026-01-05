@@ -10,7 +10,7 @@ import { CalendarIcon, Clock, Play, RefreshCw, User } from "lucide-react";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { format } from "date-fns";
+import { format, parseISO, startOfDay } from "date-fns";
 import { ru } from "date-fns/locale";
 import { useWorkspace } from "@/hooks/useWorkspace";
 
@@ -170,13 +170,13 @@ export function AutoTimeTab() {
               <PopoverTrigger asChild>
                 <Button variant="outline" className={cn("w-[240px] justify-start text-left font-normal", !selectedDate && "text-muted-foreground")}>
                   <CalendarIcon className="mr-2 h-4 w-4" />
-                  {selectedDate ? format(new Date(selectedDate), "dd MMMM yyyy", {
+                  {selectedDate ? format(parseISO(selectedDate), "dd MMMM yyyy", {
                   locale: ru
                 }) : <span>Выберите дату</span>}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar mode="single" selected={new Date(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => date > new Date()} initialFocus locale={ru} />
+                <Calendar mode="single" selected={parseISO(selectedDate)} onSelect={date => date && setSelectedDate(format(date, "yyyy-MM-dd"))} disabled={date => startOfDay(date) > startOfDay(new Date())} initialFocus locale={ru} />
               </PopoverContent>
             </Popover>
             <Button onClick={() => runEstimation(false)} disabled={running || enabledCount === 0}>
@@ -260,7 +260,7 @@ export function AutoTimeTab() {
 
       {results.length > 0 && <Card>
           <CardHeader>
-            <CardTitle>Результаты оценки за {format(new Date(selectedDate), "dd MMMM yyyy", {
+            <CardTitle>Результаты оценки за {format(parseISO(selectedDate), "dd MMMM yyyy", {
             locale: ru
           })}</CardTitle>
           </CardHeader>
