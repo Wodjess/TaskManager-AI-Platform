@@ -241,14 +241,21 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                     continue
 
             print(f"[FULL-DOC] Total files found: {len(all_files)}", flush=True)
-            
+
+            # Переводим job в processing и фиксируем план работ.
+            # Важно: сам скан репозиториев завершается быстро, а обработка очереди
+            # (генерация .txt + индекс) запускается отдельной фоновой задачей.
             job.status = "processing"
             job.total_files = len(all_files)
             job.details = [
                 {
                     "status": "found",
                     "message": f"Найдено {len(all_files)} файлов для обработки",
-                }
+                },
+                {
+                    "status": "processing",
+                    "message": "Очередь будет обработана автоматически в фоне.",
+                },
             ]
             await db.commit()
 
@@ -267,9 +274,29 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                 ]
                 db.add_all(entries)
                 await db.commit()
-                print(f"[FULL-DOC] Added batch {idx // BATCH_SIZE + 1}, {len(entries)} files", flush=True)
+                print(
+                    f"[FULL-DOC] Added batch {idx // BATCH_SIZE + 1}, {len(entries)} files",
+                    flush=True,
+                )
 
-            print(f"[FULL-DOC] Job {job_id} completed successfully", flush=True)
+            print(
+                f"[FULL-DOC] Queue filled for job {job_id}. Starting background processing...",
+                flush=True,
+            )
+
+            # Запускаем обработку очереди (как в /edge/update-documentation)
+            try:
+                from app.api.v1.routers.edge_update_documentation import (
+                    _process_queue_background,
+                )
+
+                workspace_uuid = uuid.UUID(workspace_id)
+                asyncio.create_task(_process_queue_background(job.id, workspace_uuid))
+            except Exception as bg_exc:  # noqa: BLE001
+                print(
+                    f"[FULL-DOC] Failed to start background processing for job {job_id}: {bg_exc}",
+                    flush=True,
+                )
 
         except Exception as exc:
             import traceback
@@ -283,8 +310,11 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                 }
             ]
             await db.commit()
-    
-    print(f"[FULL-DOC] Background task finished for job {job_id}", flush=True)
+
+    print(
+        f"[FULL-DOC] Scan task finished for job {job_id} (processing continues in background)",
+        flush=True,
+    )
 
 
 @router.post(
