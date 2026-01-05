@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { api } from "@/integrations/api/client";
 import { useToast } from "@/hooks/use-toast";
 import { useWorkspace } from "@/hooks/useWorkspace";
-import { format, addDays } from "date-fns";
+import { format, addDays, startOfDay } from "date-fns";
 import { ru } from "date-fns/locale";
 import { CalendarIcon, Play, RefreshCw, FileText, CheckCircle2, XCircle, Clock, Loader2, FileCode, Timer, StopCircle, Settings, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -561,7 +561,7 @@ export const AIWriterTab = () => {
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
-                <Calendar mode="single" selected={selectedDate} onSelect={date => date && setSelectedDate(date)} disabled={date => date > new Date()} initialFocus />
+                <Calendar mode="single" selected={selectedDate} onSelect={date => date && setSelectedDate(date)} disabled={date => startOfDay(date) > startOfDay(new Date())} initialFocus />
               </PopoverContent>
             </Popover>
 
