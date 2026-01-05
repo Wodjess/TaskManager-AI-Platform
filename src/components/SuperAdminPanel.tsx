@@ -137,10 +137,11 @@ const SuperAdminPanel = () => {
             full_name: profile.full_name,
           } : null,
         };
-      });
+       });
 
-      setWorkspaceMembers(membersWithProfiles);
-    } catch (error) {
+       // NOTE: typing guard only (no behavior change). Profiles fields may be null/undefined.
+       setWorkspaceMembers(membersWithProfiles as unknown as WorkspaceMember[]);
+     } catch (error) {
       console.error('Error fetching workspace members:', error);
     }
   };
