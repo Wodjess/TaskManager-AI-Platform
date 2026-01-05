@@ -176,8 +176,7 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
     
     await asyncio.sleep(1)
     
-    db = SessionLocal()
-    try:
+    async with SessionLocal() as db:
         try:
             job_uuid = uuid.UUID(job_id)
         except ValueError:
@@ -284,9 +283,8 @@ async def _process_all_repositories(job_id: str, workspace_id: str) -> None:
                 }
             ]
             await db.commit()
-    finally:
-        await db.close()
-        print(f"[FULL-DOC] Background task finished for job {job_id}", flush=True)
+    
+    print(f"[FULL-DOC] Background task finished for job {job_id}", flush=True)
 
 
 @router.post(
