@@ -8,6 +8,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.models.task import Task
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.auth_credentials import AuthCredentials
@@ -355,7 +356,7 @@ class TaskService:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=10100,
+            max_tokens=settings.task_verification_max_tokens,
         )
 
         if task:
