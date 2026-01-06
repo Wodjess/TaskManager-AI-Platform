@@ -51,8 +51,8 @@ class Settings(BaseSettings):
     # JWT
     jwt_secret_key: str = "change-me"
     jwt_algorithm: str = "HS256"
-    access_token_exp_minutes: int = 60
-    refresh_token_exp_days: int = 30
+    access_token_exp_minutes: int = 240
+    refresh_token_exp_days: int = 300
 
     # Fallbacks (DB secrets are preferred)
     gitlab_base_url: str = "https://gitlab.com"
@@ -68,16 +68,16 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
 
     # AI defaults
-    documentation_chat_max_tokens: int = 10000
-    documentation_query_expansion_max_tokens: int = 300
-    tasks_knowledge_chat_max_tokens: int = 4000
-    chat_about_commits_max_tokens: int = 6000
-    verification_start_max_tokens: int = 10000
-    verification_continue_max_tokens: int = 4000
+    documentation_chat_max_tokens: int = 40000
+    documentation_query_expansion_max_tokens: int = 1000
+    tasks_knowledge_chat_max_tokens: int = 10000
+    chat_about_commits_max_tokens: int = 10000
+    verification_start_max_tokens: int = 25000
+    verification_continue_max_tokens: int = 25000
     estimate_task_hours_max_tokens: int = 1000
     estimate_commit_hours_max_tokens: int = 10500
     documentation_generation_max_tokens: int = 8000
-    summarize_daily_work_max_tokens: int = 500
+    summarize_daily_work_max_tokens: int = 4550
     task_verification_max_tokens: int = 10100
 
     model_config = {
