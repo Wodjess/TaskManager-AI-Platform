@@ -99,10 +99,11 @@ class AIClient:
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
+        max_token_field = self._openai_max_token_field(model_name)
         payload = {
             "model": model_name,
             "messages": messages,
-            "max_tokens": max_tokens,
+            max_token_field: max_tokens,
         }
         if model_name in REASONING_EFFORT_MODELS:
             payload["reasoning"] = {"effort": "high"}
@@ -237,10 +238,11 @@ class AIClient:
             "Content-Type": "application/json",
         }
         endpoint = settings.api_endpoint
+        max_token_field = self._openai_max_token_field(model_name)
         payload = {
             "model": model_name,
             "messages": messages,
-            "max_tokens": max_tokens,
+            max_token_field: max_tokens,
             "response_format": {"type": "json_object"},
         }
         response_data = await self._post_chat(endpoint, headers, payload)
@@ -327,10 +329,11 @@ class AIClient:
             "Content-Type": "application/json",
         }
         endpoint = settings.api_endpoint
+        max_token_field = self._openai_max_token_field(model_name)
         payload = {
             "model": model_name,
             "messages": messages,
-            "max_tokens": max_tokens,
+            max_token_field: max_tokens,
             "response_format": {"type": "json_object"},
         }
         response_data = await self._post_chat(endpoint, headers, payload)
@@ -420,6 +423,12 @@ class AIClient:
                 detail="Unsupported provider",
             )
         return normalized
+
+    @staticmethod
+    def _openai_max_token_field(model_name: str) -> str:
+        if model_name.startswith("gpt-5"):
+            return "max_completion_tokens"
+        return "max_tokens"
 
     @staticmethod
     def _ensure_model_provider_compatible(model_name: str, provider: str) -> None:
