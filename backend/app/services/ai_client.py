@@ -30,7 +30,6 @@ ALLOWED_MODELS = {
 }
 
 REASONING_EFFORT_MODELS = {
-    "gpt-5-mini",
     "gpt-5.1-codex-max",
 }
 
