@@ -67,6 +67,19 @@ class Settings(BaseSettings):
     # CORS
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
 
+    # AI defaults
+    documentation_chat_max_tokens: int = 10000
+    documentation_query_expansion_max_tokens: int = 300
+    tasks_knowledge_chat_max_tokens: int = 4000
+    chat_about_commits_max_tokens: int = 6000
+    verification_start_max_tokens: int = 10000
+    verification_continue_max_tokens: int = 4000
+    estimate_task_hours_max_tokens: int = 1000
+    estimate_commit_hours_max_tokens: int = 10500
+    documentation_generation_max_tokens: int = 8000
+    summarize_daily_work_max_tokens: int = 500
+    task_verification_max_tokens: int = 10100
+
     model_config = {
         "env_file": (str(PROJECT_ROOT / ".env"), ".env"),
         "case_sensitive": False,
