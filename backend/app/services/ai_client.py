@@ -23,6 +23,8 @@ MODEL_ALIASES = {
 ALLOWED_MODELS = {
     "deepseek-reasoner",
     "deepseek-chat",
+    "gemini-3-flash-preview",
+    "gemini-3-pro-preview",
     "gpt-5-mini",
     "gpt-5.1-codex-max",
 }
@@ -35,6 +37,7 @@ REASONING_EFFORT_MODELS = {
 PROVIDER_SECRET_KEYS = {
     "openai": ["OPENAI_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
+    "google": ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
 }
 
 
@@ -55,12 +58,11 @@ class AIClient:
         self._ensure_model_provider_compatible(model_name, provider)
         api_key = await self._get_api_key(workspace_id, provider)
 
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-
         if model_name == "gpt-5.1-codex-max":
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
             endpoint = "https://api.openai.com/v1/responses"
             payload = {
                 "model": model_name,
@@ -82,6 +84,22 @@ class AIClient:
             )
             return answer
 
+        if provider == "google":
+            endpoint = self._google_endpoint(settings.api_endpoint, model_name)
+            payload = self._build_google_payload(messages, max_tokens)
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            answer = self._extract_google_answer(response_data)
+            await self._log_google_usage(action_key, model_name, response_data, workspace_id)
+            return answer
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
         payload = {
             "model": model_name,
             "messages": messages,
@@ -154,12 +172,11 @@ class AIClient:
         self._ensure_model_provider_compatible(model_name, provider)
         api_key = await self._get_api_key(workspace_id, provider)
 
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-
         if provider == "deepseek":
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
             endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
             payload = {
                 "model": model_name,
@@ -174,6 +191,10 @@ class AIClient:
             return parsed, response_data
 
         if model_name == "gpt-5.1-codex-max":
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
             endpoint = "https://api.openai.com/v1/responses"
             payload = {
                 "model": model_name,
@@ -195,6 +216,27 @@ class AIClient:
             )
             return parsed, response_data
 
+        if provider == "google":
+            endpoint = self._google_endpoint(settings.api_endpoint, model_name)
+            payload = self._build_google_payload(
+                messages,
+                max_tokens,
+                response_mime_type="application/json",
+            )
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            content = self._extract_google_answer(response_data)
+            parsed = self._parse_json_content(content)
+            await self._log_google_usage(action_key, model_name, response_data, workspace_id)
+            return parsed, response_data
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
         endpoint = settings.api_endpoint
         payload = {
             "model": model_name,
@@ -220,12 +262,11 @@ class AIClient:
         self._ensure_model_provider_compatible(model_name, provider)
         api_key = await self._get_api_key(workspace_id, provider)
 
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
-
         if provider == "deepseek":
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
             endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
             payload = {
                 "model": model_name,
@@ -240,6 +281,10 @@ class AIClient:
             return parsed
 
         if model_name == "gpt-5.1-codex-max":
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
             endpoint = "https://api.openai.com/v1/responses"
             payload = {
                 "model": model_name,
@@ -261,6 +306,27 @@ class AIClient:
             )
             return parsed
 
+        if provider == "google":
+            endpoint = self._google_endpoint(settings.api_endpoint, model_name)
+            payload = self._build_google_payload(
+                messages,
+                max_tokens,
+                response_mime_type="application/json",
+            )
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            content = self._extract_google_answer(response_data)
+            parsed = self._parse_json_any_content(content)
+            await self._log_google_usage(action_key, model_name, response_data, workspace_id)
+            return parsed
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
         endpoint = settings.api_endpoint
         payload = {
             "model": model_name,
@@ -367,6 +433,11 @@ class AIClient:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="OpenAI models require openai provider",
+            )
+        if model_name.startswith("gemini-") and provider != "google":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Gemini models require google provider",
             )
 
     @staticmethod
@@ -550,6 +621,92 @@ class AIClient:
             )
 
         return parsed
+
+    @staticmethod
+    def _google_endpoint(api_endpoint: str | None, model_name: str) -> str:
+        if api_endpoint:
+            if "{model}" in api_endpoint:
+                return api_endpoint.replace("{model}", model_name)
+            if "{model_name}" in api_endpoint:
+                return api_endpoint.replace("{model_name}", model_name)
+            return api_endpoint
+        return f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+
+    @staticmethod
+    def _build_google_payload(
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        response_mime_type: str | None = None,
+    ) -> dict:
+        system_texts: list[str] = []
+        contents: list[dict[str, object]] = []
+        for message in messages:
+            role = message.get("role")
+            content = message.get("content")
+            if not content:
+                continue
+            if role == "system":
+                system_texts.append(content)
+                continue
+            mapped_role = "model" if role == "assistant" else "user"
+            contents.append({"role": mapped_role, "parts": [{"text": content}]})
+        payload: dict[str, object] = {"contents": contents, "generationConfig": {}}
+        generation_config = payload["generationConfig"]
+        if isinstance(generation_config, dict):
+            generation_config["maxOutputTokens"] = max_tokens
+            if response_mime_type:
+                generation_config["responseMimeType"] = response_mime_type
+        if system_texts:
+            payload["system_instruction"] = {"parts": [{"text": "\n\n".join(system_texts)}]}
+        return payload
+
+    @staticmethod
+    def _extract_google_answer(response_data: dict) -> str:
+        candidates = response_data.get("candidates") or []
+        if not candidates:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned no choices",
+            )
+        content = candidates[0].get("content") or {}
+        parts = content.get("parts") or []
+        if not parts:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        text_chunks = [
+            part.get("text")
+            for part in parts
+            if isinstance(part, dict) and part.get("text")
+        ]
+        answer = "\n".join(text_chunks).strip()
+        if not answer:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return answer
+
+    async def _log_google_usage(
+        self,
+        action_key: str,
+        model_name: str,
+        response_data: dict,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        usage = response_data.get("usageMetadata") or {}
+        prompt_tokens = int(usage.get("promptTokenCount") or 0)
+        completion_tokens = int(usage.get("candidatesTokenCount") or 0)
+        total_tokens = int(usage.get("totalTokenCount") or 0)
+        await self._log_usage_counts(
+            action_key,
+            model_name,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            workspace_id,
+        )
 
     async def _log_usage(
         self,
