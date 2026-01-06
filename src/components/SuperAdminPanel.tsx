@@ -676,6 +676,8 @@ const SuperAdminPanel = () => {
                           <SelectItem value="GITHUB_TOKEN">GITHUB_TOKEN</SelectItem>
                           <SelectItem value="OPENAI_KEY">OPENAI_KEY</SelectItem>
                           <SelectItem value="DEEPSEEK_API_KEY">DEEPSEEK_API_KEY</SelectItem>
+                          <SelectItem value="GOOGLE_API_KEY">GOOGLE_API_KEY</SelectItem>
+                          <SelectItem value="GEMINI_API_KEY">GEMINI_API_KEY</SelectItem>
                         </SelectContent>
                       </Select>
                       <Input
