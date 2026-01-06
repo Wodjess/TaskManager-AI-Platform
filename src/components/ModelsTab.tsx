@@ -29,7 +29,7 @@ interface TokenUsageSummary {
   request_count: number;
 }
 
-// Only 4 models available
+// Available models by provider
 const OPENAI_MODELS = [
   { value: "gpt-5.1-codex-max", label: "gpt-5.1-codex-max", description: "Responses API" },
   { value: "gpt-5-mini", label: "gpt-5-mini", description: "Chat API" },
@@ -40,12 +40,20 @@ const DEEPSEEK_MODELS = [
   { value: "deepseek-reasoner", label: "deepseek-reasoner", description: "Thinking" },
 ];
 
+const GOOGLE_MODELS = [
+  { value: "gemini-3-pro-preview", label: "gemini-3-pro-preview", description: "Pro preview" },
+  { value: "gemini-3-flash-preview", label: "gemini-3-flash-preview", description: "Flash preview" },
+];
+
 // Models that require Responses API (only work with OpenAI)
 const CODEX_MODELS = ["gpt-5.1-codex-max"];
 
 // Embedding model - fixed, cannot be changed
 const EMBEDDING_MODEL = "text-embedding-3-large";
 const EMBEDDING_ACTION_KEY = "documentation_embeddings";
+
+const GOOGLE_ENDPOINT_TEMPLATE =
+  "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
 
 // Default AI actions that should exist for each workspace
 const DEFAULT_ACTIONS = [
@@ -61,6 +69,39 @@ const DEFAULT_ACTIONS = [
   { action_key: "documentation_embeddings", action_name: "Индексация документации", default_model: EMBEDDING_MODEL, default_provider: "openai" },
   { action_key: "tasks_knowledge_chat", action_name: "База знаний задач", default_model: "gpt-5.1-codex-max", default_provider: "openai" },
 ];
+
+const getDefaultModelForProvider = (provider: string) => {
+  switch (provider) {
+    case "deepseek":
+      return DEEPSEEK_MODELS[0].value;
+    case "google":
+      return GOOGLE_MODELS[1]?.value ?? GOOGLE_MODELS[0].value;
+    default:
+      return OPENAI_MODELS[1]?.value ?? OPENAI_MODELS[0].value;
+  }
+};
+
+const getApiEndpointForProvider = (provider: string) => {
+  switch (provider) {
+    case "deepseek":
+      return "https://api.deepseek.com/v1/chat/completions";
+    case "google":
+      return GOOGLE_ENDPOINT_TEMPLATE;
+    default:
+      return "https://api.openai.com/v1/chat/completions";
+  }
+};
+
+const getProviderLabel = (provider: string) => {
+  switch (provider) {
+    case "deepseek":
+      return "DeepSeek";
+    case "google":
+      return "Google";
+    default:
+      return "OpenAI";
+  }
+};
 
 export const ModelsTab = () => {
   const [models, setModels] = useState<ModelSetting[]>([]);
@@ -151,9 +192,7 @@ export const ModelsTab = () => {
         action_name: action.action_name,
         model_name: action.default_model,
         api_provider: action.default_provider,
-        api_endpoint: action.default_provider === "deepseek" 
-          ? "https://api.deepseek.com/v1/chat/completions" 
-          : "https://api.openai.com/v1/chat/completions",
+        api_endpoint: getApiEndpointForProvider(action.default_provider),
       }));
 
       await api.post("/ai-model-settings/bulk", { items: settingsToCreate });
@@ -180,13 +219,14 @@ export const ModelsTab = () => {
     const currentModel =
       editedModels[actionKey]?.model_name || models.find((m) => m.action_key === actionKey)?.model_name;
     const isCodexModel = CODEX_MODELS.includes(currentModel || "");
+    const availableModels = getAvailableModels(value);
+    const hasValidModel = availableModels.some((model) => model.value === currentModel);
 
     // If switching to DeepSeek and current model is codex, auto-switch to deepseek-chat
     let newModel = editedModels[actionKey]?.model_name;
-    if (value === "deepseek" && isCodexModel) {
-      newModel = "deepseek-chat";
-    } else if (value === "openai" && !newModel) {
-      // Keep current or set default
+    if ((value !== "openai" && isCodexModel) || !hasValidModel) {
+      newModel = getDefaultModelForProvider(value);
+    } else if (!newModel) {
       newModel = currentModel;
     }
 
@@ -218,7 +258,7 @@ export const ModelsTab = () => {
     const newProvider = edits.api_provider ?? model.api_provider;
 
     // Validate: codex models only work with OpenAI
-    if (newProvider === "deepseek" && CODEX_MODELS.includes(newModelName)) {
+    if (newProvider !== "openai" && CODEX_MODELS.includes(newModelName)) {
       toast({
         variant: "destructive",
         title: "Ошибка",
@@ -237,10 +277,7 @@ export const ModelsTab = () => {
       if (edits.model_name) updateData.model_name = edits.model_name;
       if (edits.api_provider) {
         updateData.api_provider = edits.api_provider;
-        updateData.api_endpoint =
-          edits.api_provider === "deepseek"
-            ? "https://api.deepseek.com/v1/chat/completions"
-            : "https://api.openai.com/v1/chat/completions";
+        updateData.api_endpoint = getApiEndpointForProvider(edits.api_provider);
       }
 
       await api.patch(`/ai-model-settings/${model.id}`, updateData);
@@ -274,23 +311,32 @@ export const ModelsTab = () => {
 
   const getModelBadgeColor = (model: string, provider: string) => {
     if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+    if (provider === "google") return "bg-amber-500/20 text-amber-400 border-amber-500/30";
     if (model.includes("codex")) return "bg-purple-500/20 text-purple-400 border-purple-500/30";
     return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
 
   const getProviderBadgeColor = (provider: string) => {
     if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
+    if (provider === "google") return "bg-amber-500/20 text-amber-400 border-amber-500/30";
     return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
 
   const getAvailableModels = (provider: string) => {
-    return provider === "deepseek" ? DEEPSEEK_MODELS : OPENAI_MODELS;
+    switch (provider) {
+      case "deepseek":
+        return DEEPSEEK_MODELS;
+      case "google":
+        return GOOGLE_MODELS;
+      default:
+        return OPENAI_MODELS;
+    }
   };
 
   const hasIncompatibleSelection = (actionKey: string, currentProvider: string, currentModel: string) => {
     const editedProvider = editedModels[actionKey]?.api_provider || currentProvider;
     const editedModel = editedModels[actionKey]?.model_name || currentModel;
-    return editedProvider === "deepseek" && CODEX_MODELS.includes(editedModel);
+    return editedProvider !== "openai" && CODEX_MODELS.includes(editedModel);
   };
 
   if (isLoading) {
@@ -310,8 +356,9 @@ export const ModelsTab = () => {
       <Alert>
         <Cpu className="h-4 w-4" />
         <AlertDescription>
-          Доступные модели: <strong>OpenAI</strong> (gpt-5.1-codex-max, gpt-5-mini) и <strong>DeepSeek</strong>{" "}
-          (deepseek-chat, deepseek-reasoner). Модели codex используют Responses API и работают только с OpenAI.
+          Доступные модели: <strong>OpenAI</strong> (gpt-5.1-codex-max, gpt-5-mini), <strong>DeepSeek</strong>{" "}
+          (deepseek-chat, deepseek-reasoner) и <strong>Google</strong> (gemini-3-pro-preview, gemini-3-flash-preview).
+          Модели codex используют Responses API и работают только с OpenAI.
         </AlertDescription>
       </Alert>
 
@@ -359,8 +406,9 @@ export const ModelsTab = () => {
           <CardContent>
             <div className="text-2xl font-bold">{models.length}</div>
             <p className="text-xs text-muted-foreground">
-              OpenAI: {models.filter((m) => m.api_provider !== "deepseek").length} | DeepSeek:{" "}
-              {models.filter((m) => m.api_provider === "deepseek").length}
+              OpenAI: {models.filter((m) => (m.api_provider || "openai") === "openai").length} | DeepSeek:{" "}
+              {models.filter((m) => m.api_provider === "deepseek").length} | Google:{" "}
+              {models.filter((m) => m.api_provider === "google").length}
             </p>
           </CardContent>
         </Card>
@@ -427,13 +475,13 @@ export const ModelsTab = () => {
                         {isIncompatible && (
                           <div className="flex items-center gap-1 text-destructive text-xs mt-1">
                             <AlertTriangle className="h-3 w-3" />
-                            Codex не поддерживается DeepSeek
+                            Codex не поддерживается этим провайдером
                           </div>
                         )}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className={getProviderBadgeColor(model.api_provider || "openai")}>
-                          {model.api_provider === "deepseek" ? "DeepSeek" : "OpenAI"}
+                          {getProviderLabel(model.api_provider || "openai")}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -460,6 +508,7 @@ export const ModelsTab = () => {
                             <SelectContent>
                               <SelectItem value="openai">OpenAI</SelectItem>
                               <SelectItem value="deepseek">DeepSeek</SelectItem>
+                              <SelectItem value="google">Google</SelectItem>
                             </SelectContent>
                           </Select>
                         )}
