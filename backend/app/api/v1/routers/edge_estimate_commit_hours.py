@@ -31,6 +31,7 @@ from app.services.git_providers import GitProviderService, GitProviderConfig
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
 ACTION_KEY = "commit_hours_estimation"
+MAX_TOKENS = settings.estimate_commit_hours_max_tokens
 
 PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx", ".bsl"]
 SECONDARY_EXTENSIONS = [
@@ -807,7 +808,7 @@ async def run_estimate_commit_hours(
                     {"role": "system", "content": _build_system_prompt()},
                     {"role": "user", "content": _build_prompt(user_commits)},
                 ],
-                max_tokens=10500,
+                max_tokens=MAX_TOKENS,
             )
             hours, reasoning = _parse_ai_response(response_payload)
         except HTTPException as exc:

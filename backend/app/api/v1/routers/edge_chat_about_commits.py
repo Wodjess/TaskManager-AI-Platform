@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -19,7 +20,7 @@ from app.services.ai_client import AIClient
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
 ACTION_KEY = "commits_chat"
-MAX_TOKENS = 6000
+MAX_TOKENS = settings.chat_about_commits_max_tokens
 
 EMPTY_ANSWER_FALLBACK = (
     "Извини, я не смог сформировать содержательный ответ по этим коммитам. "

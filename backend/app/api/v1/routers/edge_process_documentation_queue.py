@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db, require_cron_secret
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
 DOCUMENTATION_PROJECT = "Documentation"
 ACTION_KEY = "documentation_generation"
+MAX_TOKENS = settings.documentation_generation_max_tokens
 
 
 @dataclass(frozen=True)
@@ -281,7 +283,7 @@ async def _generate_documentation(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        max_tokens=8000,
+        max_tokens=MAX_TOKENS,
     )
 
 
