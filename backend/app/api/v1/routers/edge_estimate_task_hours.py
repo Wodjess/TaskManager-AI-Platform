@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -19,6 +20,7 @@ from app.services.ai_client import AIClient
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
 ACTION_KEY = "task_hours_estimation"
+MAX_TOKENS = settings.estimate_task_hours_max_tokens
 
 FEW_SHOT_EXAMPLE = """Пример оценки:
 Задача: Создать микросервис для отслеживания просрочки товаров с интеграцией внешних API, FEFO-алгоритмом, кэшированием и тестами.
@@ -169,7 +171,7 @@ async def estimate_task_hours(
                     "content": _build_user_prompt(payload.task_description),
                 },
             ],
-            max_tokens=1000,
+            max_tokens=MAX_TOKENS,
         )
     except HTTPException as exc:
         if exc.status_code == status.HTTP_404_NOT_FOUND and "Secret" in str(exc.detail):

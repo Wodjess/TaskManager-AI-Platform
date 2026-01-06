@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -30,8 +31,8 @@ router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
 ACTION_KEY_START = "code_verification"
 ACTION_KEY_CONTINUE = "continue_verification"
-MAX_TOKENS_START = 10000
-MAX_TOKENS_CONTINUE = 4000
+MAX_TOKENS_START = settings.verification_start_max_tokens
+MAX_TOKENS_CONTINUE = settings.verification_continue_max_tokens
 
 
 async def _get_user_and_payload(

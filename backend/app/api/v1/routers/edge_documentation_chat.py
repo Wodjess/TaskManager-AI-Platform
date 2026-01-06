@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -23,8 +24,8 @@ router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
 ACTION_KEY = "documentation_chat"
 QUERY_EXPANSION_ACTION_KEY = "documentation_query_expansion"
-MAX_TOKENS = 10000
-EXPANSION_MAX_TOKENS = 300
+MAX_TOKENS = settings.documentation_chat_max_tokens
+EXPANSION_MAX_TOKENS = settings.documentation_query_expansion_max_tokens
 KEYWORD_MATCH_LIMIT = 1
 SEMANTIC_MATCH_LIMIT = 10
 MAX_DOCS = 11

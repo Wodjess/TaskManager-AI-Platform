@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/edge", tags=["edge-ai"])
 MAX_TASKS_CONTEXT = 100
 
 ACTION_KEY = "tasks_knowledge_chat"
-MAX_TOKENS = 4000
+MAX_TOKENS = settings.tasks_knowledge_chat_max_tokens
 
 
 def _format_profile(profile_data: dict | None) -> str:

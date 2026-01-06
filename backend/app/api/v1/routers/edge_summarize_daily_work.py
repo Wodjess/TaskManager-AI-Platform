@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.routers.edge_estimate_commit_hours import _resolve_workspace_access
+from app.core.config import settings
 from app.core.deps import get_db
 from app.db.models.daily_summary import DailySummary
 from app.db.models.profile import Profile
@@ -29,6 +30,7 @@ from app.services.git_providers import GitProviderService, GitProviderConfig
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
 ACTION_KEY = "daily_summary"
+MAX_TOKENS = settings.summarize_daily_work_max_tokens
 
 
 @dataclass(slots=True)
@@ -563,7 +565,7 @@ async def run_summarize_daily_work(
                         ),
                     },
                 ],
-                max_tokens=500,
+                max_tokens=MAX_TOKENS,
             )
         except HTTPException:
             pass
