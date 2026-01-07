@@ -8,7 +8,7 @@ import { Calendar } from './ui/calendar';
 import { api } from '@/integrations/api/client';
 import { toast } from './ui/use-toast';
 import { Loader2, ChevronDown, ChevronUp, RefreshCw, GitCommit, CalendarIcon, MessageCircle } from 'lucide-react';
-import { format, startOfDay } from 'date-fns';
+import { format, startOfDay, parseISO } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { UserCommitsChat } from './UserCommitsChat';
@@ -176,7 +176,7 @@ export const DailySummary = () => {
         )}
         {data?.updated_at && (
           <span className="text-sm text-muted-foreground">
-            Обновлено: {format(new Date(data.updated_at + (data.updated_at.endsWith('Z') ? '' : 'Z')), "d MMM HH:mm", { locale: ru })}
+            Обновлено: {format(parseISO(data.updated_at), "d MMM HH:mm", { locale: ru })}
           </span>
         )}
       </div>
