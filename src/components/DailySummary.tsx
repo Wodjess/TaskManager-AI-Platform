@@ -176,7 +176,7 @@ export const DailySummary = () => {
         )}
         {data?.updated_at && (
           <span className="text-sm text-muted-foreground">
-            Обновлено: {format(new Date(data.updated_at), "d MMM HH:mm", { locale: ru })}
+            Обновлено: {format(new Date(data.updated_at + (data.updated_at.endsWith('Z') ? '' : 'Z')), "d MMM HH:mm", { locale: ru })}
           </span>
         )}
       </div>
@@ -185,7 +185,7 @@ export const DailySummary = () => {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-semibold">
-              Активность за {format(new Date(data.date), 'd MMMM yyyy', { locale: ru })}
+              Активность за {format(new Date(data.date + 'T00:00:00'), 'd MMMM yyyy', { locale: ru })}
             </h3>
             <div className="flex gap-2">
               <Badge variant="outline">
