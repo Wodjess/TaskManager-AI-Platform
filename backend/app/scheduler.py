@@ -111,9 +111,7 @@ def setup_scheduler():
         replace_existing=True,
     )
     
-    logger.info("Scheduler configured with jobs:")
-    for job in scheduler.get_jobs():
-        logger.info(f"  - {job.name}: next run at {job.next_run_time}")
+    logger.info("Scheduler configured with jobs: auto_time_scheduler (23:00 MSK), daily_summary_scheduler (23:30 MSK)")
 
 
 def start_scheduler():
@@ -137,12 +135,11 @@ def get_scheduler_status() -> dict[str, Any]:
     for job in scheduler.get_jobs():
         jobs.append({
             "id": job.id,
-            "name": job.name,
-            "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None,
+            "name": getattr(job, 'name', job.id),
         })
     
     return {
         "running": scheduler.running,
         "jobs": jobs,
-        "history": scheduler_history[:10],  # Last 10 runs
+        "history": scheduler_history[:10],
     }
