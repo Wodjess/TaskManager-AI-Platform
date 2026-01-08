@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from app.core.deps import require_super_admin
 from app.scheduler import (
     get_scheduler_status,
+    run_ai_writer_scheduler,
     run_auto_time_scheduler,
     run_daily_summary_scheduler,
 )
@@ -31,4 +32,11 @@ async def trigger_auto_time(_: None = Depends(require_super_admin)):
 async def trigger_daily_summary(_: None = Depends(require_super_admin)):
     """Manually trigger daily-summary-scheduler. Super admin only."""
     result = await run_daily_summary_scheduler()
+    return result
+
+
+@router.post("/trigger/ai-writer")
+async def trigger_ai_writer(_: None = Depends(require_super_admin)):
+    """Manually trigger ai-writer-scheduler. Super admin only."""
+    result = await run_ai_writer_scheduler()
     return result
