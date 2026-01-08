@@ -91,6 +91,11 @@ async def run_daily_summary_scheduler():
     return await _call_endpoint("/edge/daily-summary-scheduler", "daily-summary-scheduler")
 
 
+async def run_ai_writer_scheduler():
+    """Run ai-writer-scheduler to update documentation for eligible workspaces."""
+    return await _call_endpoint("/edge/ai-writer-scheduler", "ai-writer-scheduler")
+
+
 def setup_scheduler():
     """Configure and start the scheduler with all jobs."""
     # Auto Time Scheduler - runs at 23:00 Moscow time (GMT+3)
@@ -111,7 +116,16 @@ def setup_scheduler():
         replace_existing=True,
     )
     
-    logger.info("Scheduler configured with jobs: auto_time_scheduler (23:00 MSK), daily_summary_scheduler (23:30 MSK)")
+    # AI Writer Scheduler - runs at 02:00 Moscow time (GMT+3) - during low activity hours
+    scheduler.add_job(
+        run_ai_writer_scheduler,
+        CronTrigger(hour=2, minute=0, timezone="Europe/Moscow"),
+        id="ai_writer_scheduler",
+        name="AI Writer Scheduler (02:00 MSK)",
+        replace_existing=True,
+    )
+    
+    logger.info("Scheduler configured with jobs: auto_time_scheduler (23:00 MSK), daily_summary_scheduler (23:30 MSK), ai_writer_scheduler (02:00 MSK)")
 
 
 def start_scheduler():
