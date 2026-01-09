@@ -41,7 +41,9 @@ const KPI = () => {
   const {
     toast
   } = useToast();
-  const { currentWorkspaceId } = useWorkspace();
+  const {
+    currentWorkspaceId
+  } = useWorkspace();
   const [profile, setProfile] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [stats, setStats] = useState<TaskStats>({
@@ -65,11 +67,12 @@ const KPI = () => {
       console.error('Error fetching profile:', error);
     }
   };
-
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const response = await api.get<{ hours_multiplier: number }>(`/kpi-settings/${currentWorkspaceId}`);
+      const response = await api.get<{
+        hours_multiplier: number;
+      }>(`/kpi-settings/${currentWorkspaceId}`);
       setHoursMultiplier(response.hours_multiplier ?? 1);
     } catch (error) {
       console.error('Error fetching settings:', error);
@@ -78,14 +81,12 @@ const KPI = () => {
   // Calculate final hours with overdue penalty and early completion bonus
   const calculateFinalHours = (task: Task, hoursMultiplier: number): number => {
     if (!task.estimated_hours) return 0;
-    
     let hours = task.estimated_hours * hoursMultiplier;
-    
+
     // Apply bonus/penalty if task has deadline and completion time
     if (task.deadline && task.completed_at && task.status === 'completed') {
       const deadline = new Date(task.deadline);
       const completedAt = new Date(task.completed_at);
-      
       if (completedAt > deadline) {
         // Apply overdue penalty: 5% per overdue hour
         const overdueMs = completedAt.getTime() - deadline.getTime();
@@ -100,35 +101,34 @@ const KPI = () => {
         hours = hours * (1 + bonus);
       }
     }
-    
     return hours;
   };
   const fetchTaskStats = async () => {
     if (!user) return;
     try {
       setLoading(true);
-      
+
       // Get current month start and end dates
       const now = new Date();
       const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
       const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-      
-      const response = await api.post<{ items: Task[] }>('/tasks/list', {
+      const response = await api.post<{
+        items: Task[];
+      }>('/tasks/list', {
         workspace_uuid: currentWorkspaceId,
         filters: {
-          assigned_to: user.id,
-        },
+          assigned_to: user.id
+        }
       });
-      
+
       // Filter completed tasks that were completed in current month
       const completedTasksThisMonth = response.items.filter(t => {
         if (t.status !== 'completed') return false;
-        
+
         // Filter ONLY by completion date
         const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at);
         return completedDate >= monthStart && completedDate <= monthEnd;
       });
-      
       setTasks(completedTasksThisMonth);
       const total = completedTasksThisMonth.length;
       const completed = completedTasksThisMonth.length;
@@ -138,14 +138,14 @@ const KPI = () => {
 
       // Calculate total hours using calculateFinalHours for each task with multiplier from database
       let totalEstimatedHours = completedTasksThisMonth.reduce((sum, t) => sum + calculateFinalHours(t as Task, hoursMultiplier), 0);
-      
+
       // Apply penalty and bonus percentages from profile
       const penaltyPercent = profile?.penalty_percentage || 0;
       const bonusPercent = profile?.bonus_percentage || 0;
-      
+
       // Store hours before penalties/bonuses for display
       const hoursBeforeAdjustments = totalEstimatedHours;
-      
+
       // Apply penalty first, then bonus
       totalEstimatedHours = totalEstimatedHours * (1 - penaltyPercent / 100);
       totalEstimatedHours = totalEstimatedHours * (1 + bonusPercent / 100);
@@ -180,7 +180,6 @@ const KPI = () => {
       fetchUserProfile();
     }
   }, [user, isAdmin]);
-  
   useEffect(() => {
     if (user && !isAdmin && currentWorkspaceId) {
       fetchSettings();
@@ -215,12 +214,13 @@ const KPI = () => {
           <div>
             <h1 className="font-bold text-4xl text-slate-100">KPI</h1>
             <p className="text-muted-foreground">
-              Ваши ключевые показатели эффективности за {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
+              Ваши ключевые показатели эффективности за {new Date().toLocaleDateString('ru-RU', {
+              month: 'long',
+              year: 'numeric'
+            })}
             </p>
           </div>
-          <Button onClick={fetchTaskStats} disabled={loading} variant="outline">
-            {loading ? 'Обновление...' : 'Обновить'}
-          </Button>
+          
         </div>
 
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -234,7 +234,9 @@ const KPI = () => {
             <CardContent>
               <div className="text-2xl font-bold">{stats.completed}</div>
               <p className="text-xs text-muted-foreground">
-                Выполнено в {new Date().toLocaleDateString('ru-RU', { month: 'long' })}
+                Выполнено в {new Date().toLocaleDateString('ru-RU', {
+                month: 'long'
+              })}
               </p>
             </CardContent>
           </Card>
@@ -274,7 +276,10 @@ const KPI = () => {
           <CardHeader>
             <CardTitle>Детализация по задачам</CardTitle>
             <CardDescription>
-              Задачи закрытые в {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
+              Задачи закрытые в {new Date().toLocaleDateString('ru-RU', {
+              month: 'long',
+              year: 'numeric'
+            })}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -290,11 +295,10 @@ const KPI = () => {
             {tasks.filter(t => t.estimated_hours).length > 0 ? <div className="space-y-2 mt-4">
                 <h4 className="text-sm font-medium">Задачи с оценкой:</h4>
                 {tasks.filter(t => t.estimated_hours).map(task => {
-                const estimatedHours = (task.estimated_hours || 0) * hoursMultiplier;
-                const finalHours = calculateFinalHours(task, hoursMultiplier);
-                const hasBonusPenalty = task.status === 'completed' && task.deadline && task.completed_at;
-                
-                return <div key={task.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
+              const estimatedHours = (task.estimated_hours || 0) * hoursMultiplier;
+              const finalHours = calculateFinalHours(task, hoursMultiplier);
+              const hasBonusPenalty = task.status === 'completed' && task.deadline && task.completed_at;
+              return <div key={task.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50">
                           <div className="flex-1">
                             <p className="font-medium text-sm">{task.title}</p>
                             {task.description && <p className="text-xs text-muted-foreground mt-1">
@@ -302,17 +306,13 @@ const KPI = () => {
                               </p>}
                           </div>
                           <div className="ml-4 text-right">
-                            {hasBonusPenalty ? (
-                              <>
+                            {hasBonusPenalty ? <>
                                 <p className="text-xs text-muted-foreground line-through">{estimatedHours.toFixed(1)} ч</p>
                                 <p className="font-bold text-primary">{finalHours.toFixed(1)} ч</p>
-                              </>
-                            ) : (
-                              <p className="font-bold text-primary">{estimatedHours.toFixed(1)} ч</p>
-                            )}
+                              </> : <p className="font-bold text-primary">{estimatedHours.toFixed(1)} ч</p>}
                           </div>
                          </div>;
-              })}
+            })}
               </div> : <div className="text-center py-8 text-muted-foreground">
                 <p>Пока нет задач с оценкой времени</p>
                 <p className="text-sm mt-1">Администратор может оценить ваши задачи</p>
@@ -326,7 +326,10 @@ const KPI = () => {
               <div>
                 <CardTitle>Расчёт зарплаты</CardTitle>
                 <CardDescription className="mt-1.5">
-                  За {new Date().toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}
+                  За {new Date().toLocaleDateString('ru-RU', {
+                  month: 'long',
+                  year: 'numeric'
+                })}
                 </CardDescription>
               </div>
               <RussianRuble className="h-5 w-5 text-green-500" />
@@ -342,26 +345,20 @@ const KPI = () => {
               </div>
               
               {/* Show penalty and bonus if they exist */}
-              {(profile?.penalty_percentage > 0 || profile?.bonus_percentage > 0) && (
-                <div className="pt-2 space-y-2 border-t">
-                  {profile?.penalty_percentage > 0 && (
-                    <div className="flex justify-between items-center text-sm">
+              {(profile?.penalty_percentage > 0 || profile?.bonus_percentage > 0) && <div className="pt-2 space-y-2 border-t">
+                  {profile?.penalty_percentage > 0 && <div className="flex justify-between items-center text-sm">
                       <span className="text-red-500">Штраф ({profile.penalty_percentage}%):</span>
                       <span className="font-medium text-red-500">
                         -{(stats.totalEstimatedHours / ((1 - profile.penalty_percentage / 100) * (1 + (profile.bonus_percentage || 0) / 100)) * profile.penalty_percentage / 100).toFixed(1)} ч
                       </span>
-                    </div>
-                  )}
-                  {profile?.bonus_percentage > 0 && (
-                    <div className="flex justify-between items-center text-sm">
+                    </div>}
+                  {profile?.bonus_percentage > 0 && <div className="flex justify-between items-center text-sm">
                       <span className="text-green-600">Награда (+{profile.bonus_percentage}%):</span>
                       <span className="font-medium text-green-600">
                         +{(stats.totalEstimatedHours / ((1 - (profile.penalty_percentage || 0) / 100) * (1 + profile.bonus_percentage / 100)) * (1 - (profile.penalty_percentage || 0) / 100) * profile.bonus_percentage / 100).toFixed(1)} ч
                       </span>
-                    </div>
-                  )}
-                </div>
-              )}
+                    </div>}
+                </div>}
               
               <div className="pt-3 border-t">
                 <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
