@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCHEMA_PATH="${ROOT_DIR}/SQL Design/source/schema.sql"
 SEED_PATH="${ROOT_DIR}/SQL Design/source/02-seed-super-admin.sql"
+PUSH_SUBSCRIPTIONS_PATH="${ROOT_DIR}/SQL Design/source/03-push-subscriptions.sql"
 
 CONTAINER_NAME="bm-postgres"
 IMAGE="pgvector/pgvector:pg16"
@@ -23,6 +24,11 @@ fi
 
 if [[ ! -f "${SEED_PATH}" ]]; then
   echo "Seed file not found at ${SEED_PATH}" >&2
+  exit 1
+fi
+
+if [[ ! -f "${PUSH_SUBSCRIPTIONS_PATH}" ]]; then
+  echo "Push subscriptions file not found at ${PUSH_SUBSCRIPTIONS_PATH}" >&2
   exit 1
 fi
 
@@ -55,6 +61,7 @@ trap 'rm -rf "${TEMP_DIR}"' EXIT
 
 cp "${SCHEMA_PATH}" "${TEMP_DIR}/01-schema.sql"
 cp "${SEED_PATH}" "${TEMP_DIR}/02-seed-super-admin.sql"
+cp "${PUSH_SUBSCRIPTIONS_PATH}" "${TEMP_DIR}/03-push-subscriptions.sql"
 
 echo "Starting ${CONTAINER_NAME}..."
 docker run -d \
@@ -68,6 +75,7 @@ docker run -d \
   -v "${VOLUME_NAME}:/var/lib/postgresql/data" \
   -v "${TEMP_DIR}/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro" \
   -v "${TEMP_DIR}/02-seed-super-admin.sql:/docker-entrypoint-initdb.d/02-seed-super-admin.sql:ro" \
+  -v "${TEMP_DIR}/03-push-subscriptions.sql:/docker-entrypoint-initdb.d/03-push-subscriptions.sql:ro" \
   "${IMAGE}" >/dev/null
 
 echo "PostgreSQL container is up. Connection string:"
