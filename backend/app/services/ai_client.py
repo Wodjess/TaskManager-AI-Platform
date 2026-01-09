@@ -262,7 +262,7 @@ class AIClient:
                 model_name,
                 messages,
                 max_tokens,
-                response_format={"type": "json_object"},
+                json_mode=True,
             )
             headers = {
                 "x-api-key": api_key,
@@ -373,7 +373,7 @@ class AIClient:
                 model_name,
                 messages,
                 max_tokens,
-                response_format={"type": "json_object"},
+                json_mode=True,
             )
             headers = {
                 "x-api-key": api_key,
@@ -741,7 +741,7 @@ class AIClient:
         model_name: str,
         messages: list[dict[str, str]],
         max_tokens: int,
-        response_format: dict[str, str] | None = None,
+        json_mode: bool = False,
     ) -> dict:
         system_texts: list[str] = []
         formatted_messages: list[dict[str, object]] = []
@@ -762,8 +762,11 @@ class AIClient:
             "max_tokens": max_tokens,
             "messages": formatted_messages,
         }
-        if response_format:
-            payload["response_format"] = response_format
+        if json_mode:
+            system_texts.append(
+                "Return only a valid JSON object. Do not wrap the JSON in markdown, "
+                "code fences, or additional text."
+            )
         if system_texts:
             payload["system"] = "\n\n".join(system_texts)
         return payload
