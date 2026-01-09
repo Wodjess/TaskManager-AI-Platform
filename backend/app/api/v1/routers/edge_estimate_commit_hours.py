@@ -33,7 +33,7 @@ router = APIRouter(prefix="/edge", tags=["edge-ai"])
 ACTION_KEY = "commit_hours_estimation"
 MAX_TOKENS = settings.estimate_commit_hours_max_tokens
 
-PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx", ".bsl", ".swift", ".kt", ".xml"]
+PRIMARY_EXTENSIONS = [".sh", ".py", ".cs", ".js", ".jsx", ".bsl", ".swift", ".kt", ".xml", ".java"]
 SECONDARY_EXTENSIONS = [
     ".ts",
     ".tsx",
