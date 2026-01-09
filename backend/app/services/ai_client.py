@@ -18,9 +18,13 @@ MODEL_ALIASES = {
     "deepseek v3.2 thinking": "deepseek-reasoner",
     "deepseek v3.2 non-thinking": "deepseek-chat",
     "deepseek v3.2 non thinking": "deepseek-chat",
+    "claude sonnet 4.5": "claude-sonnet-4-5",
+    "claude opus 4.5": "claude-opus-4-5",
 }
 
 ALLOWED_MODELS = {
+    "claude-opus-4-5",
+    "claude-sonnet-4-5",
     "deepseek-reasoner",
     "deepseek-chat",
     "gemini-3-flash-preview",
@@ -37,7 +41,12 @@ PROVIDER_SECRET_KEYS = {
     "openai": ["OPENAI_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
     "google": ["GOOGLE_API_KEY", "GEMINI_API_KEY"],
+    "anthropic": ["ANTHROPIC_API_KEY"],
 }
+
+ANTHROPIC_API_ENDPOINT = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = os.getenv("ANTHROPIC_VERSION", "2023-06-01")
+ANTHROPIC_STRUCTURED_OUTPUTS_BETA = "structured-outputs-2025-11-13"
 
 
 class AIClient:
@@ -93,6 +102,20 @@ class AIClient:
             response_data = await self._post_chat(endpoint, headers, payload)
             answer = self._extract_google_answer(response_data)
             await self._log_google_usage(action_key, model_name, response_data, workspace_id)
+            return answer
+
+        if provider == "anthropic":
+            endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
+            payload = self._build_anthropic_payload(model_name, messages, max_tokens)
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            answer = self._extract_anthropic_answer(response_data)
+            await self._log_anthropic_usage(action_key, model_name, response_data, workspace_id)
             return answer
 
         headers = {
@@ -233,6 +256,26 @@ class AIClient:
             await self._log_google_usage(action_key, model_name, response_data, workspace_id)
             return parsed, response_data
 
+        if provider == "anthropic":
+            endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
+            payload = self._build_anthropic_payload(
+                model_name,
+                messages,
+                max_tokens,
+                response_format={"type": "json_object"},
+            )
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            content = self._extract_anthropic_answer(response_data)
+            parsed = self._parse_json_content(content)
+            await self._log_anthropic_usage(action_key, model_name, response_data, workspace_id)
+            return parsed, response_data
+
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -322,6 +365,26 @@ class AIClient:
             content = self._extract_google_answer(response_data)
             parsed = self._parse_json_any_content(content)
             await self._log_google_usage(action_key, model_name, response_data, workspace_id)
+            return parsed
+
+        if provider == "anthropic":
+            endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
+            payload = self._build_anthropic_payload(
+                model_name,
+                messages,
+                max_tokens,
+                response_format={"type": "json_object"},
+            )
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
+                "Content-Type": "application/json",
+            }
+            response_data = await self._post_chat(endpoint, headers, payload)
+            content = self._extract_anthropic_answer(response_data)
+            parsed = self._parse_json_any_content(content)
+            await self._log_anthropic_usage(action_key, model_name, response_data, workspace_id)
             return parsed
 
         headers = {
@@ -446,6 +509,11 @@ class AIClient:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Gemini models require google provider",
+            )
+        if model_name.startswith("claude-") and provider != "anthropic":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Claude models require anthropic provider",
             )
 
     @staticmethod
@@ -669,6 +737,38 @@ class AIClient:
         return payload
 
     @staticmethod
+    def _build_anthropic_payload(
+        model_name: str,
+        messages: list[dict[str, str]],
+        max_tokens: int,
+        response_format: dict[str, str] | None = None,
+    ) -> dict:
+        system_texts: list[str] = []
+        formatted_messages: list[dict[str, object]] = []
+        for message in messages:
+            role = message.get("role")
+            content = message.get("content")
+            if not content:
+                continue
+            if role == "system":
+                system_texts.append(content)
+                continue
+            mapped_role = "assistant" if role == "assistant" else "user"
+            formatted_messages.append(
+                {"role": mapped_role, "content": [{"type": "text", "text": content}]}
+            )
+        payload: dict[str, object] = {
+            "model": model_name,
+            "max_tokens": max_tokens,
+            "messages": formatted_messages,
+        }
+        if response_format:
+            payload["response_format"] = response_format
+        if system_texts:
+            payload["system"] = "\n\n".join(system_texts)
+        return payload
+
+    @staticmethod
     def _extract_google_answer(response_data: dict) -> str:
         candidates = response_data.get("candidates") or []
         if not candidates:
@@ -687,6 +787,27 @@ class AIClient:
             part.get("text")
             for part in parts
             if isinstance(part, dict) and part.get("text")
+        ]
+        answer = "\n".join(text_chunks).strip()
+        if not answer:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        return answer
+
+    @staticmethod
+    def _extract_anthropic_answer(response_data: dict) -> str:
+        content_items = response_data.get("content") or []
+        if not content_items:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="LLM provider returned empty response",
+            )
+        text_chunks = [
+            item.get("text")
+            for item in content_items
+            if isinstance(item, dict) and item.get("type") == "text" and item.get("text")
         ]
         answer = "\n".join(text_chunks).strip()
         if not answer:
@@ -716,6 +837,25 @@ class AIClient:
             workspace_id,
         )
 
+    async def _log_anthropic_usage(
+        self,
+        action_key: str,
+        model_name: str,
+        response_data: dict,
+        workspace_id: uuid.UUID,
+    ) -> None:
+        usage = response_data.get("usage") or {}
+        prompt_tokens = int(usage.get("input_tokens") or 0)
+        completion_tokens = int(usage.get("output_tokens") or 0)
+        total_tokens = prompt_tokens + completion_tokens
+        await self._log_usage_counts(
+            action_key,
+            model_name,
+            prompt_tokens,
+            completion_tokens,
+            total_tokens,
+            workspace_id,
+        )
     async def _log_usage(
         self,
         action_key: str,

@@ -55,6 +55,15 @@ const GOOGLE_MODELS = [{
   label: "gemini-3-flash-preview",
   description: "Flash preview"
 }];
+const ANTHROPIC_MODELS = [{
+  value: "claude-sonnet-4-5",
+  label: "Claude Sonnet 4.5",
+  description: "Balanced reasoning"
+}, {
+  value: "claude-opus-4-5",
+  label: "Claude Opus 4.5",
+  description: "Highest accuracy"
+}];
 
 // Models that require Responses API (only work with OpenAI)
 const CODEX_MODELS = ["gpt-5.1-codex-max"];
@@ -63,6 +72,7 @@ const CODEX_MODELS = ["gpt-5.1-codex-max"];
 const EMBEDDING_MODEL = "text-embedding-3-large";
 const EMBEDDING_ACTION_KEY = "documentation_embeddings";
 const GOOGLE_ENDPOINT_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+const ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages";
 
 // Default AI actions that should exist for each workspace
 const DEFAULT_ACTIONS = [{
@@ -127,6 +137,8 @@ const getDefaultModelForProvider = (provider: string) => {
       return DEEPSEEK_MODELS[0].value;
     case "google":
       return GOOGLE_MODELS[1]?.value ?? GOOGLE_MODELS[0].value;
+    case "anthropic":
+      return ANTHROPIC_MODELS[0].value;
     default:
       return OPENAI_MODELS[1]?.value ?? OPENAI_MODELS[0].value;
   }
@@ -137,6 +149,8 @@ const getApiEndpointForProvider = (provider: string) => {
       return "https://api.deepseek.com/v1/chat/completions";
     case "google":
       return GOOGLE_ENDPOINT_TEMPLATE;
+    case "anthropic":
+      return ANTHROPIC_ENDPOINT;
     default:
       return "https://api.openai.com/v1/chat/completions";
   }
@@ -147,6 +161,8 @@ const getProviderLabel = (provider: string) => {
       return "DeepSeek";
     case "google":
       return "Google";
+    case "anthropic":
+      return "Anthropic";
     default:
       return "OpenAI";
   }
@@ -348,12 +364,14 @@ export const ModelsTab = () => {
   const getModelBadgeColor = (model: string, provider: string) => {
     if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
     if (provider === "google") return "bg-amber-500/20 text-amber-400 border-amber-500/30";
+    if (provider === "anthropic") return "bg-indigo-500/20 text-indigo-400 border-indigo-500/30";
     if (model.includes("codex")) return "bg-purple-500/20 text-purple-400 border-purple-500/30";
     return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
   const getProviderBadgeColor = (provider: string) => {
     if (provider === "deepseek") return "bg-emerald-500/20 text-emerald-400 border-emerald-500/30";
     if (provider === "google") return "bg-amber-500/20 text-amber-400 border-amber-500/30";
+    if (provider === "anthropic") return "bg-indigo-500/20 text-indigo-400 border-indigo-500/30";
     return "bg-blue-500/20 text-blue-400 border-blue-500/30";
   };
   const getAvailableModels = (provider: string) => {
@@ -362,6 +380,8 @@ export const ModelsTab = () => {
         return DEEPSEEK_MODELS;
       case "google":
         return GOOGLE_MODELS;
+      case "anthropic":
+        return ANTHROPIC_MODELS;
       default:
         return OPENAI_MODELS;
     }
@@ -429,7 +449,8 @@ export const ModelsTab = () => {
             <p className="text-xs text-muted-foreground">
               OpenAI: {models.filter(m => (m.api_provider || "openai") === "openai").length} | DeepSeek:{" "}
               {models.filter(m => m.api_provider === "deepseek").length} | Google:{" "}
-              {models.filter(m => m.api_provider === "google").length}
+              {models.filter(m => m.api_provider === "google").length} | Anthropic:{" "}
+              {models.filter(m => m.api_provider === "anthropic").length}
             </p>
           </CardContent>
         </Card>
@@ -506,6 +527,7 @@ export const ModelsTab = () => {
                               <SelectItem value="openai">OpenAI</SelectItem>
                               <SelectItem value="deepseek">DeepSeek</SelectItem>
                               <SelectItem value="google">Google</SelectItem>
+                              <SelectItem value="anthropic">Anthropic</SelectItem>
                             </SelectContent>
                           </Select>}
                       </TableCell>
