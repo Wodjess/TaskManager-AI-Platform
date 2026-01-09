@@ -46,6 +46,7 @@ PROVIDER_SECRET_KEYS = {
 
 ANTHROPIC_API_ENDPOINT = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = os.getenv("ANTHROPIC_VERSION", "2023-06-01")
+ANTHROPIC_STRUCTURED_OUTPUTS_BETA = "structured-outputs-2025-11-13"
 
 
 class AIClient:
@@ -109,6 +110,7 @@ class AIClient:
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
                 "Content-Type": "application/json",
             }
             response_data = await self._post_chat(endpoint, headers, payload)
@@ -256,10 +258,16 @@ class AIClient:
 
         if provider == "anthropic":
             endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
-            payload = self._build_anthropic_payload(model_name, messages, max_tokens)
+            payload = self._build_anthropic_payload(
+                model_name,
+                messages,
+                max_tokens,
+                response_format={"type": "json_object"},
+            )
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
                 "Content-Type": "application/json",
             }
             response_data = await self._post_chat(endpoint, headers, payload)
@@ -361,10 +369,16 @@ class AIClient:
 
         if provider == "anthropic":
             endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
-            payload = self._build_anthropic_payload(model_name, messages, max_tokens)
+            payload = self._build_anthropic_payload(
+                model_name,
+                messages,
+                max_tokens,
+                response_format={"type": "json_object"},
+            )
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": ANTHROPIC_VERSION,
+                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
                 "Content-Type": "application/json",
             }
             response_data = await self._post_chat(endpoint, headers, payload)
@@ -727,6 +741,7 @@ class AIClient:
         model_name: str,
         messages: list[dict[str, str]],
         max_tokens: int,
+        response_format: dict[str, str] | None = None,
     ) -> dict:
         system_texts: list[str] = []
         formatted_messages: list[dict[str, object]] = []
@@ -747,6 +762,8 @@ class AIClient:
             "max_tokens": max_tokens,
             "messages": formatted_messages,
         }
+        if response_format:
+            payload["response_format"] = response_format
         if system_texts:
             payload["system"] = "\n\n".join(system_texts)
         return payload
