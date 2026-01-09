@@ -63,6 +63,8 @@ async def create_task(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> TaskResponse:
+    from app.services.push_notifications import send_new_task_notification
+
     membership = await WorkspaceMember.fetch_member(
         db, current_user.id, payload.workspace_uuid
     )
@@ -80,6 +82,21 @@ async def create_task(
         assigned_by=current_user.id,
         payload=payload.model_dump(exclude={"workspace_uuid"}),
     )
+
+    # Send push notification to assigned user if task is assigned
+    if task.assigned_to and task.assigned_to != current_user.id:
+        try:
+            await send_new_task_notification(
+                db=db,
+                user_id=task.assigned_to,
+                task_title=task.title,
+                task_id=str(task.id),
+            )
+        except Exception as e:
+            # Don't fail task creation if notification fails
+            import logging
+            logging.getLogger(__name__).warning(f"Failed to send push notification: {e}")
+
     return _to_response(task)
 
 

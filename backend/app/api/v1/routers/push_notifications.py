@@ -1,0 +1,69 @@
+"""Push notifications API endpoints."""
+
+from __future__ import annotations
+
+import os
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.deps import get_current_user, get_db
+from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.push_subscription import PushSubscription
+from app.schemas.push_notification import (
+    PushSubscriptionCreate,
+    PushSubscriptionResponse,
+    VapidPublicKeyResponse,
+)
+
+router = APIRouter(prefix="/push", tags=["push-notifications"])
+
+
+@router.get("/vapid-public-key", response_model=VapidPublicKeyResponse)
+async def get_vapid_public_key() -> VapidPublicKeyResponse:
+    """Get the VAPID public key for push subscription."""
+    public_key = os.getenv("VAPID_PUBLIC_KEY")
+    return VapidPublicKeyResponse(public_key=public_key)
+
+
+@router.post("/subscribe", response_model=PushSubscriptionResponse)
+async def subscribe(
+    payload: PushSubscriptionCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> PushSubscriptionResponse:
+    """Subscribe to push notifications."""
+    await PushSubscription.create_subscription(
+        db=db,
+        user_id=current_user.id,
+        endpoint=payload.endpoint,
+        p256dh=payload.p256dh,
+        auth=payload.auth,
+    )
+    return PushSubscriptionResponse(
+        success=True,
+        message="Подписка на уведомления активирована",
+    )
+
+
+@router.post("/unsubscribe", response_model=PushSubscriptionResponse)
+async def unsubscribe(
+    payload: PushSubscriptionCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> PushSubscriptionResponse:
+    """Unsubscribe from push notifications."""
+    deleted = await PushSubscription.delete_subscription(
+        db=db,
+        user_id=current_user.id,
+        endpoint=payload.endpoint,
+    )
+    if deleted:
+        return PushSubscriptionResponse(
+            success=True,
+            message="Подписка на уведомления отключена",
+        )
+    return PushSubscriptionResponse(
+        success=False,
+        message="Подписка не найдена",
+    )

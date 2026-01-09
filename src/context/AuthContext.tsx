@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, clearAuthTokens, parseAccessToken, setAuthTokens } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
+import { subscribeToPushNotifications, getNotificationPermission } from '@/utils/notifications';
 
 export interface AuthUser {
   id: string;
@@ -63,6 +64,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     return () => window.removeEventListener('storage', handleStorage);
   }, [syncUserFromStorage]);
 
+  // Subscribe to push notifications after successful auth if permission granted
+  const setupPushNotifications = useCallback(async () => {
+    const permission = getNotificationPermission();
+    if (permission === 'granted') {
+      try {
+        await subscribeToPushNotifications();
+      } catch (error) {
+        console.error('Failed to setup push notifications:', error);
+      }
+    }
+  }, []);
+
   const signUp = async (invitationId: string, password: string, username: string, fullName: string) => {
     try {
       const response = await api.post<TokenPair>('/auth/register', {
@@ -74,6 +87,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
       setAuthTokens(response.access_token, response.refresh_token);
       syncUserFromStorage();
+
+      // Setup push notifications after successful registration
+      setTimeout(setupPushNotifications, 1000);
 
       toast({
         title: 'Регистрация успешна',
@@ -97,6 +113,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const response = await api.post<TokenPair>('/auth/login', { email, password });
       setAuthTokens(response.access_token, response.refresh_token);
       syncUserFromStorage();
+
+      // Setup push notifications after successful login
+      setTimeout(setupPushNotifications, 1000);
 
       toast({
         title: 'Вход выполнен',
