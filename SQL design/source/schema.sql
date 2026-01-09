@@ -86,6 +86,20 @@ CREATE TABLE IF NOT EXISTS public.ai_writer_settings (
     ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  endpoint text NOT NULL,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT push_subscriptions_pkey PRIMARY KEY (id),
+  CONSTRAINT uq_push_subscriptions_user_endpoint UNIQUE (user_id, endpoint),
+  CONSTRAINT push_subscriptions_user_id_fkey
+    FOREIGN KEY (user_id) REFERENCES public.auth_credentials(id)
+    ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS public.daily_summaries (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   date date NOT NULL,
@@ -456,6 +470,7 @@ CREATE INDEX IF NOT EXISTS idx_doc_embeddings_workspace_id ON public.documentati
 CREATE INDEX IF NOT EXISTS idx_doc_queue_workspace_id ON public.documentation_queue(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_doc_updates_workspace_id ON public.documentation_updates(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_invitations_workspace_id ON public.invitations(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id ON public.push_subscriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_workspace_id ON public.tasks(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned_to ON public.tasks(assigned_to);
 CREATE INDEX IF NOT EXISTS idx_tasks_assigned_by ON public.tasks(assigned_by);
