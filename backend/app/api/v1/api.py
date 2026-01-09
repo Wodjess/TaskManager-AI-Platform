@@ -30,6 +30,7 @@ from app.api.v1.routers import (
     git_providers,
     profiles,
     kpi_settings,
+    push_notifications,
     scheduler,
     token_usage,
     tasks,
@@ -70,5 +71,6 @@ api_router.include_router(edge_process_documentation_queue.router)
 api_router.include_router(edge_git.router)
 api_router.include_router(edge_verify_code_with_ai.router)
 api_router.include_router(git_providers.router)
+api_router.include_router(push_notifications.router)
 api_router.include_router(scheduler.router)
 api_router.include_router(tasks.router)
