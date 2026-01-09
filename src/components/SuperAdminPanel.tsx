@@ -678,6 +678,7 @@ const SuperAdminPanel = () => {
                           <SelectItem value="DEEPSEEK_API_KEY">DEEPSEEK_API_KEY</SelectItem>
                           <SelectItem value="GOOGLE_API_KEY">GOOGLE_API_KEY</SelectItem>
                           <SelectItem value="GEMINI_API_KEY">GEMINI_API_KEY</SelectItem>
+                          <SelectItem value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</SelectItem>
                         </SelectContent>
                       </Select>
                       <Input
