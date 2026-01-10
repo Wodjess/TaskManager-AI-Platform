@@ -81,16 +81,29 @@ export const getVapidPublicKey = async (): Promise<string | null> => {
  * Convert a base64 URL-safe string to a Uint8Array
  */
 const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  // Remove any whitespace or newlines
+  const cleanedString = base64String.trim().replace(/\s/g, '');
+  
+  // Add padding if needed
+  const padding = '='.repeat((4 - (cleanedString.length % 4)) % 4);
+  
+  // Convert URL-safe base64 to standard base64
+  const base64 = (cleanedString + padding)
+    .replace(/-/g, '+')
+    .replace(/_/g, '/');
 
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
+  try {
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
 
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  } catch (error) {
+    console.error('Failed to decode base64 string:', base64String);
+    throw error;
   }
-  return outputArray;
 };
 
 /**
