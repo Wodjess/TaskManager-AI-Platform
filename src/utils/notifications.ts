@@ -140,18 +140,55 @@ export const subscribeToPushNotifications = async (): Promise<boolean> => {
     // Check for existing subscription
     let subscription = await registration.pushManager.getSubscription();
 
+    // If VAPID key changed, the existing subscription can become incompatible.
+    // In that case, unsubscribe and re-subscribe with the new key.
+    const vapidKeyStorageKey = 'push_vapid_public_key';
+    const previousVapidKey = localStorage.getItem(vapidKeyStorageKey);
+
+    if (subscription && previousVapidKey && previousVapidKey !== vapidPublicKey) {
+      try {
+        await subscription.unsubscribe();
+      } catch (e) {
+        console.warn('Failed to unsubscribe previous push subscription:', e);
+      }
+      subscription = null;
+    }
+
+    localStorage.setItem(vapidKeyStorageKey, vapidPublicKey);
+
     // If no subscription exists, create one
     if (!subscription) {
       const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
-      const applicationServerKeyBuffer = (applicationServerKey.buffer as ArrayBuffer).slice(
-        applicationServerKey.byteOffset,
-        applicationServerKey.byteOffset + applicationServerKey.byteLength
-      );
 
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: applicationServerKeyBuffer,
-      });
+      // WebPush VAPID public keys should decode to 65 bytes (uncompressed P-256).
+      if (applicationServerKey.byteLength !== 65) {
+        console.warn('Unexpected VAPID public key byte length:', applicationServerKey.byteLength);
+      }
+
+      const subscribeOnce = () =>
+        registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: applicationServerKey as unknown as BufferSource,
+        });
+
+      try {
+        subscription = await subscribeOnce();
+      } catch (err) {
+        const e = err as { name?: string; message?: string };
+        console.warn('Initial push subscribe failed:', e?.name, e?.message);
+
+        // Sometimes the browser keeps a stale subscription internally; retry once after clearing it.
+        const stale = await registration.pushManager.getSubscription();
+        if (stale) {
+          try {
+            await stale.unsubscribe();
+          } catch (unsubscribeErr) {
+            console.warn('Failed to unsubscribe stale push subscription:', unsubscribeErr);
+          }
+        }
+
+        subscription = await subscribeOnce();
+      }
     }
 
     // Get subscription keys
