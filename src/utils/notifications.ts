@@ -81,27 +81,32 @@ export const getVapidPublicKey = async (): Promise<string | null> => {
  * Convert a base64 URL-safe string to a Uint8Array
  */
 const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
-  // Remove any whitespace or newlines
-  const cleanedString = base64String.trim().replace(/\s/g, '');
-  
-  // Add padding if needed
-  const padding = '='.repeat((4 - (cleanedString.length % 4)) % 4);
-  
-  // Convert URL-safe base64 to standard base64
-  const base64 = (cleanedString + padding)
+  // Some environments/servers accidentally include quotes or invisible chars in env output.
+  // Normalize aggressively so `atob` receives strict Base64.
+  const withoutInvisible = base64String
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/[\s\u200B\u200C\u200D\uFEFF]/g, '')
+    // normalize common unicode dash variants to ASCII '-'
+    .replace(/[‐‑‒–—−]/g, '-')
+    // normalize fullwidth underscore variants to ASCII '_'
+    .replace(/[＿﹍﹎]/g, '_');
+
+  const padding = '='.repeat((4 - (withoutInvisible.length % 4)) % 4);
+  const base64 = (withoutInvisible + padding)
     .replace(/-/g, '+')
-    .replace(/_/g, '/');
+    .replace(/_/g, '/')
+    // last resort: strip anything that is not valid Base64
+    .replace(/[^A-Za-z0-9+/=]/g, '');
 
   try {
     const rawData = window.atob(base64);
     const outputArray = new Uint8Array(rawData.length);
-
-    for (let i = 0; i < rawData.length; ++i) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
+    for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
     return outputArray;
   } catch (error) {
     console.error('Failed to decode base64 string:', base64String);
+    console.error('Normalized base64 length:', base64.length);
     throw error;
   }
 };
@@ -138,9 +143,14 @@ export const subscribeToPushNotifications = async (): Promise<boolean> => {
     // If no subscription exists, create one
     if (!subscription) {
       const applicationServerKey = urlBase64ToUint8Array(vapidPublicKey);
+      const applicationServerKeyBuffer = (applicationServerKey.buffer as ArrayBuffer).slice(
+        applicationServerKey.byteOffset,
+        applicationServerKey.byteOffset + applicationServerKey.byteLength
+      );
+
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: applicationServerKey.buffer as ArrayBuffer,
+        applicationServerKey: applicationServerKeyBuffer,
       });
     }
 
