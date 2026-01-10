@@ -96,6 +96,11 @@ async def run_ai_writer_scheduler():
     return await _call_endpoint("/edge/ai-writer-scheduler", "ai-writer-scheduler")
 
 
+async def run_work_reminder_scheduler():
+    """Run work-reminder-scheduler to send push notifications to users at 19:00 their local time."""
+    return await _call_endpoint("/edge/work-reminder-scheduler", "work-reminder-scheduler")
+
+
 def setup_scheduler():
     """Configure and start the scheduler with all jobs."""
     # Auto Time Scheduler - runs at 23:00 Moscow time (GMT+3)
@@ -125,7 +130,21 @@ def setup_scheduler():
         replace_existing=True,
     )
     
-    logger.info("Scheduler configured with jobs: auto_time_scheduler (23:00 MSK), daily_summary_scheduler (23:30 MSK), ai_writer_scheduler (02:00 MSK)")
+    # Work Reminder Scheduler - runs every hour to check users in different timezones
+    # It sends notifications to users where it's 19:00 in their local timezone
+    scheduler.add_job(
+        run_work_reminder_scheduler,
+        CronTrigger(minute=0, timezone="UTC"),  # Every hour at :00
+        id="work_reminder_scheduler",
+        name="Work Reminder Scheduler (every hour, sends at 19:00 local)",
+        replace_existing=True,
+    )
+    
+    logger.info(
+        "Scheduler configured with jobs: auto_time_scheduler (23:00 MSK), "
+        "daily_summary_scheduler (23:30 MSK), ai_writer_scheduler (02:00 MSK), "
+        "work_reminder_scheduler (every hour)"
+    )
 
 
 def start_scheduler():
