@@ -17,6 +17,7 @@ class ProfileResponse(BaseModel):
     safety_score_last_updated: datetime
     auto_time_enabled: bool
     gitlab_username: str | None
+    timezone: str
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -29,3 +30,4 @@ class ProfileUpdateRequest(BaseModel):
     safety_score_last_updated: datetime | None = None
     auto_time_enabled: bool | None = None
     gitlab_username: str | None = None
+    timezone: str | None = None

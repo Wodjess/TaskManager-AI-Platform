@@ -27,6 +27,7 @@ from app.api.v1.routers import (
     edge_process_documentation_queue,
     edge_git,
     edge_verify_code_with_ai,
+    edge_work_reminder_scheduler,
     git_providers,
     profiles,
     kpi_settings,
@@ -70,6 +71,7 @@ api_router.include_router(edge_summarize_daily_work.router)
 api_router.include_router(edge_process_documentation_queue.router)
 api_router.include_router(edge_git.router)
 api_router.include_router(edge_verify_code_with_ai.router)
+api_router.include_router(edge_work_reminder_scheduler.router)
 api_router.include_router(git_providers.router)
 api_router.include_router(push_notifications.router)
 api_router.include_router(scheduler.router)

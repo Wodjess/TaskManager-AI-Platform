@@ -10,6 +10,7 @@ from app.scheduler import (
     run_ai_writer_scheduler,
     run_auto_time_scheduler,
     run_daily_summary_scheduler,
+    run_work_reminder_scheduler,
 )
 
 router = APIRouter(prefix="/scheduler", tags=["scheduler"])
@@ -39,4 +40,11 @@ async def trigger_daily_summary(_: None = Depends(require_super_admin)):
 async def trigger_ai_writer(_: None = Depends(require_super_admin)):
     """Manually trigger ai-writer-scheduler. Super admin only."""
     result = await run_ai_writer_scheduler()
+    return result
+
+
+@router.post("/trigger/work-reminder")
+async def trigger_work_reminder(_: None = Depends(require_super_admin)):
+    """Manually trigger work-reminder-scheduler. Super admin only."""
+    result = await run_work_reminder_scheduler()
     return result
