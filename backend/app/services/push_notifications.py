@@ -15,11 +15,22 @@ from app.db.models.push_subscription import PushSubscription
 logger = logging.getLogger(__name__)
 
 
-def get_vapid_keys() -> tuple[str | None, str | None, str | None]:
+def get_vapid_keys() -> tuple[str | None, str | None, str]:
     """Get VAPID keys from environment."""
     public_key = os.getenv("VAPID_PUBLIC_KEY")
     private_key = os.getenv("VAPID_PRIVATE_KEY")
-    email = os.getenv("VAPID_EMAIL", "mailto:admin@swifttask.ru")
+    
+    # Handle empty or missing VAPID_EMAIL properly
+    email = (os.getenv("VAPID_EMAIL") or "").strip()
+    
+    # Use default if empty
+    if not email:
+        email = "mailto:admin@swifttask.ru"
+    
+    # Ensure mailto: prefix
+    if not email.startswith("mailto:"):
+        email = f"mailto:{email}"
+    
     return public_key, private_key, email
 
 
