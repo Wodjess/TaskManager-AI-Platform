@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
+from pathlib import Path
 from uuid import UUID
 
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives import serialization
 from pywebpush import webpush, WebPushException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,20 +18,47 @@ from app.db.models.push_subscription import PushSubscription
 
 logger = logging.getLogger(__name__)
 
+# Path to VAPID key files
+_BASE_PATH = Path(__file__).parent.parent.parent  # backend/
+_PRIVATE_KEY_PATH = _BASE_PATH / "private_key.pem"
+_PUBLIC_KEY_PATH = _BASE_PATH / "public_key.pem"
+
 
 def get_vapid_keys() -> tuple[str | None, str | None, str]:
-    """Get VAPID keys from environment."""
-    public_key = os.getenv("VAPID_PUBLIC_KEY")
-    private_key = os.getenv("VAPID_PRIVATE_KEY")
+    """Get VAPID keys from PEM files in backend/ directory."""
+    public_key = None
+    private_key = None
     
-    # Handle empty or missing VAPID_EMAIL properly
+    # Read private key path - pywebpush accepts path to PEM file
+    if _PRIVATE_KEY_PATH.exists():
+        private_key = str(_PRIVATE_KEY_PATH)
+        logger.debug(f"Using private key from: {private_key}")
+    else:
+        logger.warning(f"Private key file not found: {_PRIVATE_KEY_PATH}")
+    
+    # Read and convert public key to base64 URL-safe format for frontend
+    if _PUBLIC_KEY_PATH.exists():
+        try:
+            with open(_PUBLIC_KEY_PATH, "rb") as f:
+                pem_data = f.read()
+                key = serialization.load_pem_public_key(pem_data, backend=default_backend())
+                # Get raw bytes (65 bytes for P-256 uncompressed point)
+                raw_bytes = key.public_bytes(
+                    encoding=serialization.Encoding.X962,
+                    format=serialization.PublicFormat.UncompressedPoint
+                )
+                # Convert to base64 URL-safe without padding
+                public_key = base64.urlsafe_b64encode(raw_bytes).rstrip(b'=').decode('ascii')
+                logger.debug(f"Loaded public key, length: {len(public_key)}")
+        except Exception as e:
+            logger.error(f"Failed to load public key: {e}")
+    else:
+        logger.warning(f"Public key file not found: {_PUBLIC_KEY_PATH}")
+    
+    # Email for VAPID claims
     email = (os.getenv("VAPID_EMAIL") or "").strip()
-    
-    # Use default if empty
     if not email:
         email = "mailto:admin@swifttask.ru"
-    
-    # Ensure mailto: prefix
     if not email.startswith("mailto:"):
         email = f"mailto:{email}"
     
