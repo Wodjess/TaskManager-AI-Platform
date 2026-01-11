@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +13,7 @@ from app.schemas.push_notification import (
     PushSubscriptionResponse,
     VapidPublicKeyResponse,
 )
+from app.services.push_notifications import get_vapid_keys
 
 router = APIRouter(prefix="/push", tags=["push-notifications"])
 
@@ -22,7 +21,7 @@ router = APIRouter(prefix="/push", tags=["push-notifications"])
 @router.get("/vapid-public-key", response_model=VapidPublicKeyResponse)
 async def get_vapid_public_key() -> VapidPublicKeyResponse:
     """Get the VAPID public key for push subscription."""
-    public_key = os.getenv("VAPID_PUBLIC_KEY")
+    public_key, _, _ = get_vapid_keys()
     return VapidPublicKeyResponse(public_key=public_key)
 
 
