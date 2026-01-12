@@ -110,7 +110,6 @@ class AIClient:
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": ANTHROPIC_VERSION,
-                "anthropic-beta": ANTHROPIC_STRUCTURED_OUTPUTS_BETA,
                 "Content-Type": "application/json",
             }
             response_data = await self._post_chat(endpoint, headers, payload)
@@ -644,14 +643,47 @@ class AIClient:
         return AIClient._parse_json_any_content(content)
 
     @staticmethod
+    def _clean_json_from_markdown(content: str) -> str:
+        """Remove markdown code fences and extract JSON from response."""
+        content = content.strip()
+
+        # Remove ```json ... ``` wrapper
+        if content.startswith("```json"):
+            content = content[7:]
+        elif content.startswith("```"):
+            content = content[3:]
+
+        if content.endswith("```"):
+            content = content[:-3]
+
+        content = content.strip()
+
+        # Try to find JSON object boundaries if there's extra text
+        if not content.startswith("{"):
+            start = content.find("{")
+            if start != -1:
+                content = content[start:]
+
+        if not content.endswith("}"):
+            end = content.rfind("}")
+            if end != -1:
+                content = content[: end + 1]
+
+        return content.strip()
+
+    @staticmethod
     def _parse_json_content(content: str | dict) -> dict:
-        try:
-            parsed = json.loads(content) if isinstance(content, str) else content
-        except json.JSONDecodeError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="LLM provider returned invalid JSON",
-            ) from exc
+        if isinstance(content, dict):
+            parsed = content
+        else:
+            cleaned = AIClient._clean_json_from_markdown(content)
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="LLM provider returned invalid JSON",
+                ) from exc
 
         if not isinstance(parsed, dict):
             raise HTTPException(
@@ -682,13 +714,17 @@ class AIClient:
 
     @staticmethod
     def _parse_json_any_content(content: str | dict) -> dict:
-        try:
-            parsed = json.loads(content) if isinstance(content, str) else content
-        except json.JSONDecodeError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="LLM provider returned invalid JSON",
-            ) from exc
+        if isinstance(content, dict):
+            parsed = content
+        else:
+            cleaned = AIClient._clean_json_from_markdown(content)
+            try:
+                parsed = json.loads(cleaned)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="LLM provider returned invalid JSON",
+                ) from exc
 
         if not isinstance(parsed, dict):
             raise HTTPException(
