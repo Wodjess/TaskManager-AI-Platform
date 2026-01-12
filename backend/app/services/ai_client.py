@@ -799,9 +799,16 @@ class AIClient:
             "messages": formatted_messages,
         }
         if json_mode:
+            # Use Anthropic structured outputs API for guaranteed JSON
+            payload["output_format"] = {
+                "type": "json_schema",
+                "schema": {
+                    "type": "object",
+                    "additionalProperties": True,
+                },
+            }
             system_texts.append(
-                "Return only a valid JSON object. Do not wrap the JSON in markdown, "
-                "code fences, or additional text."
+                "Return a valid JSON object with the requested structure."
             )
         if system_texts:
             payload["system"] = "\n\n".join(system_texts)
