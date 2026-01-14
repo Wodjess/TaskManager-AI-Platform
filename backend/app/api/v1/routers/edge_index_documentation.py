@@ -16,9 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.routers.edge_estimate_commit_hours import _resolve_workspace_access
 from app.core.deps import get_db
 from app.db.models.documentation_embedding import DocumentationEmbedding
+from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.edge_index_documentation import EdgeIndexDocumentationResponse
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
+
+DOC_PROJECT_ID_KEY = "documentation_project_id"
 
 router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 
@@ -223,15 +226,80 @@ async def _fetch_github_file_content(
         return ""
 
 
+async def _get_saved_doc_project_id(db: AsyncSession, workspace_id: uuid.UUID) -> int | None:
+    """Get saved Documentation project ID from workspace_secrets."""
+    result = await db.execute(
+        select(WorkspaceSecret).where(
+            WorkspaceSecret.workspace_id == workspace_id,
+            WorkspaceSecret.secret_key == DOC_PROJECT_ID_KEY
+        )
+    )
+    secret = result.scalar_one_or_none()
+    if secret:
+        try:
+            return int(secret.secret_value)
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+async def _save_doc_project_id(db: AsyncSession, workspace_id: uuid.UUID, project_id: int) -> None:
+    """Save Documentation project ID to workspace_secrets."""
+    existing = await db.execute(
+        select(WorkspaceSecret).where(
+            WorkspaceSecret.workspace_id == workspace_id,
+            WorkspaceSecret.secret_key == DOC_PROJECT_ID_KEY
+        )
+    )
+    secret = existing.scalar_one_or_none()
+    if secret:
+        secret.secret_value = str(project_id)
+        secret.updated_at = datetime.now(timezone.utc)
+    else:
+        db.add(WorkspaceSecret(
+            workspace_id=workspace_id,
+            secret_key=DOC_PROJECT_ID_KEY,
+            secret_value=str(project_id)
+        ))
+    await db.commit()
+    logger.info("Saved documentation_project_id=%d for workspace=%s", project_id, workspace_id)
+
+
 async def _fetch_gitlab_project(
     base_url: str,
     token: str,
     project_name: str,
+    saved_project_id: int | None = None,
 ) -> dict[str, Any]:
     headers = {"PRIVATE-TOKEN": token}
-    # NOTE: base_url is expected to already include .../api/v4 (see GitProviderService)
+    
+    # If we have a saved project ID, try to use it directly first
+    if saved_project_id:
+        url = f"{base_url.rstrip('/')}/projects/{saved_project_id}"
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code == 200:
+            project = resp.json()
+            if project.get("name") == project_name:
+                logger.info(
+                    "Using saved project: id=%d, path=%s",
+                    saved_project_id, project.get("path_with_namespace")
+                )
+                return project
+        # Project not found or name changed - fall through to search
+        logger.warning(
+            "Saved project_id=%d not found or name changed, searching...",
+            saved_project_id
+        )
+    
+    # Search for project, sorted by created_at ASC to get the oldest one first
     url = f"{base_url.rstrip('/')}/projects"
-    params = {"search": project_name, "per_page": 100}
+    params = {
+        "search": project_name,
+        "per_page": 100,
+        "order_by": "created_at",
+        "sort": "asc",
+    }
     async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
         resp = await client.get(url, headers=headers, params=params)
     if resp.status_code >= 400:
@@ -240,8 +308,13 @@ async def _fetch_gitlab_project(
             detail=f"GitLab projects error: {resp.text}",
         )
     projects = resp.json() or []
+    # Take the OLDEST project with exact name match
     exact = next((p for p in projects if p.get("name") == project_name), None)
     if exact:
+        logger.info(
+            "Found project by search: id=%d, path=%s, created_at=%s",
+            exact.get("id"), exact.get("path_with_namespace"), exact.get("created_at")
+        )
         return exact
     if projects:
         return projects[0]
@@ -370,10 +443,19 @@ async def run_index_documentation(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="GitLab base URL not configured",
             )
+        # Get saved project ID to ensure we use the same Documentation repo
+        saved_project_id = await _get_saved_doc_project_id(db, workspace_uuid)
+        
         project = await _fetch_gitlab_project(
-            provider.base_url, provider.token, DOCUMENTATION_PROJECT
+            provider.base_url, provider.token, DOCUMENTATION_PROJECT,
+            saved_project_id=saved_project_id
         )
         project_id = int(project["id"])
+        
+        # Save project ID if it's new or different
+        if saved_project_id != project_id:
+            await _save_doc_project_id(db, workspace_uuid, project_id)
+        
         branch = project.get("default_branch") or "main"
         tree = await _fetch_gitlab_tree(provider.base_url, provider.token, project_id, branch)
         for item in tree:

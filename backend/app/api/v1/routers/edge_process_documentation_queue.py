@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,11 @@ from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
+from app.db.models.workspace_secret import WorkspaceSecret
+
+logger = logging.getLogger(__name__)
+
+DOC_PROJECT_ID_KEY = "documentation_project_id"
 from app.schemas.edge_process_documentation_queue import (
     EdgeProcessDocumentationQueueResponse,
 )
@@ -287,13 +293,54 @@ async def _generate_documentation(
     )
 
 
+async def _get_saved_doc_project_id(db: AsyncSession, workspace_id: uuid.UUID) -> int | None:
+    """Get saved Documentation project ID from workspace_secrets."""
+    result = await db.execute(
+        select(WorkspaceSecret).where(
+            WorkspaceSecret.workspace_id == workspace_id,
+            WorkspaceSecret.secret_key == DOC_PROJECT_ID_KEY
+        )
+    )
+    secret = result.scalar_one_or_none()
+    if secret:
+        try:
+            return int(secret.secret_value)
+        except (ValueError, TypeError):
+            return None
+    return None
+
+
+async def _save_doc_project_id(db: AsyncSession, workspace_id: uuid.UUID, project_id: int) -> None:
+    """Save Documentation project ID to workspace_secrets."""
+    existing = await db.execute(
+        select(WorkspaceSecret).where(
+            WorkspaceSecret.workspace_id == workspace_id,
+            WorkspaceSecret.secret_key == DOC_PROJECT_ID_KEY
+        )
+    )
+    secret = existing.scalar_one_or_none()
+    if secret:
+        secret.secret_value = str(project_id)
+        secret.updated_at = datetime.now(timezone.utc)
+    else:
+        db.add(WorkspaceSecret(
+            workspace_id=workspace_id,
+            secret_key=DOC_PROJECT_ID_KEY,
+            secret_value=str(project_id)
+        ))
+    await db.commit()
+    logger.info("Saved documentation_project_id=%d for workspace=%s", project_id, workspace_id)
+
+
 async def _write_to_documentation_repo(
     provider: GitProviderConfig,
     path: str,
     content: str,
+    db: AsyncSession | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> None:
     if provider.provider == "gitlab":
-        await _write_to_gitlab(provider, path, content)
+        await _write_to_gitlab(provider, path, content, db, workspace_id)
         return
     if provider.provider == "github":
         await _write_to_github(provider, path, content)
@@ -307,6 +354,8 @@ async def _write_to_gitlab(
     provider: GitProviderConfig,
     path: str,
     content: str,
+    db: AsyncSession | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> None:
     timeout = httpx.Timeout(30.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -314,41 +363,89 @@ async def _write_to_gitlab(
             "PRIVATE-TOKEN": provider.token,
             "Content-Type": "application/json",
         }
-        projects_response = await client.get(
-            f"{provider.base_url}/projects",
-            headers=headers,
-            params={"search": DOCUMENTATION_PROJECT, "min_access_level": 10},
-        )
-        if projects_response.status_code >= 400:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to find Documentation project",
+        
+        doc_project_id: int | None = None
+        
+        # Try to use saved project ID first
+        if db and workspace_id:
+            doc_project_id = await _get_saved_doc_project_id(db, workspace_id)
+            if doc_project_id:
+                # Verify project still exists
+                verify_resp = await client.get(
+                    f"{provider.base_url}/projects/{doc_project_id}",
+                    headers=headers,
+                )
+                if verify_resp.status_code == 200:
+                    project_data = verify_resp.json()
+                    if project_data.get("name") == DOCUMENTATION_PROJECT:
+                        logger.info(
+                            "Using saved Documentation project: id=%d, path=%s",
+                            doc_project_id, project_data.get("path_with_namespace")
+                        )
+                    else:
+                        logger.warning(
+                            "Saved project_id=%d name changed, searching...",
+                            doc_project_id
+                        )
+                        doc_project_id = None
+                else:
+                    logger.warning(
+                        "Saved project_id=%d not found, searching...",
+                        doc_project_id
+                    )
+                    doc_project_id = None
+        
+        # Search for project if we don't have a valid saved ID
+        if not doc_project_id:
+            projects_response = await client.get(
+                f"{provider.base_url}/projects",
+                headers=headers,
+                params={
+                    "search": DOCUMENTATION_PROJECT,
+                    "min_access_level": 10,
+                    "order_by": "created_at",
+                    "sort": "asc",
+                },
             )
-        projects = projects_response.json()
-        doc_project = next(
-            (
-                project
-                for project in projects
-                if project.get("name") == DOCUMENTATION_PROJECT
-            ),
-            None,
-        )
-        if not doc_project:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Documentation project not found",
+            if projects_response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to find Documentation project",
+                )
+            projects = projects_response.json()
+            doc_project = next(
+                (
+                    project
+                    for project in projects
+                    if project.get("name") == DOCUMENTATION_PROJECT
+                ),
+                None,
             )
+            if not doc_project:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Documentation project not found",
+                )
+            doc_project_id = doc_project["id"]
+            logger.info(
+                "Found Documentation project by search: id=%d, path=%s, created_at=%s",
+                doc_project_id, doc_project.get("path_with_namespace"), doc_project.get("created_at")
+            )
+            
+            # Save the project ID for future use
+            if db and workspace_id:
+                await _save_doc_project_id(db, workspace_id, doc_project_id)
 
         encoded_path = quote(path, safe="")
         exists_response = await client.get(
-            f"{provider.base_url}/projects/{doc_project['id']}/repository/files/{encoded_path}",
+            f"{provider.base_url}/projects/{doc_project_id}/repository/files/{encoded_path}",
             headers=headers,
             params={"ref": "main"},
         )
         file_exists = exists_response.status_code < 400
         method = client.put if file_exists else client.post
         response = await method(
-            f"{provider.base_url}/projects/{doc_project['id']}/repository/files/{encoded_path}",
+            f"{provider.base_url}/projects/{doc_project_id}/repository/files/{encoded_path}",
             headers=headers,
             json={
                 "branch": "main",
@@ -513,7 +610,10 @@ async def process_documentation_queue(
             f"{queue_item.repo_name}/{queue_item.branch_name}/"
             f"{queue_item.file_path}.Doc(1).txt"
         )
-        await _write_to_documentation_repo(context.provider, doc_path, documentation)
+        await _write_to_documentation_repo(
+            context.provider, doc_path, documentation,
+            db=db, workspace_id=context.workspace_id
+        )
 
         queue_item.status = "success"
         queue_item.completed_at = datetime.now(timezone.utc)

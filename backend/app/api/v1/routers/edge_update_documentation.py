@@ -423,7 +423,10 @@ async def _process_queue_background(
                     f"{repo_name_copy}/{branch_name_copy}/"
                     f"{file_path_copy}.Doc(1).txt"
                 )
-                await _write_to_documentation_repo(provider, doc_path, documentation)
+                await _write_to_documentation_repo(
+                    provider, doc_path, documentation,
+                    db=db, workspace_id=workspace_id
+                )
                 
                 # Успешно обработано - обновляем в новой сессии
                 queue_item_refresh = await db.get(DocumentationQueue, queue_item_id)
