@@ -7,6 +7,7 @@ class AIWriterSettingResponse(BaseModel):
     days_period: int
     enabled: bool
     updated_at: str | None = None
+    last_run_at: str | None = None
 
 
 class AIWriterSettingUpdateRequest(BaseModel):
