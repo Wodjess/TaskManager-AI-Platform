@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +32,23 @@ async def _load_workspace_secrets(db: AsyncSession, workspace_id: str) -> dict[s
     return {row.secret_key: row.secret_value for row in result.scalars().all()}
 
 
+def _should_run(setting: AIWriterSetting) -> tuple[bool, str]:
+    """Check if enough days have passed since last run.
+    
+    Returns (should_run, reason).
+    """
+    if not setting.last_run_at:
+        return True, "First run (no previous execution)"
+    
+    now = datetime.now(timezone.utc)
+    days_since_last_run = (now - setting.last_run_at).days
+    
+    if days_since_last_run < setting.days_period:
+        return False, f"Last run {days_since_last_run} day(s) ago, waiting for {setting.days_period}-day interval"
+    
+    return True, f"{days_since_last_run} day(s) since last run, interval of {setting.days_period} reached"
+
+
 @router.post("/ai-writer-scheduler")
 async def ai_writer_scheduler(
     request: Request,
@@ -39,6 +58,7 @@ async def ai_writer_scheduler(
     """Cron endpoint that triggers `update-documentation` for eligible workspaces.
 
     Matches the behaviour of the former Supabase Edge Function `ai-writer-scheduler`.
+    Respects days_period setting - only runs if enough days have passed since last_run_at.
     """
 
     workspace_id_filter = request.headers.get("x-workspace-id")
@@ -51,11 +71,26 @@ async def ai_writer_scheduler(
     settings_rows = settings_result.scalars().all()
 
     processed = 0
+    skipped_interval = 0
     results: list[dict] = []
 
     for setting in settings_rows:
         workspace = await db.get(Workspace, setting.workspace_id)
         if not workspace or not workspace.is_active:
+            continue
+
+        # Check if enough days have passed since last run
+        should_run, reason = _should_run(setting)
+        if not should_run:
+            skipped_interval += 1
+            results.append(
+                {
+                    "workspace_id": str(workspace.id),
+                    "workspace_name": workspace.name,
+                    "status": "skipped",
+                    "reason": reason,
+                }
+            )
             continue
 
         secrets = await _load_workspace_secrets(db, str(workspace.id))
@@ -76,12 +111,18 @@ async def ai_writer_scheduler(
                 workspace_id=str(workspace.id),
                 days=setting.days_period,
             )
+            
+            # Update last_run_at after successful execution
+            setting.last_run_at = datetime.now(timezone.utc)
+            await db.commit()
+            
             processed += 1
             results.append(
                 {
                     "workspace_id": str(workspace.id),
                     "workspace_name": workspace.name,
                     "status": "success",
+                    "reason": reason,
                 }
             )
         except Exception as exc:  # noqa: BLE001
@@ -98,5 +139,6 @@ async def ai_writer_scheduler(
         "message": "AI Writer Scheduler completed",
         "total_workspaces": len(settings_rows),
         "processed_workspaces": processed,
+        "skipped_interval": skipped_interval,
         "results": results,
     }

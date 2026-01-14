@@ -25,6 +25,7 @@ def _to_response(setting: AIWriterSetting) -> AIWriterSettingResponse:
         days_period=setting.days_period,
         enabled=setting.enabled,
         updated_at=setting.updated_at.isoformat() if setting.updated_at else None,
+        last_run_at=setting.last_run_at.isoformat() if setting.last_run_at else None,
     )
 
 
