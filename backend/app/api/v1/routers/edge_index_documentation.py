@@ -77,6 +77,46 @@ def _embedding_to_vector_literal(embedding: list[float]) -> str:
     return "[" + ", ".join(str(value) for value in embedding) + "]"
 
 
+async def _ensure_unique_constraint(db: AsyncSession) -> None:
+    """Ensure UNIQUE constraint exists on (file_path, workspace_id)."""
+    check_query = text("""
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_class r ON r.oid = c.conrelid
+        JOIN pg_namespace ns ON ns.oid = r.relnamespace
+        WHERE ns.nspname = 'public'
+          AND r.relname = 'documentation_embeddings'
+          AND c.contype = 'u'
+          AND c.conname = 'documentation_embeddings_file_path_workspace_key'
+    """)
+    result = await db.execute(check_query)
+    if result.scalar() is None:
+        logger.info("UNIQUE constraint missing, creating it...")
+        # Remove duplicates first - keep the most recent one
+        dedup_query = text("""
+            WITH ranked AS (
+                SELECT id, row_number() OVER (
+                    PARTITION BY file_path, workspace_id
+                    ORDER BY updated_at DESC, created_at DESC, id DESC
+                ) AS rn
+                FROM documentation_embeddings
+            )
+            DELETE FROM documentation_embeddings
+            WHERE id IN (SELECT id FROM ranked WHERE rn > 1)
+        """)
+        del_result = await db.execute(dedup_query)
+        logger.info("Deleted %d duplicate embeddings", del_result.rowcount)
+
+        # Create constraint
+        create_query = text("""
+            ALTER TABLE documentation_embeddings
+            ADD CONSTRAINT documentation_embeddings_file_path_workspace_key
+            UNIQUE (file_path, workspace_id)
+        """)
+        await db.execute(create_query)
+        await db.commit()
+        logger.info("Created UNIQUE constraint on documentation_embeddings")
+
+
 async def _upsert_embedding(
     db: AsyncSession,
     file_path: str,
@@ -85,6 +125,10 @@ async def _upsert_embedding(
     embedding: list[float],
     workspace_id: uuid.UUID,
 ) -> None:
+    logger.debug(
+        "Upserting embedding: file_path=%s, workspace_id=%s, sha=%s",
+        file_path, workspace_id, file_sha[:16] if file_sha else "empty"
+    )
     embedding_literal = _embedding_to_vector_literal(embedding)
     query = text(
         """
@@ -306,6 +350,8 @@ async def run_index_documentation(
 
     Used by /edge/index-documentation and by internal cron flows.
     """
+    # Ensure UNIQUE constraint exists before indexing
+    await _ensure_unique_constraint(db)
 
     service = GitProviderService(db)
     provider = await service.get_provider_config(workspace_id=str(workspace_uuid))
@@ -497,6 +543,11 @@ async def run_index_documentation(
             )
             deleted += len(batch)
         await db.commit()
+
+    logger.info(
+        "Indexing complete: indexed=%d, updated=%d, skipped=%d, deleted=%d, errors=%d",
+        indexed, updated, skipped, deleted, errors
+    )
 
     return EdgeIndexDocumentationResponse(
         success=True,
