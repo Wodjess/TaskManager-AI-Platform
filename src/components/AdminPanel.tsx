@@ -367,6 +367,14 @@ const AdminPanel = () => {
     }
   };
 
+  const handleTaskUpdated = (updatedTask: Task) => {
+    setTasks(prevTasks => 
+      prevTasks.map(task => 
+        task.id === updatedTask.id ? { ...task, ...updatedTask } : task
+      )
+    );
+  };
+
   const handleCreateTask = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!currentWorkspace) {
@@ -1100,6 +1108,7 @@ const AdminPanel = () => {
                       showAssignee={true}
                       isAdmin={true}
                       onStatusChange={handleStatusChange}
+                      onTaskUpdated={handleTaskUpdated}
                       onEditTask={(task) => {
                         setEditingTask(task);
                         setEditTaskCanvas({ 

@@ -13,6 +13,7 @@ from app.schemas.task import (
     TaskGetRequest,
     TaskListRequest,
     TaskResponse,
+    TaskToggleCheckboxRequest,
     TaskUpdateRequest,
     TaskVerifyResponse,
     TaskVerifyCodeRequest,
@@ -209,6 +210,27 @@ async def delete_task(
         db, workspace_id=payload.workspace_uuid, task_id=payload.task_id
     )
     return {"status": "deleted"}
+
+
+@router.post("/toggle-checkbox", response_model=TaskResponse)
+async def toggle_checkbox(
+    payload: TaskToggleCheckboxRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> TaskResponse:
+    """Toggle a checkbox in task description.
+    
+    Allowed for assigned user or workspace admin.
+    """
+    task = await tasks_service.toggle_checkbox(
+        db,
+        workspace_id=payload.workspace_uuid,
+        task_id=payload.task_id,
+        user_id=current_user.id,
+        checkbox_index=payload.checkbox_index,
+        checked=payload.checked,
+    )
+    return _to_response(task)
 
 
 @router.post("/verify-code-with-ai", response_model=TaskVerifyResponse)

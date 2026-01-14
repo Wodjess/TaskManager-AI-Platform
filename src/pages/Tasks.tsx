@@ -147,6 +147,14 @@ const Tasks = () => {
     }
   };
 
+  const handleTaskUpdated = (updatedTask: Task) => {
+    setTasks(prevTasks => 
+      prevTasks.map(task => 
+        task.id === updatedTask.id ? updatedTask : task
+      )
+    );
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -174,6 +182,7 @@ const Tasks = () => {
               key={task.id}
               task={task}
               onStatusChange={handleStatusChange}
+              onTaskUpdated={handleTaskUpdated}
               currentUsername={userProfile?.username || 'user'}
               currentUserId={user?.id || ''}
               isAdmin={isAdmin}

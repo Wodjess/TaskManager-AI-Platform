@@ -112,6 +112,13 @@ class TaskDeleteRequest(BaseModel):
     task_id: str
 
 
+class TaskToggleCheckboxRequest(BaseModel):
+    workspace_uuid: str
+    task_id: str
+    checkbox_index: int
+    checked: bool
+
+
 class TaskVerifyCodeRequest(BaseModel):
     task_id: str | None = None
     workspace_uuid: str | None = None

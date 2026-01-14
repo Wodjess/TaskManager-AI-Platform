@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 import uuid
@@ -209,6 +210,86 @@ async def delete_task(
         )
     await db.delete(task)
     await db.commit()
+
+
+async def toggle_checkbox(
+    db: AsyncSession,
+    *,
+    workspace_id: str,
+    task_id: str,
+    user_id: uuid.UUID,
+    checkbox_index: int,
+    checked: bool,
+) -> Task:
+    """Toggle a checkbox in task description.
+    
+    Only updates the specific checkbox line, preserving all other content.
+    Allowed for assigned users and admins.
+    """
+    result = await db.execute(
+        select(Task).where(Task.id == task_id, Task.workspace_id == workspace_id)
+    )
+    task = result.scalars().first()
+    if not task:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+        )
+    
+    # Check if user is assigned or admin
+    is_assigned = task.assigned_to == user_id
+    is_admin = False
+    
+    if not is_assigned:
+        membership = await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.user_id == user_id,
+                WorkspaceMember.workspace_id == workspace_id,
+            )
+        )
+        member = membership.scalars().first()
+        if member and member.role in ("admin", "super_admin"):
+            is_admin = True
+    
+    if not is_assigned and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only assigned user or admin can toggle checkboxes",
+        )
+    
+    if not task.description:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task has no description",
+        )
+    
+    lines = task.description.split('\n')
+    checkbox_pattern = re.compile(r'^(\s*-\s*\[)([ xX])(\]\s*.*)$')
+    
+    current_checkbox_index = 0
+    found = False
+    
+    for i, line in enumerate(lines):
+        match = checkbox_pattern.match(line)
+        if match:
+            if current_checkbox_index == checkbox_index:
+                # Toggle this checkbox
+                new_state = 'x' if checked else ' '
+                lines[i] = f"{match.group(1)}{new_state}{match.group(3)}"
+                found = True
+                break
+            current_checkbox_index += 1
+    
+    if not found:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Checkbox at index {checkbox_index} not found",
+        )
+    
+    task.description = '\n'.join(lines)
+    task.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(task)
+    return task
 
 
 def _build_history_context(verification_history: list[dict]) -> str:
