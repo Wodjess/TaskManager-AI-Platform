@@ -8,6 +8,7 @@ import { useState } from 'react';
 import CommitSelector from './CommitSelector';
 import { TaskVerificationChat } from './TaskVerificationChat';
 import { api, parseAccessToken } from '@/integrations/api/client';
+import { useToast } from '@/hooks/use-toast';
 
 interface Task {
   id: string;
@@ -35,14 +36,17 @@ interface TaskCardProps {
   onStatusChange?: (taskId: string, newStatus: 'pending' | 'in_progress' | 'completed') => void;
   onEditTask?: (task: Task) => void;
   onDeleteTask?: (task: Task) => void;
+  onTaskUpdated?: (updatedTask: Task) => void;
   showAssignee?: boolean;
   isAdmin?: boolean;
   currentUsername?: string;
   currentUserId?: string;
 }
 
-const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee = false, isAdmin = false, currentUsername = 'user', currentUserId = '' }: TaskCardProps) => {
+const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdated, showAssignee = false, isAdmin = false, currentUsername = 'user', currentUserId = '' }: TaskCardProps) => {
   const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
+  const { toast } = useToast();
+  
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
@@ -110,9 +114,42 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
   };
 
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
+  const canInteractWithCheckboxes = task.assigned_to === currentUserId || isAdmin;
 
   const handleCompleteClick = () => {
     setCommitSelectorOpen(true);
+  };
+
+  const handleCheckboxChange = async (checkboxIndex: number, checked: boolean) => {
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось определить рабочее пространство",
+      });
+      return;
+    }
+
+    try {
+      const updatedTask = await api.post<Task>('/tasks/toggle-checkbox', {
+        workspace_uuid: workspaceId,
+        task_id: task.id,
+        checkbox_index: checkboxIndex,
+        checked: checked,
+      });
+
+      if (updatedTask && onTaskUpdated) {
+        onTaskUpdated(updatedTask);
+      }
+    } catch (error) {
+      console.error('Failed to toggle checkbox:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось обновить чекбокс",
+      });
+    }
   };
 
   const handleCommitVerificationSuccess = async () => {
@@ -158,7 +195,11 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, showAssignee
             <CardTitle className="text-lg break-words">{task.title}</CardTitle>
             {task.description && (
               <div className="mt-3">
-                <TaskDescription description={task.description} />
+                <TaskDescription 
+                  description={task.description}
+                  isInteractive={canInteractWithCheckboxes}
+                  onCheckboxChange={handleCheckboxChange}
+                />
               </div>
             )}
             {(task.canvas_nodes && task.canvas_nodes.length > 0) && (

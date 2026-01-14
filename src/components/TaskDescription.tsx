@@ -1,14 +1,22 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Copy, Check } from 'lucide-react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 
 interface TaskDescriptionProps {
   description: string;
   className?: string;
+  isInteractive?: boolean;
+  onCheckboxChange?: (checkboxIndex: number, checked: boolean) => void;
 }
 
-const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
+const TaskDescription = ({ 
+  description, 
+  className,
+  isInteractive = false,
+  onCheckboxChange,
+}: TaskDescriptionProps) => {
   const [copiedBlocks, setCopiedBlocks] = useState<Set<number>>(new Set());
 
   const copyToClipboard = async (text: string, blockIndex: number) => {
@@ -62,6 +70,7 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
 
   const parseDescription = (text: string) => {
     const parts = text.split(/(```[\s\S]*?```)/g);
+    let globalCheckboxIndex = 0;
     
     return parts.map((part, index) => {
       if (part.startsWith('```') && part.endsWith('```')) {
@@ -93,9 +102,43 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
           </div>
         );
       } else {
-        // Parse headings and quoted text in regular text blocks
+        // Parse headings, checkboxes and quoted text in regular text blocks
         const lines = part.split('\n');
         const processedLines = lines.map((line, lineIndex) => {
+          // Handle checkbox lines: - [ ] or - [x]
+          const checkboxMatch = line.match(/^(\s*)-\s*\[([ xX])\]\s*(.*)$/);
+          if (checkboxMatch) {
+            const indent = checkboxMatch[1];
+            const isChecked = checkboxMatch[2].toLowerCase() === 'x';
+            const checkboxText = checkboxMatch[3];
+            const currentCheckboxIndex = globalCheckboxIndex++;
+            
+            return (
+              <div 
+                key={`checkbox-${index}-${lineIndex}`}
+                className="flex items-start gap-2 py-1"
+                style={{ paddingLeft: indent.length * 8 }}
+              >
+                <Checkbox
+                  checked={isChecked}
+                  disabled={!isInteractive}
+                  onCheckedChange={(checked) => {
+                    if (onCheckboxChange) {
+                      onCheckboxChange(currentCheckboxIndex, !!checked);
+                    }
+                  }}
+                  className="mt-0.5 shrink-0"
+                />
+                <span className={cn(
+                  "text-sm leading-relaxed",
+                  isChecked ? "line-through text-muted-foreground/70" : "text-muted-foreground"
+                )}>
+                  {parseQuotedText(checkboxText)}
+                </span>
+              </div>
+            );
+          }
+
           // Handle markdown headers (###, ##, #)
           const markdownHeadingMatch = line.trim().match(/^(#{1,3})\s+(.+)$/);
           if (markdownHeadingMatch) {
@@ -121,13 +164,13 @@ const TaskDescription = ({ description, className }: TaskDescriptionProps) => {
         
         // Group consecutive text lines together
         const groupedContent = [];
-        let currentTextGroup = [];
+        let currentTextGroup: string[] = [];
         
         processedLines.forEach((line, lineIndex) => {
           if (typeof line === 'string') {
             currentTextGroup.push(line);
           } else {
-            // It's a heading - flush current text group first
+            // It's a heading or checkbox - flush current text group first
             if (currentTextGroup.length > 0) {
               groupedContent.push(
                 <div key={`text-${index}-${groupedContent.length}`} className="whitespace-pre-wrap text-sm text-muted-foreground leading-relaxed">
