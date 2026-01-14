@@ -64,20 +64,6 @@ ACTION_JSON_SCHEMAS: dict[str, dict] = {
         "required": ["passed", "confidence", "feedback", "issues"],
         "additionalProperties": False,
     },
-    "verification_start": {
-        "type": "object",
-        "properties": {
-            "passed": {"type": "boolean"},
-            "confidence": {"type": "number"},
-            "feedback": {"type": "string"},
-            "issues": {
-                "type": "array",
-                "items": {"type": "string"},
-            },
-        },
-        "required": ["passed", "confidence", "feedback", "issues"],
-        "additionalProperties": False,
-    },
     "task_hours_estimation": {
         "type": "object",
         "properties": {
