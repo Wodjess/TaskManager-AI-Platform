@@ -127,7 +127,7 @@ const TaskDescription = ({
                       onCheckboxChange(currentCheckboxIndex, !!checked);
                     }
                   }}
-                  className="h-3.5 w-3.5 shrink-0"
+                  className="h-3.5 w-3.5 shrink-0 [&_svg]:h-3 [&_svg]:w-3"
                 />
                 <span className={cn(
                   "text-sm leading-relaxed",
