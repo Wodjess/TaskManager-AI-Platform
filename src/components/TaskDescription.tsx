@@ -116,7 +116,7 @@ const TaskDescription = ({
             return (
               <div 
                 key={`checkbox-${index}-${lineIndex}`}
-                className="flex items-start gap-2 py-1"
+                className="flex items-center gap-2"
                 style={{ paddingLeft: indent.length * 8 }}
               >
                 <Checkbox
@@ -127,7 +127,7 @@ const TaskDescription = ({
                       onCheckboxChange(currentCheckboxIndex, !!checked);
                     }
                   }}
-                  className="mt-0.5 shrink-0"
+                  className="h-3.5 w-3.5 shrink-0"
                 />
                 <span className={cn(
                   "text-sm leading-relaxed",
