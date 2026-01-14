@@ -804,7 +804,7 @@ class AIClient:
                 "type": "json_schema",
                 "schema": {
                     "type": "object",
-                    "additionalProperties": True,
+                    "additionalProperties": False,
                 },
             }
             system_texts.append(
