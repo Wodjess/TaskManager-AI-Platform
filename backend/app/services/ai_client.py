@@ -48,6 +48,61 @@ ANTHROPIC_API_ENDPOINT = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = os.getenv("ANTHROPIC_VERSION", "2023-06-01")
 ANTHROPIC_STRUCTURED_OUTPUTS_BETA = "structured-outputs-2025-11-13"
 
+# JSON schemas for different action types (used with Anthropic structured outputs)
+ACTION_JSON_SCHEMAS: dict[str, dict] = {
+    "code_verification": {
+        "type": "object",
+        "properties": {
+            "passed": {"type": "boolean"},
+            "confidence": {"type": "number"},
+            "feedback": {"type": "string"},
+            "issues": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+        },
+        "required": ["passed", "confidence", "feedback", "issues"],
+        "additionalProperties": False,
+    },
+    "verification_start": {
+        "type": "object",
+        "properties": {
+            "passed": {"type": "boolean"},
+            "confidence": {"type": "number"},
+            "feedback": {"type": "string"},
+            "issues": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+        },
+        "required": ["passed", "confidence", "feedback", "issues"],
+        "additionalProperties": False,
+    },
+    "task_hours_estimation": {
+        "type": "object",
+        "properties": {
+            "hours": {"type": "number"},
+        },
+        "required": ["hours"],
+        "additionalProperties": False,
+    },
+    "commit_hours_estimation": {
+        "type": "object",
+        "properties": {
+            "estimated_hours": {"type": "number"},
+            "reasoning": {"type": "string"},
+        },
+        "required": ["estimated_hours", "reasoning"],
+        "additionalProperties": False,
+    },
+}
+
+# Default schema for unknown action types
+DEFAULT_JSON_SCHEMA: dict = {
+    "type": "object",
+    "additionalProperties": False,
+}
+
 
 class AIClient:
     def __init__(self, db: AsyncSession) -> None:
@@ -262,6 +317,7 @@ class AIClient:
                 messages,
                 max_tokens,
                 json_mode=True,
+                action_key=action_key,
             )
             headers = {
                 "x-api-key": api_key,
@@ -373,6 +429,7 @@ class AIClient:
                 messages,
                 max_tokens,
                 json_mode=True,
+                action_key=action_key,
             )
             headers = {
                 "x-api-key": api_key,
@@ -778,6 +835,7 @@ class AIClient:
         messages: list[dict[str, str]],
         max_tokens: int,
         json_mode: bool = False,
+        action_key: str | None = None,
     ) -> dict:
         system_texts: list[str] = []
         formatted_messages: list[dict[str, object]] = []
@@ -800,12 +858,10 @@ class AIClient:
         }
         if json_mode:
             # Use Anthropic structured outputs API for guaranteed JSON
+            schema = ACTION_JSON_SCHEMAS.get(action_key, DEFAULT_JSON_SCHEMA) if action_key else DEFAULT_JSON_SCHEMA
             payload["output_format"] = {
                 "type": "json_schema",
-                "schema": {
-                    "type": "object",
-                    "additionalProperties": False,
-                },
+                "schema": schema,
             }
             system_texts.append(
                 "Return a valid JSON object with the requested structure."
