@@ -1068,6 +1068,7 @@ class AIClient:
             max_token_field: max_tokens,
             "tools": tools,
             "tool_choice": "auto",
+            "temperature": 0,
         }
         if stream:
             payload["stream"] = True
