@@ -1080,8 +1080,18 @@ class AIClient:
         tool_name: str,
         tool_args: dict,
         result: str,
+        reasoning_content: str | None = None,
     ) -> list[dict]:
-        """Build messages to append after a tool call result."""
+        """Build messages to append after a tool call result.
+        
+        Args:
+            provider: The AI provider (google, anthropic, openai, deepseek)
+            tool_call_id: Unique ID for the tool call
+            tool_name: Name of the tool that was called
+            tool_args: Arguments passed to the tool
+            result: Result from the tool execution
+            reasoning_content: DeepSeek Thinking Mode reasoning content (required for deepseek-reasoner)
+        """
         if provider == "google":
             return [
                 {
@@ -1107,18 +1117,24 @@ class AIClient:
             ]
 
         # OpenAI / DeepSeek format
+        assistant_message: dict = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": tool_call_id,
+                    "type": "function",
+                    "function": {"name": tool_name, "arguments": json.dumps(tool_args)},
+                }
+            ],
+        }
+        
+        # DeepSeek Thinking Mode requires reasoning_content in assistant message
+        if provider == "deepseek" and reasoning_content:
+            assistant_message["reasoning_content"] = reasoning_content
+
         return [
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": tool_call_id,
-                        "type": "function",
-                        "function": {"name": tool_name, "arguments": json.dumps(tool_args)},
-                    }
-                ],
-            },
+            assistant_message,
             {
                 "role": "tool",
                 "tool_call_id": tool_call_id,
