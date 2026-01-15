@@ -410,7 +410,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       const inProgress = tasksWithProfiles.filter(t => t.status === 'in_progress').length;
       const pending = tasksWithProfiles.filter(t => t.status === 'pending').length;
       const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
-      const totalEstimatedHours = tasksWithProfiles.reduce((sum, t) => sum + (t.estimated_hours || 0), 0);
+      const totalEstimatedHours = tasksWithProfiles.reduce((sum, t) => sum + (Number(t.estimated_hours) || 0), 0);
       const estimatedTasks = tasksWithProfiles.filter(t => t.estimated_hours).length;
 
       setStats({
