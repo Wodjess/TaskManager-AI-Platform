@@ -131,7 +131,7 @@ const TasksKnowledge = () => {
       const token = localStorage.getItem('access_token');
       const baseUrl = import.meta.env.VITE_API_URL || '';
       
-      const response = await fetch(`${baseUrl}/api/v1/edge/documentation-chat`, {
+      const response = await fetch(`${baseUrl}/edge/documentation-chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
