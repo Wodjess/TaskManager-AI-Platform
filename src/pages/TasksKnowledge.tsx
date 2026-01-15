@@ -452,14 +452,7 @@ const TasksKnowledge = () => {
                               {/* Assistant message */}
                               {msg.role === 'assistant' && (
                                 <div className="p-4 rounded-lg bg-card border mr-12">
-                                  {isStreaming ? (
-                                    <div className="text-sm whitespace-pre-wrap leading-relaxed">
-                                      {msg.content}
-                                      <span className="inline-block w-2 h-4 bg-foreground/70 animate-pulse ml-1" />
-                                    </div>
-                                  ) : (
-                                    <MarkdownRenderer content={msg.content} />
-                                  )}
+                                  <MarkdownRenderer content={msg.content} isStreaming={isStreaming} />
                                 </div>
                               )}
                             </div>
