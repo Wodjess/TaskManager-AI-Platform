@@ -25,6 +25,7 @@ import { DailySummary } from './DailySummary';
 import { AIWriterTab } from './AIWriterTab';
 import { AutoTimeTab } from './AutoTimeTab';
 import { ModelsTab } from './ModelsTab';
+import { AdminKPIContent } from './AdminKPIContent';
 
 interface User {
   id: string;
@@ -1548,13 +1549,9 @@ const AdminPanel = () => {
                 <p className="text-muted-foreground">Загрузка KPI данных...</p>
               </div>
             </div>
-          ) : (
-            <iframe 
-              src="/admin/kpi" 
-              className="w-full h-[calc(100vh-200px)] border-0"
-              title="KPI Dashboard"
-            />
-          )}
+          ) : currentWorkspace ? (
+            <AdminKPIContent currentWorkspaceId={currentWorkspace.id} />
+          ) : null}
         </TabsContent>
 
         <TabsContent value="daily-summary" className="mt-6">
