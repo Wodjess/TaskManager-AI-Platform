@@ -409,7 +409,14 @@ const TasksKnowledge = () => {
                               {/* Assistant message */}
                               {msg.role === 'assistant' && (
                                 <div className="p-4 rounded-lg bg-card border mr-12">
-                                  <TaskDescription description={msg.content} />
+                                  {isStreaming ? (
+                                    <div className="text-sm whitespace-pre-wrap leading-relaxed">
+                                      {msg.content}
+                                      <span className="inline-block w-2 h-4 bg-foreground/70 animate-pulse ml-1" />
+                                    </div>
+                                  ) : (
+                                    <TaskDescription description={msg.content} />
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -418,7 +425,17 @@ const TasksKnowledge = () => {
                         
                         {/* Tool calls DURING loading (after last user message, before LLM response) */}
                         {chatLoading && currentToolCalls.length > 0 && (
-                          <ToolCallsList toolCalls={currentToolCalls} />
+                          <>
+                            <ToolCallsList toolCalls={currentToolCalls} />
+                            {/* Show "Думаю..." when all searches are done but no assistant response yet */}
+                            {currentToolCalls.every(tc => tc.status !== 'searching') && 
+                             chatMessages[chatMessages.length - 1]?.role !== 'assistant' && (
+                              <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
+                                <Loader2 className="h-5 w-5 animate-spin" />
+                                <span className="text-sm">Думаю...</span>
+                              </div>
+                            )}
+                          </>
                         )}
                         
                         {/* Loading indicator when no tool calls yet */}
