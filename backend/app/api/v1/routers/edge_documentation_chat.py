@@ -368,6 +368,7 @@ async def _stream_with_tools(
                     tool_calls_in_progress: dict[int, dict] = {}
                     text_content = ""
                     finish_reason = None
+                    reasoning_content = ""  # For DeepSeek Thinking Mode
 
                     async for line in response.aiter_lines():
                         if not line.startswith("data: "):
@@ -386,6 +387,10 @@ async def _stream_with_tools(
 
                         delta = choices[0].get("delta", {})
                         finish_reason = choices[0].get("finish_reason")
+
+                        # Handle reasoning content (DeepSeek Thinking Mode)
+                        if delta.get("reasoning_content"):
+                            reasoning_content += delta["reasoning_content"]
 
                         # Handle text content
                         if delta.get("content"):
@@ -428,9 +433,17 @@ async def _stream_with_tools(
                             yield f"data: {json.dumps({'type': 'tool_result', 'name': tc['name'], 'found': 'не найдены' not in result.lower()})}\n\n"
 
                             tool_result_messages = client.build_tool_result_messages(
-                                provider, tc["id"], tc["name"], tool_args, result
+                                provider,
+                                tc["id"],
+                                tc["name"],
+                                tool_args,
+                                result,
+                                reasoning_content=reasoning_content if provider == "deepseek" else None,
                             )
                             messages.extend(tool_result_messages)
+
+                        # Reset reasoning_content after using it
+                        reasoning_content = ""
 
                         # Continue loop if we had tool calls
                         if tool_calls_in_progress:
