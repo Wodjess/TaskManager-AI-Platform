@@ -33,15 +33,20 @@ async def _load_workspace_secrets(db: AsyncSession, workspace_id: str) -> dict[s
 
 
 def _should_run(setting: AIWriterSetting) -> tuple[bool, str]:
-    """Check if enough days have passed since last run.
+    """Check if enough calendar days have passed since last run.
     
     Returns (should_run, reason).
+    Uses calendar days (date comparison) instead of timedelta.days to avoid
+    issues with same-day re-runs when cron triggers at 23:30.
     """
     if not setting.last_run_at:
         return True, "First run (no previous execution)"
     
     now = datetime.now(timezone.utc)
-    days_since_last_run = (now - setting.last_run_at).days
+    # Use calendar days by comparing dates, not timedelta
+    last_run_date = setting.last_run_at.date()
+    current_date = now.date()
+    days_since_last_run = (current_date - last_run_date).days
     
     if days_since_last_run < setting.days_period:
         return False, f"Last run {days_since_last_run} day(s) ago, waiting for {setting.days_period}-day interval"
