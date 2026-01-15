@@ -5,10 +5,11 @@ import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import AdminPanel from '@/components/AdminPanel';
+import AdminLayout from '@/components/AdminLayout';
 import SuperAdminPanel from '@/components/SuperAdminPanel';
 import UserLayout from '@/components/UserLayout';
 import Tasks from './Tasks';
-import { LogOut, User, Shield } from 'lucide-react';
+import { LogOut, Shield } from 'lucide-react';
 
 const Index = () => {
   console.log('Index component rendering...');
@@ -92,25 +93,9 @@ const Index = () => {
   // Regular Admin view
   if (isAdmin) {
     return (
-      <div className="min-h-screen bg-background">
-        <header className="border-b bg-card">
-          <div className="container mx-auto px-4 py-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <User className="w-6 h-6" />
-                <span className="font-semibold">SwiftTask</span>
-              </div>
-              <Button variant="outline" onClick={handleSignOut}>
-                <LogOut className="w-4 h-4 mr-2" />
-                Выйти
-              </Button>
-            </div>
-          </div>
-        </header>
-        <main className="container mx-auto px-4 py-8">
-          <AdminPanel />
-        </main>
-      </div>
+      <AdminLayout>
+        <AdminPanel />
+      </AdminLayout>
     );
   }
 
