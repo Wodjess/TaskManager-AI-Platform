@@ -424,7 +424,7 @@ const TasksKnowledge = () => {
                               
                               {/* In-flight tool calls - shown right after the user message that triggered them */}
                               {showInFlightToolCalls && (
-                                <>
+                                <div className="mt-4">
                                   <ToolCallsList toolCalls={currentToolCalls} />
                                   {/* Show "Думаю..." when all searches are done but LLM hasn't started yet */}
                                   {currentToolCalls.every(tc => tc.status !== 'searching') && !assistantStarted && (
@@ -433,7 +433,7 @@ const TasksKnowledge = () => {
                                       <span className="text-sm">Думаю...</span>
                                     </div>
                                   )}
-                                </>
+                                </div>
                               )}
                               
                               {/* Loading indicator when no tool calls yet */}
