@@ -981,3 +981,147 @@ class AIClient:
         )
         self.db.add(log)
         await self.db.commit()
+
+    async def get_provider_config(
+        self, action_key: str, workspace_id: uuid.UUID
+    ) -> tuple[str, str, str, dict[str, str]]:
+        """
+        Get provider configuration for streaming.
+        Returns (model_name, provider, endpoint, headers).
+        """
+        settings = await self._get_model_settings(action_key, workspace_id)
+        model_name = self._normalize_model_name(settings.model_name)
+        provider = self._normalize_provider(settings.api_provider)
+        self._ensure_model_provider_compatible(model_name, provider)
+        api_key = await self._get_api_key(workspace_id, provider)
+
+        if provider == "google":
+            endpoint = self._google_endpoint(settings.api_endpoint, model_name)
+            headers = {
+                "x-goog-api-key": api_key,
+                "Content-Type": "application/json",
+            }
+        elif provider == "anthropic":
+            endpoint = settings.api_endpoint or ANTHROPIC_API_ENDPOINT
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": ANTHROPIC_VERSION,
+                "Content-Type": "application/json",
+            }
+        else:
+            # OpenAI / DeepSeek
+            endpoint = settings.api_endpoint or "https://api.openai.com/v1/chat/completions"
+            if provider == "deepseek":
+                endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+
+        return model_name, provider, endpoint, headers
+
+    def build_tools_payload(
+        self,
+        model_name: str,
+        provider: str,
+        messages: list[dict],
+        tools: list[dict],
+        max_tokens: int,
+        stream: bool = True,
+    ) -> dict:
+        """Build request payload with tools for the given provider."""
+        if provider == "google":
+            payload = self._build_google_payload(messages, max_tokens)
+            # Convert OpenAI-style tools to Google format
+            function_declarations = []
+            for tool in tools:
+                func = tool.get("function", {})
+                function_declarations.append({
+                    "name": func.get("name"),
+                    "description": func.get("description"),
+                    "parameters": func.get("parameters"),
+                })
+            payload["tools"] = [{"functionDeclarations": function_declarations}]
+            return payload
+
+        if provider == "anthropic":
+            payload = self._build_anthropic_payload(model_name, messages, max_tokens)
+            # Convert OpenAI-style tools to Anthropic format
+            anthropic_tools = []
+            for tool in tools:
+                func = tool.get("function", {})
+                anthropic_tools.append({
+                    "name": func.get("name"),
+                    "description": func.get("description"),
+                    "input_schema": func.get("parameters"),
+                })
+            payload["tools"] = anthropic_tools
+            if stream:
+                payload["stream"] = True
+            return payload
+
+        # OpenAI / DeepSeek format
+        max_token_field = self._openai_max_token_field(model_name)
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            max_token_field: max_tokens,
+            "tools": tools,
+            "tool_choice": "auto",
+        }
+        if stream:
+            payload["stream"] = True
+        return payload
+
+    @staticmethod
+    def build_tool_result_messages(
+        provider: str,
+        tool_call_id: str,
+        tool_name: str,
+        tool_args: dict,
+        result: str,
+    ) -> list[dict]:
+        """Build messages to append after a tool call result."""
+        if provider == "google":
+            return [
+                {
+                    "role": "model",
+                    "parts": [{"functionCall": {"name": tool_name, "args": tool_args}}],
+                },
+                {
+                    "role": "user",
+                    "parts": [{"functionResponse": {"name": tool_name, "response": {"result": result}}}],
+                },
+            ]
+
+        if provider == "anthropic":
+            return [
+                {
+                    "role": "assistant",
+                    "content": [{"type": "tool_use", "id": tool_call_id, "name": tool_name, "input": tool_args}],
+                },
+                {
+                    "role": "user",
+                    "content": [{"type": "tool_result", "tool_use_id": tool_call_id, "content": result}],
+                },
+            ]
+
+        # OpenAI / DeepSeek format
+        return [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": tool_call_id,
+                        "type": "function",
+                        "function": {"name": tool_name, "arguments": json.dumps(tool_args)},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": result,
+            },
+        ]
