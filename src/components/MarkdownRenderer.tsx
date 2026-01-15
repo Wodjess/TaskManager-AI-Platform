@@ -4,15 +4,16 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 
 interface MarkdownRendererProps {
   content: string;
   className?: string;
+  isStreaming?: boolean;
 }
 
-const MarkdownRenderer = ({ content, className }: MarkdownRendererProps) => {
+const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownRendererProps) => {
   const [copiedBlocks, setCopiedBlocks] = useState<Set<string>>(new Set());
 
   const copyToClipboard = async (text: string, id: string) => {
@@ -30,6 +31,27 @@ const MarkdownRenderer = ({ content, className }: MarkdownRendererProps) => {
       console.error('Failed to copy text:', err);
     }
   };
+
+  // Process content for streaming: close unclosed code blocks
+  const processedContent = useMemo(() => {
+    let processed = content;
+    
+    // Count ``` occurrences - if odd, close the block
+    const codeBlockCount = (processed.match(/```/g) || []).length;
+    if (codeBlockCount % 2 !== 0) {
+      processed += '\n```';
+    }
+    
+    // Count unclosed inline code (backticks not in code blocks)
+    // Simple heuristic: if single backticks are odd, add one
+    const withoutCodeBlocks = processed.replace(/```[\s\S]*?```/g, '');
+    const inlineCodeCount = (withoutCodeBlocks.match(/`/g) || []).length;
+    if (inlineCodeCount % 2 !== 0) {
+      processed += '`';
+    }
+    
+    return processed;
+  }, [content]);
 
   return (
     <div className={cn("text-sm leading-relaxed", className)}>
@@ -163,9 +185,19 @@ const MarkdownRenderer = ({ content, className }: MarkdownRendererProps) => {
             {...props}
           />
         ),
+        
+        // Handle streaming cursor in paragraphs
+        p: ({ children }) => {
+          return (
+            <p className="mb-2 last:mb-0">
+              {children}
+              {isStreaming && <span className="inline-block w-2 h-4 bg-foreground/70 animate-pulse ml-0.5 align-middle" />}
+            </p>
+          );
+        },
       }}
       >
-        {content}
+        {processedContent}
       </ReactMarkdown>
     </div>
   );
