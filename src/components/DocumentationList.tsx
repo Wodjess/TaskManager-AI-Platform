@@ -198,9 +198,6 @@ export const DocumentationList = forwardRef<DocumentationListRef, DocumentationL
             className="pl-9"
           />
         </div>
-        <p className="text-xs text-muted-foreground mt-2">
-          Найдено: {filteredDocuments.length} документов
-        </p>
       </div>
 
       <ScrollArea className="flex-1 px-2">
