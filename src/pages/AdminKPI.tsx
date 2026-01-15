@@ -2,6 +2,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import AdminLayout from '@/components/AdminLayout';
 import { AdminKPIContent } from '@/components/AdminKPIContent';
 
 const AdminKPI = () => {
@@ -41,7 +42,17 @@ const AdminKPI = () => {
     );
   }
 
-  return <AdminKPIContent currentWorkspaceId={currentWorkspaceId} />;
+  return (
+    <AdminLayout>
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold">KPI сотрудников</h1>
+          <p className="text-muted-foreground">Статистика и аналитика по задачам</p>
+        </div>
+        <AdminKPIContent currentWorkspaceId={currentWorkspaceId} />
+      </div>
+    </AdminLayout>
+  );
 };
 
 export default AdminKPI;
