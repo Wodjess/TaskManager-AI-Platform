@@ -334,13 +334,12 @@ const TasksKnowledge = () => {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div className="flex-1">
-                  <CardTitle className="flex items-center gap-2">
-                    <BookOpen className="w-5 h-5" />
-                    {selectedFile ? selectedFile.file_path : 'Методичка - База знаний документации'}
+                  <CardTitle>
+                    {selectedFile ? selectedFile.file_path : 'База знаний'}
                   </CardTitle>
-                  <CardDescription>
-                    {selectedFile ? 'Просмотр содержимого документа' : 'Задавайте вопросы о проектах и технической документации'}
-                  </CardDescription>
+                  {selectedFile && (
+                    <CardDescription>Просмотр содержимого документа</CardDescription>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {selectedFile && (
@@ -349,28 +348,18 @@ const TasksKnowledge = () => {
                     </Button>
                   )}
                   {!selectedFile && chatMessages.length > 0 && (
-                    <Button variant="ghost" size="sm" onClick={handleClearChat} disabled={chatLoading}>
-                      <Trash2 className="h-4 w-4 mr-2" />
-                      Очистить
+                    <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading} title="Очистить">
+                      <Trash2 className="h-4 w-4" />
                     </Button>
                   )}
                   {!selectedFile && isAdmin && (
-                    <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
-                      {indexingLoading ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-                      Обновить индекс
+                    <Button variant="outline" size="icon" onClick={handleIndexDocumentation} disabled={indexingLoading} title="Обновить индекс">
+                      {indexingLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
                     </Button>
                   )}
                 </div>
               </div>
               
-              {docsCount !== null && (
-                <div className="flex items-center gap-2 pt-4">
-                  <FileText className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm text-muted-foreground">
-                    Проиндексировано документов: <span className="font-semibold text-foreground">{docsCount}</span>
-                  </span>
-                </div>
-              )}
             </CardHeader>
 
             <CardContent className="flex-1 flex flex-col min-h-0">
@@ -387,10 +376,10 @@ const TasksKnowledge = () => {
                       <div className="flex flex-col items-center justify-center h-full text-center py-12">
                         <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
                         <p className="text-muted-foreground mb-2">
-                          Задайте вопрос о проектах и документации
+                          Задайте вопрос о проекте
                         </p>
                         <p className="text-sm text-muted-foreground">
-                          AI-агент сам найдёт нужную информацию в базе знаний
+                          AI найдет ответ...
                         </p>
                       </div>
                     ) : (
@@ -473,7 +462,7 @@ const TasksKnowledge = () => {
                           handleChatSend();
                         }
                       }}
-                      placeholder="Например: Как работает система мониторинга?"
+                      placeholder="Напишите что-то..."
                       disabled={chatLoading}
                       className="flex-1"
                     />
