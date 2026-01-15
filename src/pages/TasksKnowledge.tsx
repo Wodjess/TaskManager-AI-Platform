@@ -150,33 +150,52 @@ const TasksKnowledge = () => {
         {/* Chat Section */}
         <ResizablePanel defaultSize={75}>
           <Card className="h-[80vh] flex flex-col">
-            <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
-              <CardTitle className="flex items-center gap-2">
-                <BookOpen className="w-5 h-5" />
-                Методичка
-              </CardTitle>
-              <div className="flex items-center gap-2">
-                {selectedFile && (
-                  <Button variant="ghost" size="sm" onClick={() => setSelectedFile(null)}>
-                    Вернуться к чату
-                  </Button>
-                )}
-                {!selectedFile && chatMessages.length > 0 && (
-                  <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                )}
-                {!selectedFile && isAdmin && (
-                  <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
-                    {indexingLoading ? (
-                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-4 w-4 mr-2" />
-                    )}
-                    Обновить индекс
-                  </Button>
-                )}
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div className="flex-1">
+                  <CardTitle className="flex items-center gap-2">
+                    <BookOpen className="w-5 h-5" />
+                    {selectedFile ? selectedFile.file_path : "Методичка - База знаний документации"}
+                  </CardTitle>
+                  <CardDescription>
+                    {selectedFile
+                      ? "Просмотр содержимого документа"
+                      : "Задавайте вопросы о проектах и технической документации"}
+                  </CardDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  {selectedFile && (
+                    <Button variant="ghost" size="sm" onClick={() => setSelectedFile(null)}>
+                      Вернуться к чату
+                    </Button>
+                  )}
+                  {!selectedFile && chatMessages.length > 0 && (
+                    <Button variant="ghost" size="sm" onClick={handleClearChat} disabled={chatLoading}>
+                      <Trash2 className="h-4 w-4 mr-2" />
+                      Очистить
+                    </Button>
+                  )}
+                  {!selectedFile && isAdmin && (
+                    <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
+                      {indexingLoading ? (
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-4 w-4 mr-2" />
+                      )}
+                      Обновить индекс
+                    </Button>
+                  )}
+                </div>
               </div>
+
+              {docsCount !== null && (
+                <div className="flex items-center gap-2 pt-4">
+                  <FileText className="h-4 w-4 text-muted-foreground" />
+                  <span className="text-sm text-muted-foreground">
+                    Проиндексировано документов: <span className="font-semibold text-foreground">{docsCount}</span>
+                  </span>
+                </div>
+              )}
             </CardHeader>
             <CardContent className="flex-1 flex flex-col min-h-0">
               {selectedFile ? (
@@ -189,10 +208,8 @@ const TasksKnowledge = () => {
                     {chatMessages.length === 0 ? (
                       <div className="flex flex-col items-center justify-center h-full text-center py-12">
                         <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
-                        <p className="text-muted-foreground mb-2">Задайте вопрос о проектах и документации</p>
-                        <p className="text-sm text-muted-foreground">
-                          Примеры: "Как настроить аутентификацию?", "Расскажи про архитектуру системы"
-                        </p>
+                        <p className="text-muted-foreground mb-2">Задайте вопрос о проекте</p>
+                        <p className="text-sm text-muted-foreground">AI Найдет ответ...</p>
                       </div>
                     ) : (
                       <div className="space-y-4">
@@ -211,7 +228,7 @@ const TasksKnowledge = () => {
                         {chatLoading && (
                           <div className="flex items-center gap-2 text-muted-foreground p-4">
                             <Loader2 className="h-5 w-5 animate-spin" />
-                            <span className="text-sm">Ищу ответ в документации....</span>
+                            <span className="text-sm">Ищу ответ в документации...</span>
                           </div>
                         )}
                         <div ref={chatEndRef} />
