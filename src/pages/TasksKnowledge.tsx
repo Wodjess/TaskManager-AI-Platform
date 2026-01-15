@@ -150,52 +150,33 @@ const TasksKnowledge = () => {
         {/* Chat Section */}
         <ResizablePanel defaultSize={75}>
           <Card className="h-[80vh] flex flex-col">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div className="flex-1">
-                  <CardTitle className="flex items-center gap-2">
-                    <BookOpen className="w-5 h-5" />
-                    {selectedFile ? selectedFile.file_path : "Методичка - База знаний документации"}
-                  </CardTitle>
-                  <CardDescription>
-                    {selectedFile
-                      ? "Просмотр содержимого документа"
-                      : "Задавайте вопросы о проектах и технической документации"}
-                  </CardDescription>
-                </div>
-                <div className="flex items-center gap-2">
-                  {selectedFile && (
-                    <Button variant="ghost" size="sm" onClick={() => setSelectedFile(null)}>
-                      Вернуться к чату
-                    </Button>
-                  )}
-                  {!selectedFile && chatMessages.length > 0 && (
-                    <Button variant="ghost" size="sm" onClick={handleClearChat} disabled={chatLoading}>
-                      <Trash2 className="h-4 w-4 mr-2" />
-                      Очистить
-                    </Button>
-                  )}
-                  {!selectedFile && isAdmin && (
-                    <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
-                      {indexingLoading ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                      ) : (
-                        <RefreshCw className="h-4 w-4 mr-2" />
-                      )}
-                      Обновить индекс
-                    </Button>
-                  )}
-                </div>
+            <CardHeader className="flex-row items-center justify-between space-y-0 pb-4">
+              <CardTitle className="flex items-center gap-2">
+                <BookOpen className="w-5 h-5" />
+                Методичка
+              </CardTitle>
+              <div className="flex items-center gap-2">
+                {selectedFile && (
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedFile(null)}>
+                    Вернуться к чату
+                  </Button>
+                )}
+                {!selectedFile && chatMessages.length > 0 && (
+                  <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+                {!selectedFile && isAdmin && (
+                  <Button variant="outline" size="sm" onClick={handleIndexDocumentation} disabled={indexingLoading}>
+                    {indexingLoading ? (
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-4 w-4 mr-2" />
+                    )}
+                    Обновить индекс
+                  </Button>
+                )}
               </div>
-
-              {docsCount !== null && (
-                <div className="flex items-center gap-2 pt-4">
-                  <FileText className="h-4 w-4 text-muted-foreground" />
-                  <span className="text-sm text-muted-foreground">
-                    Проиндексировано документов: <span className="font-semibold text-foreground">{docsCount}</span>
-                  </span>
-                </div>
-              )}
             </CardHeader>
             <CardContent className="flex-1 flex flex-col min-h-0">
               {selectedFile ? (
