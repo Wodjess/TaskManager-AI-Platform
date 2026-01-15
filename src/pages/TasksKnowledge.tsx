@@ -100,6 +100,7 @@ const TasksKnowledge = () => {
   const [docsCount, setDocsCount] = useState<number | null>(null);
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [currentToolCalls, setCurrentToolCalls] = useState<ToolCall[]>([]);
+  const [assistantStarted, setAssistantStarted] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const docListRef = useRef<DocumentationListRef>(null);
 
@@ -162,6 +163,7 @@ const TasksKnowledge = () => {
     setChatInput("");
     setChatLoading(true);
     setCurrentToolCalls([]);
+    setAssistantStarted(false);
 
     try {
       const token = localStorage.getItem('access_token');
@@ -229,6 +231,10 @@ const TasksKnowledge = () => {
                 setCurrentToolCalls([...toolCalls]);
               }
             } else if (event.type === 'content') {
+              // Mark that LLM started generating content
+              if (!assistantContent) {
+                setAssistantStarted(true);
+              }
               assistantContent += event.content;
               // Update the assistant message in real-time
               setChatMessages(prev => {
@@ -285,6 +291,7 @@ const TasksKnowledge = () => {
       setCurrentToolCalls([]);
     } finally {
       setChatLoading(false);
+      setAssistantStarted(false);
     }
   };
 
@@ -389,8 +396,22 @@ const TasksKnowledge = () => {
                     ) : (
                       <div className="space-y-4">
                         {chatMessages.map((msg, idx) => {
-                          const isLastAssistant = msg.role === 'assistant' && idx === chatMessages.length - 1;
+                          const isLastMessage = idx === chatMessages.length - 1;
+                          const isLastAssistant = msg.role === 'assistant' && isLastMessage;
                           const isStreaming = isLastAssistant && chatLoading;
+                          const isLastUser = msg.role === 'user' && isLastMessage;
+                          const isUserBeforeStreamingAssistant = msg.role === 'user' && 
+                            idx === chatMessages.length - 2 && 
+                            chatMessages[chatMessages.length - 1]?.role === 'assistant' && 
+                            chatLoading;
+                          
+                          // Determine if we should show in-flight tool calls after this user message
+                          const showInFlightToolCalls = chatLoading && currentToolCalls.length > 0 && 
+                            (isLastUser || isUserBeforeStreamingAssistant);
+                          
+                          // Show loading indicator after last user message when no tool calls yet
+                          const showAnalyzingIndicator = chatLoading && currentToolCalls.length === 0 && 
+                            isLastUser && !assistantStarted;
                           
                           return (
                             <div key={idx}>
@@ -401,7 +422,29 @@ const TasksKnowledge = () => {
                                 </div>
                               )}
                               
-                              {/* Tool calls for completed assistant messages (shown after user, before assistant text) */}
+                              {/* In-flight tool calls - shown right after the user message that triggered them */}
+                              {showInFlightToolCalls && (
+                                <>
+                                  <ToolCallsList toolCalls={currentToolCalls} />
+                                  {/* Show "Думаю..." when all searches are done but LLM hasn't started yet */}
+                                  {currentToolCalls.every(tc => tc.status !== 'searching') && !assistantStarted && (
+                                    <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
+                                      <Loader2 className="h-5 w-5 animate-spin" />
+                                      <span className="text-sm">Думаю...</span>
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                              
+                              {/* Loading indicator when no tool calls yet */}
+                              {showAnalyzingIndicator && (
+                                <div className="flex items-center gap-2 text-muted-foreground p-4">
+                                  <Loader2 className="h-5 w-5 animate-spin" />
+                                  <span className="text-sm">Анализирую запрос...</span>
+                                </div>
+                              )}
+                              
+                              {/* Tool calls for completed assistant messages (shown before assistant text) */}
                               {msg.role === 'assistant' && !isStreaming && msg.toolCalls && msg.toolCalls.length > 0 && (
                                 <ToolCallsList toolCalls={msg.toolCalls} />
                               )}
@@ -422,29 +465,6 @@ const TasksKnowledge = () => {
                             </div>
                           );
                         })}
-                        
-                        {/* Tool calls DURING loading (after last user message, before LLM response) */}
-                        {chatLoading && currentToolCalls.length > 0 && (
-                          <>
-                            <ToolCallsList toolCalls={currentToolCalls} />
-                            {/* Show "Думаю..." when all searches are done but no assistant response yet */}
-                            {currentToolCalls.every(tc => tc.status !== 'searching') && 
-                             chatMessages[chatMessages.length - 1]?.role !== 'assistant' && (
-                              <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
-                                <Loader2 className="h-5 w-5 animate-spin" />
-                                <span className="text-sm">Думаю...</span>
-                              </div>
-                            )}
-                          </>
-                        )}
-                        
-                        {/* Loading indicator when no tool calls yet */}
-                        {chatLoading && currentToolCalls.length === 0 && chatMessages[chatMessages.length - 1]?.role === 'user' && (
-                          <div className="flex items-center gap-2 text-muted-foreground p-4">
-                            <Loader2 className="h-5 w-5 animate-spin" />
-                            <span className="text-sm">Анализирую запрос...</span>
-                          </div>
-                        )}
                         <div ref={chatEndRef} />
                       </div>
                     )}
