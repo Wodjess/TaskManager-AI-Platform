@@ -9,7 +9,7 @@ import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText, Search, CheckCircle2, XCircle } from 'lucide-react';
+import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText, Search, CheckCircle2, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { DocumentationList, DocumentationListRef } from '@/components/DocumentationList';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 import TaskDescription from '@/components/TaskDescription';
@@ -48,6 +48,49 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
       <span className="font-medium text-foreground truncate max-w-[300px]">
         {toolCall.query || 'Формирование запроса...'}
       </span>
+    </div>
+  );
+};
+
+const ToolCallsList = ({ toolCalls, isStreaming = false }: { toolCalls: ToolCall[]; isStreaming?: boolean }) => {
+  const [expanded, setExpanded] = useState(false);
+  
+  if (toolCalls.length === 0) return null;
+  
+  const visibleCalls = expanded ? toolCalls : toolCalls.slice(0, 2);
+  const hiddenCount = toolCalls.length - 2;
+  const hasMore = toolCalls.length > 2;
+  
+  return (
+    <div className="mb-2 mr-12">
+      {visibleCalls.map((tc, idx) => (
+        <ToolCallIndicator key={idx} toolCall={tc} />
+      ))}
+      {hasMore && !expanded && (
+        <button
+          onClick={() => setExpanded(true)}
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1"
+        >
+          <ChevronDown className="h-4 w-4" />
+          <span>Ещё {hiddenCount} {hiddenCount === 1 ? 'поиск' : hiddenCount < 5 ? 'поиска' : 'поисков'}</span>
+        </button>
+      )}
+      {hasMore && expanded && (
+        <button
+          onClick={() => setExpanded(false)}
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1"
+        >
+          <ChevronUp className="h-4 w-4" />
+          <span>Свернуть</span>
+        </button>
+      )}
+      {/* Thinking indicator after searches completed */}
+      {isStreaming && toolCalls.length > 0 && toolCalls.every(tc => tc.status !== 'searching') && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground px-3 py-2">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span>Думаю...</span>
+        </div>
+      )}
     </div>
   );
 };
@@ -352,37 +395,34 @@ const TasksKnowledge = () => {
                       </div>
                     ) : (
                       <div className="space-y-4">
-                        {chatMessages.map((msg, idx) => (
-                          <div key={idx}>
-                            {/* Show tool calls for assistant messages */}
-                            {msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0 && (
-                              <div className="mb-2 mr-12">
-                                {msg.toolCalls.map((tc, tcIdx) => (
-                                  <ToolCallIndicator key={tcIdx} toolCall={tc} />
-                                ))}
-                              </div>
-                            )}
-                            <div className={`p-4 rounded-lg ${
-                              msg.role === 'user' 
-                                ? 'bg-primary text-primary-foreground ml-12' 
-                                : 'bg-card border mr-12'
-                            }`}>
-                              {msg.role === 'assistant' ? (
-                                <TaskDescription description={msg.content} />
-                              ) : (
-                                <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                        {chatMessages.map((msg, idx) => {
+                          const isLastAssistant = msg.role === 'assistant' && idx === chatMessages.length - 1;
+                          const isStreaming = isLastAssistant && chatLoading;
+                          
+                          return (
+                            <div key={idx}>
+                              {/* Show tool calls for assistant messages (not duplicating currentToolCalls) */}
+                              {msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0 && !isStreaming && (
+                                <ToolCallsList toolCalls={msg.toolCalls} />
                               )}
+                              <div className={`p-4 rounded-lg ${
+                                msg.role === 'user' 
+                                  ? 'bg-primary text-primary-foreground ml-12' 
+                                  : 'bg-card border mr-12'
+                              }`}>
+                                {msg.role === 'assistant' ? (
+                                  <TaskDescription description={msg.content} />
+                                ) : (
+                                  <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                         
-                        {/* Show current tool calls while loading */}
+                        {/* Show current tool calls while loading (single source of truth) */}
                         {chatLoading && currentToolCalls.length > 0 && (
-                          <div className="mr-12">
-                            {currentToolCalls.map((tc, idx) => (
-                              <ToolCallIndicator key={idx} toolCall={tc} />
-                            ))}
-                          </div>
+                          <ToolCallsList toolCalls={currentToolCalls} isStreaming={true} />
                         )}
                         
                         {/* Loading indicator when no tool calls yet */}
