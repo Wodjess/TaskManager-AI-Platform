@@ -394,26 +394,32 @@ const TasksKnowledge = () => {
                           
                           return (
                             <div key={idx}>
-                              {/* Show tool calls for assistant messages - use currentToolCalls during streaming */}
-                              {msg.role === 'assistant' && (
-                                <ToolCallsList 
-                                  toolCalls={isStreaming ? currentToolCalls : (msg.toolCalls || [])} 
-                                />
-                              )}
-                              <div className={`p-4 rounded-lg ${
-                                msg.role === 'user' 
-                                  ? 'bg-primary text-primary-foreground ml-12' 
-                                  : 'bg-card border mr-12'
-                              }`}>
-                                {msg.role === 'assistant' ? (
-                                  <TaskDescription description={msg.content} />
-                                ) : (
+                              {/* User message */}
+                              {msg.role === 'user' && (
+                                <div className="p-4 rounded-lg bg-primary text-primary-foreground ml-12">
                                   <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                                )}
-                              </div>
+                                </div>
+                              )}
+                              
+                              {/* Tool calls for completed assistant messages (shown after user, before assistant text) */}
+                              {msg.role === 'assistant' && !isStreaming && msg.toolCalls && msg.toolCalls.length > 0 && (
+                                <ToolCallsList toolCalls={msg.toolCalls} />
+                              )}
+                              
+                              {/* Assistant message */}
+                              {msg.role === 'assistant' && (
+                                <div className="p-4 rounded-lg bg-card border mr-12">
+                                  <TaskDescription description={msg.content} />
+                                </div>
+                              )}
                             </div>
                           );
                         })}
+                        
+                        {/* Tool calls DURING loading (after last user message, before LLM response) */}
+                        {chatLoading && currentToolCalls.length > 0 && (
+                          <ToolCallsList toolCalls={currentToolCalls} />
+                        )}
                         
                         {/* Loading indicator when no tool calls yet */}
                         {chatLoading && currentToolCalls.length === 0 && chatMessages[chatMessages.length - 1]?.role === 'user' && (
