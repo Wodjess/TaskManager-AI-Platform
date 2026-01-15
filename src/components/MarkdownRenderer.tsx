@@ -186,12 +186,11 @@ const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownR
           />
         ),
         
-        // Handle streaming cursor in paragraphs
+        // Paragraphs styling
         p: ({ children }) => {
           return (
             <p className="mb-2 last:mb-0">
               {children}
-              {isStreaming && <span className="inline-block w-2 h-4 bg-foreground/70 animate-pulse ml-0.5 align-middle" />}
             </p>
           );
         },
