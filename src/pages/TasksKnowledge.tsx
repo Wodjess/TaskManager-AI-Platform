@@ -189,10 +189,8 @@ const TasksKnowledge = () => {
                     {chatMessages.length === 0 ? (
                       <div className="flex flex-col items-center justify-center h-full text-center py-12">
                         <BookOpen className="w-12 h-12 text-muted-foreground mb-4" />
-                        <p className="text-muted-foreground mb-2">Задайте вопрос о проектах и документации</p>
-                        <p className="text-sm text-muted-foreground">
-                          Примеры: "Как настроить аутентификацию?", "Расскажи про архитектуру системы"
-                        </p>
+                        <p className="text-muted-foreground mb-2">Задайте вопрос о проекте</p>
+                        <p className="text-sm text-muted-foreground">AI найдет ответ...</p>
                       </div>
                     ) : (
                       <div className="space-y-4">
@@ -229,7 +227,7 @@ const TasksKnowledge = () => {
                           handleChatSend();
                         }
                       }}
-                      placeholder="Например: Как работает система мониторинга?"
+                      placeholder="Напишите что-то..."
                       disabled={chatLoading}
                       className="flex-1"
                     />
