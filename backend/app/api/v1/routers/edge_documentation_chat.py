@@ -219,7 +219,9 @@ async def _stream_with_tools(
             async with httpx.AsyncClient(timeout=timeout) as http_client:
                 response = await http_client.post(endpoint, json=payload, headers=headers)
                 if response.status_code >= 400:
-                    yield f"data: {json.dumps({'type': 'error', 'content': 'API error'})}\n\n"
+                    error_text = response.text
+                    print(f"[DOC-CHAT] Google API error {response.status_code}: {error_text}", flush=True)
+                    yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
                     return
                 data = response.json()
 
@@ -273,7 +275,10 @@ async def _stream_with_tools(
             async with httpx.AsyncClient(timeout=timeout) as http_client:
                 async with http_client.stream("POST", endpoint, json=payload, headers=headers) as response:
                     if response.status_code >= 400:
-                        yield f"data: {json.dumps({'type': 'error', 'content': 'API error'})}\n\n"
+                        error_body = await response.aread()
+                        error_text = error_body.decode("utf-8", errors="replace")
+                        print(f"[DOC-CHAT] Anthropic API error {response.status_code}: {error_text}", flush=True)
+                        yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
                         return
 
                     current_tool_use = None
@@ -354,7 +359,10 @@ async def _stream_with_tools(
             async with httpx.AsyncClient(timeout=timeout) as http_client:
                 async with http_client.stream("POST", endpoint, json=payload, headers=headers) as response:
                     if response.status_code >= 400:
-                        yield f"data: {json.dumps({'type': 'error', 'content': 'API error'})}\n\n"
+                        error_body = await response.aread()
+                        error_text = error_body.decode("utf-8", errors="replace")
+                        print(f"[DOC-CHAT] API error {response.status_code}: {error_text}", flush=True)
+                        yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
                         return
 
                     tool_calls_in_progress: dict[int, dict] = {}
