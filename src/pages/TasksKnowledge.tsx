@@ -12,7 +12,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { BookOpen, Send, Loader2, Trash2, RefreshCw, FileText, Search, CheckCircle2, XCircle, ChevronDown, ChevronUp } from 'lucide-react';
 import { DocumentationList, DocumentationListRef } from '@/components/DocumentationList';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
-import TaskDescription from '@/components/TaskDescription';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
 
 interface ToolCall {
   name: string;
@@ -458,7 +458,7 @@ const TasksKnowledge = () => {
                                       <span className="inline-block w-2 h-4 bg-foreground/70 animate-pulse ml-1" />
                                     </div>
                                   ) : (
-                                    <TaskDescription description={msg.content} />
+                                    <MarkdownRenderer content={msg.content} />
                                   )}
                                 </div>
                               )}
