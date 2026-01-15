@@ -1549,7 +1549,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                 </TableHeader>
                 <TableBody>
                   {employeeTasks.map((task) => {
-                    const baseHours = task.estimated_hours || 0;
+                    const baseHours = Number(task.estimated_hours) || 0;
                     const withMultiplier = baseHours * hoursMultiplier;
                     const finalHours = calculateFinalHours(task, hoursMultiplier);
                     const hasOverduePenalty = task.deadline && task.completed_at && 
