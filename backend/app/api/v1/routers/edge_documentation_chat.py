@@ -25,7 +25,7 @@ router = APIRouter(prefix="/edge", tags=["edge-documentation"])
 ACTION_KEY = "documentation_chat"
 MAX_TOKENS = settings.documentation_chat_max_tokens
 MAX_TOOL_ITERATIONS = 25
-SEMANTIC_MATCH_LIMIT = 10
+SEMANTIC_MATCH_LIMIT = 20
 
 SEARCH_TOOL = {
     "type": "function",
