@@ -52,7 +52,7 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
   );
 };
 
-const ToolCallsList = ({ toolCalls, isStreaming = false }: { toolCalls: ToolCall[]; isStreaming?: boolean }) => {
+const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
   const [expanded, setExpanded] = useState(false);
   
   if (toolCalls.length === 0) return null;
@@ -83,13 +83,6 @@ const ToolCallsList = ({ toolCalls, isStreaming = false }: { toolCalls: ToolCall
           <ChevronUp className="h-4 w-4" />
           <span>Свернуть</span>
         </button>
-      )}
-      {/* Thinking indicator after searches completed */}
-      {isStreaming && toolCalls.length > 0 && toolCalls.every(tc => tc.status !== 'searching') && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground px-3 py-2">
-          <Loader2 className="h-4 w-4 animate-spin text-primary" />
-          <span>Думаю...</span>
-        </div>
       )}
     </div>
   );
@@ -401,9 +394,11 @@ const TasksKnowledge = () => {
                           
                           return (
                             <div key={idx}>
-                              {/* Show tool calls for assistant messages (not duplicating currentToolCalls) */}
-                              {msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0 && !isStreaming && (
-                                <ToolCallsList toolCalls={msg.toolCalls} />
+                              {/* Show tool calls for assistant messages - use currentToolCalls during streaming */}
+                              {msg.role === 'assistant' && (
+                                <ToolCallsList 
+                                  toolCalls={isStreaming ? currentToolCalls : (msg.toolCalls || [])} 
+                                />
                               )}
                               <div className={`p-4 rounded-lg ${
                                 msg.role === 'user' 
@@ -419,11 +414,6 @@ const TasksKnowledge = () => {
                             </div>
                           );
                         })}
-                        
-                        {/* Show current tool calls while loading (single source of truth) */}
-                        {chatLoading && currentToolCalls.length > 0 && (
-                          <ToolCallsList toolCalls={currentToolCalls} isStreaming={true} />
-                        )}
                         
                         {/* Loading indicator when no tool calls yet */}
                         {chatLoading && currentToolCalls.length === 0 && chatMessages[chatMessages.length - 1]?.role === 'user' && (
