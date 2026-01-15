@@ -95,6 +95,15 @@ const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownR
                       background: 'transparent',
                       fontSize: '0.875rem',
                     }}
+                    codeTagProps={{
+                      style: {
+                        background: 'transparent',
+                      }
+                    }}
+                    wrapLines={true}
+                    lineProps={{
+                      style: { background: 'transparent' }
+                    }}
                   >
                     {codeString}
                   </SyntaxHighlighter>
