@@ -8,10 +8,9 @@ import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 interface UserLayoutProps {
   children: ReactNode;
   username?: string;
-  tabsNavigation?: ReactNode;
 }
 
-const UserLayout = ({ children, username, tabsNavigation }: UserLayoutProps) => {
+const UserLayout = ({ children, username }: UserLayoutProps) => {
   const { signOut } = useAuth();
   const navigate = useNavigate();
 
@@ -43,13 +42,6 @@ const UserLayout = ({ children, username, tabsNavigation }: UserLayoutProps) => 
               </Button>
             </div>
           </div>
-          
-          {/* Tabs navigation in header */}
-          {tabsNavigation && (
-            <div className="mt-4">
-              {tabsNavigation}
-            </div>
-          )}
         </div>
       </header>
 

@@ -1,11 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ListTodo, TrendingUp, Settings } from 'lucide-react';
-import { TabsNavigation, TabsContent, Tab } from './AnimatedTabs';
+import AnimatedTabs, { Tab } from './AnimatedTabs';
 import AdminPanel from './AdminPanel';
 import { AdminKPIContent } from './AdminKPIContent';
 import AdminExtraContent from './AdminExtraContent';
-import AdminLayout from './AdminLayout';
 import { useWorkspace } from '@/hooks/useWorkspace';
 
 const tabs: Tab[] = [
@@ -43,7 +42,7 @@ const AdminDashboard = () => {
     setActiveTab(tabId);
     const newPath = tabToPath[tabId];
     if (newPath && location.pathname !== newPath) {
-      navigate(newPath, { replace: true });
+      window.history.replaceState(null, '', newPath);
     }
   };
 
@@ -57,56 +56,46 @@ const AdminDashboard = () => {
 
   if (workspaceLoading) {
     return (
-      <AdminLayout>
-        <div className="flex items-center justify-center py-12">
-          <div className="text-center">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-            <p className="text-muted-foreground">Загрузка...</p>
-          </div>
+      <div className="flex items-center justify-center py-12">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Загрузка...</p>
         </div>
-      </AdminLayout>
+      </div>
     );
   }
 
   if (!currentWorkspaceId) {
     return (
-      <AdminLayout>
-        <div className="flex items-center justify-center py-12">
-          <div className="text-center">
-            <p className="text-muted-foreground">Workspace не найден</p>
-          </div>
+      <div className="flex items-center justify-center py-12">
+        <div className="text-center">
+          <p className="text-muted-foreground">Workspace не найден</p>
         </div>
-      </AdminLayout>
+      </div>
     );
   }
 
-  const tabsNav = (
-    <TabsNavigation
+  return (
+    <AnimatedTabs
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={handleTabChange}
-    />
-  );
+    >
+      {/* Tasks Panel */}
+      <div>
+        <AdminPanel />
+      </div>
 
-  return (
-    <AdminLayout tabsNavigation={tabsNav}>
-      <TabsContent tabs={tabs} activeTab={activeTab}>
-        {/* Tasks Panel */}
-        <div>
-          <AdminPanel />
-        </div>
+      {/* KPI Panel */}
+      <div>
+        <AdminKPIContent currentWorkspaceId={currentWorkspaceId} />
+      </div>
 
-        {/* KPI Panel */}
-        <div>
-          <AdminKPIContent currentWorkspaceId={currentWorkspaceId} />
-        </div>
-
-        {/* Extra Panel */}
-        <div>
-          <AdminExtraContent currentWorkspaceId={currentWorkspaceId} />
-        </div>
-      </TabsContent>
-    </AdminLayout>
+      {/* Extra Panel */}
+      <div>
+        <AdminExtraContent currentWorkspaceId={currentWorkspaceId} />
+      </div>
+    </AnimatedTabs>
   );
 };
 
