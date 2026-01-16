@@ -52,16 +52,6 @@ const TaskDescription = ({
     // ~ at start of line → ## (heading)
     processed = processed.replace(/^~\s*(.+)$/gm, '## $1');
     
-    // "text" → **text** (bold) - but not inside code blocks
-    // Split by code blocks first to avoid processing inside them
-    const parts = processed.split(/(```[\s\S]*?```|`[^`]+`)/g);
-    processed = parts.map(part => {
-      if (part.startsWith('```') || part.startsWith('`')) {
-        return part;
-      }
-      return part.replace(/"([^"]+)"/g, '**$1**');
-    }).join('');
-    
     return processed;
   }, [description]);
 
