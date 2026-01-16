@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,7 @@ import {
 } from '@/utils/notifications';
 
 const Auth = () => {
+  const navigate = useNavigate();
   const {
     user,
     signIn,
@@ -26,6 +27,7 @@ const Auth = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission>('default');
+  const [isExiting, setIsExiting] = useState(false);
 
   // Check notification status on mount
   useEffect(() => {
@@ -37,10 +39,22 @@ const Auth = () => {
     }
   }, []);
 
-  // Redirect if already authenticated
-  if (user) {
-    return <Navigate to="/" replace />;
-  }
+  // Handle exit animation when user logs in
+  useEffect(() => {
+    if (user && !isExiting) {
+      setIsExiting(true);
+    }
+  }, [user, isExiting]);
+
+  // Navigate after exit animation completes
+  useEffect(() => {
+    if (isExiting) {
+      const timer = setTimeout(() => {
+        navigate('/', { replace: true });
+      }, 400);
+      return () => clearTimeout(timer);
+    }
+  }, [isExiting, navigate]);
 
   const handleEnableNotifications = async () => {
     const granted = await requestNotificationPermission();
@@ -107,7 +121,7 @@ const Auth = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+    <div className={`min-h-screen flex items-center justify-center p-4 relative overflow-hidden ${isExiting ? 'animate-auth-fade-out' : ''}`}>
       <AuthBackground />
       <div className="w-full max-w-md space-y-4 animate-fade-in">
         {/* Notification prompt */}

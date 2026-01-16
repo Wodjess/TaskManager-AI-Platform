@@ -41,11 +41,18 @@ const Index = () => {
   const [profile, setProfile] = useState<any>(null);
   const navigate = useNavigate();
   const location = useLocation();
+  const [isEntering, setIsEntering] = useState(true);
   
   // Tab state for admin
   const [adminTab, setAdminTab] = useState(() => adminPathToTab[location.pathname] || 'tasks');
   // Tab state for user
   const [userTab, setUserTab] = useState(() => userPathToTab[location.pathname] || 'tasks');
+
+  // Remove entering animation after it completes
+  useEffect(() => {
+    const timer = setTimeout(() => setIsEntering(false), 500);
+    return () => clearTimeout(timer);
+  }, []);
   
   const handleSignOut = async () => {
     await signOut();
@@ -114,7 +121,7 @@ const Index = () => {
   // Super Admin view
   if (isSuperAdmin) {
     return (
-      <div className="min-h-screen bg-background">
+      <div className={`min-h-screen bg-background ${isEntering ? 'animate-page-slide-in' : ''}`}>
         <header className="border-b bg-card">
           <div className="container mx-auto px-4 py-4">
             <div className="flex items-center justify-between">
@@ -140,17 +147,21 @@ const Index = () => {
   // Admin view with animated tabs
   if (isAdmin) {
     return (
-      <AdminLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
-        <AdminDashboard activeTab={adminTab} />
-      </AdminLayout>
+      <div className={isEntering ? 'animate-page-slide-in' : ''}>
+        <AdminLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
+          <AdminDashboard activeTab={adminTab} />
+        </AdminLayout>
+      </div>
     );
   }
 
   // User view with animated tabs
   return (
-    <UserLayout username={profile?.username} activeTab={userTab} onTabChange={handleUserTabChange}>
-      <UserDashboard activeTab={userTab} />
-    </UserLayout>
+    <div className={isEntering ? 'animate-page-slide-in' : ''}>
+      <UserLayout username={profile?.username} activeTab={userTab} onTabChange={handleUserTabChange}>
+        <UserDashboard activeTab={userTab} />
+      </UserLayout>
+    </div>
   );
 };
 
