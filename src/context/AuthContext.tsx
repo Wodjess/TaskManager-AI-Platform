@@ -86,10 +86,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       });
 
       setAuthTokens(response.access_token, response.refresh_token);
-      
-      // Set flag for entrance animation
-      sessionStorage.setItem('just_authenticated', 'true');
-      
       syncUserFromStorage();
 
       // Setup push notifications after successful registration
@@ -116,10 +112,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       const response = await api.post<TokenPair>('/auth/login', { email, password });
       setAuthTokens(response.access_token, response.refresh_token);
-      
-      // Set flag for entrance animation
-      sessionStorage.setItem('just_authenticated', 'true');
-      
       syncUserFromStorage();
 
       // Setup push notifications after successful login
