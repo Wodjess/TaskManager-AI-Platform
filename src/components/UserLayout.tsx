@@ -2,15 +2,24 @@ import { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
-import { LogOut, User } from 'lucide-react';
+import { LogOut, User, ListTodo, BarChart3, BookOpen } from 'lucide-react';
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
+import TabNavigation from '@/components/TabNavigation';
+
+const tabs = [
+  { id: 'tasks', label: 'Задачи', icon: <ListTodo className="w-4 h-4" /> },
+  { id: 'kpi', label: 'KPI', icon: <BarChart3 className="w-4 h-4" /> },
+  { id: 'knowledge', label: 'Методичка', icon: <BookOpen className="w-4 h-4" /> },
+];
 
 interface UserLayoutProps {
   children: ReactNode;
   username?: string;
+  activeTab: string;
+  onTabChange: (tabId: string) => void;
 }
 
-const UserLayout = ({ children, username }: UserLayoutProps) => {
+const UserLayout = ({ children, username, activeTab, onTabChange }: UserLayoutProps) => {
   const { signOut } = useAuth();
   const navigate = useNavigate();
 
@@ -24,9 +33,17 @@ const UserLayout = ({ children, username }: UserLayoutProps) => {
       <header className="border-b bg-card">
         <div className="container mx-auto px-4 py-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <User className="w-6 h-6" />
-              <span className="font-semibold">SwiftTask</span>
+            <div className="flex items-center gap-6">
+              <div className="flex items-center gap-2">
+                <User className="w-6 h-6" />
+                <span className="font-semibold">SwiftTask</span>
+              </div>
+              
+              <TabNavigation 
+                tabs={tabs} 
+                activeTab={activeTab} 
+                onTabChange={onTabChange} 
+              />
             </div>
 
             <div className="flex items-center gap-4">

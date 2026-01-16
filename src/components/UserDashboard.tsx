@@ -1,48 +1,28 @@
 import { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
-import { ListTodo, TrendingUp, MessageSquare } from 'lucide-react';
-import AnimatedTabs, { Tab } from './AnimatedTabs';
 import Tasks from '@/pages/Tasks';
 import UserKPIContent from './UserKPIContent';
 import UserKnowledgeContent from './UserKnowledgeContent';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { api } from '@/integrations/api/client';
+import TabContent from './TabContent';
 
-const tabs: Tab[] = [
-  { id: 'tasks', label: 'Задачи', icon: <ListTodo className="w-4 h-4" /> },
-  { id: 'kpi', label: 'KPI', icon: <TrendingUp className="w-4 h-4" /> },
-  { id: 'knowledge', label: 'Методичка', icon: <MessageSquare className="w-4 h-4" /> },
-];
-
-const tabToPath: Record<string, string> = {
-  tasks: '/',
-  kpi: '/kpi',
-  knowledge: '/knowledge',
-};
-
-const pathToTab: Record<string, string> = {
-  '/': 'tasks',
-  '/kpi': 'kpi',
-  '/knowledge': 'knowledge',
+const tabToIndex: Record<string, number> = {
+  tasks: 0,
+  kpi: 1,
+  knowledge: 2,
 };
 
 interface UserDashboardProps {
-  username?: string;
+  activeTab: string;
 }
 
-const UserDashboard = ({ username }: UserDashboardProps) => {
-  const location = useLocation();
+const UserDashboard = ({ activeTab }: UserDashboardProps) => {
   const { user } = useAuth();
   const { isAdmin } = useUserRole(user);
-  
-  // Determine initial tab from URL
-  const getInitialTab = () => {
-    return pathToTab[location.pathname] || 'tasks';
-  };
-  
-  const [activeTab, setActiveTab] = useState(getInitialTab);
   const [profile, setProfile] = useState<any>(null);
+  
+  const activeIndex = tabToIndex[activeTab] ?? 0;
 
   // Fetch user profile for KPI
   useEffect(() => {
@@ -59,29 +39,8 @@ const UserDashboard = ({ username }: UserDashboardProps) => {
     fetchProfile();
   }, [user]);
 
-  // Sync URL when tab changes
-  const handleTabChange = (tabId: string) => {
-    setActiveTab(tabId);
-    const newPath = tabToPath[tabId];
-    if (newPath && location.pathname !== newPath) {
-      window.history.replaceState(null, '', newPath);
-    }
-  };
-
-  // Update tab when navigating via browser back/forward
-  useEffect(() => {
-    const newTab = pathToTab[location.pathname];
-    if (newTab && newTab !== activeTab) {
-      setActiveTab(newTab);
-    }
-  }, [location.pathname]);
-
   return (
-    <AnimatedTabs
-      tabs={tabs}
-      activeTab={activeTab}
-      onTabChange={handleTabChange}
-    >
+    <TabContent activeIndex={activeIndex}>
       {/* Tasks */}
       <div>
         <Tasks />
@@ -96,7 +55,7 @@ const UserDashboard = ({ username }: UserDashboardProps) => {
       <div>
         <UserKnowledgeContent isAdmin={isAdmin} />
       </div>
-    </AnimatedTabs>
+    </TabContent>
   );
 };
 
