@@ -16,7 +16,7 @@ interface TabNavigationProps {
 
 const TabNavigation = ({ tabs, activeTab, onTabChange, className }: TabNavigationProps) => {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0 });
+  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0, height: 0 });
 
   const activeIndex = tabs.findIndex(tab => tab.id === activeTab);
 
@@ -26,18 +26,21 @@ const TabNavigation = ({ tabs, activeTab, onTabChange, className }: TabNavigatio
       setIndicatorStyle({
         left: activeTabElement.offsetLeft,
         width: activeTabElement.offsetWidth,
+        height: activeTabElement.offsetHeight,
       });
     }
   }, [activeIndex]);
 
   return (
     <nav className={cn("relative flex items-center gap-1", className)}>
-      {/* Sliding indicator */}
+      {/* Sliding indicator - rounded border */}
       <div
-        className="absolute bottom-0 h-0.5 bg-primary rounded-full transition-all duration-300 ease-out"
+        className="absolute rounded-md border-2 border-primary transition-all duration-300 ease-out pointer-events-none"
         style={{
           left: indicatorStyle.left,
           width: indicatorStyle.width,
+          height: indicatorStyle.height,
+          top: 0,
         }}
       />
 
@@ -48,7 +51,7 @@ const TabNavigation = ({ tabs, activeTab, onTabChange, className }: TabNavigatio
           ref={(el) => { tabRefs.current[index] = el; }}
           onClick={() => onTabChange(tab.id)}
           className={cn(
-            "flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 relative",
+            "flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 relative rounded-md",
             activeTab === tab.id
               ? "text-primary"
               : "text-muted-foreground hover:text-foreground"
