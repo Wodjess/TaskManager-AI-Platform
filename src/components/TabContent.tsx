@@ -26,7 +26,12 @@ const TabContent = ({ activeIndex, children }: TabContentProps) => {
           <div
             key={index}
             className="w-full flex-shrink-0"
-            style={{ minWidth: '100%' }}
+            style={{ 
+              minWidth: '100%',
+              visibility: index === activeIndex ? 'visible' : 'hidden',
+              height: index === activeIndex ? 'auto' : 0,
+              overflow: index === activeIndex ? 'visible' : 'hidden'
+            }}
           >
             {child}
           </div>
