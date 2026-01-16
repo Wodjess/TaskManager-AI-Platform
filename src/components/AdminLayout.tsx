@@ -7,9 +7,10 @@ import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 
 interface AdminLayoutProps {
   children: ReactNode;
+  tabsNavigation?: ReactNode;
 }
 
-const AdminLayout = ({ children }: AdminLayoutProps) => {
+const AdminLayout = ({ children, tabsNavigation }: AdminLayoutProps) => {
   const { signOut } = useAuth();
   const navigate = useNavigate();
 
@@ -36,6 +37,13 @@ const AdminLayout = ({ children }: AdminLayoutProps) => {
               </Button>
             </div>
           </div>
+          
+          {/* Tabs navigation in header */}
+          {tabsNavigation && (
+            <div className="mt-4">
+              {tabsNavigation}
+            </div>
+          )}
         </div>
       </header>
 
