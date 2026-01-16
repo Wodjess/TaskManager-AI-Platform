@@ -17,6 +17,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import TaskCard from './TaskCard';
 import TaskCanvas from './TaskCanvas';
 import CreateTaskDialog from './CreateTaskDialog';
+import TaskFormDialog from './TaskFormDialog';
 
 interface User {
   id: string;
@@ -484,103 +485,14 @@ const AdminPanel = () => {
       </div>
 
       {/* Edit Task Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <DialogContent className="max-w-[90vw] max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Редактировать задачу</DialogTitle>
-            <DialogDescription>
-              Измените информацию о задаче
-            </DialogDescription>
-          </DialogHeader>
-          {editingTask && (
-            <form onSubmit={handleEditTask} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="edit-title">Название задачи</Label>
-                <Input
-                  id="edit-title"
-                  name="title"
-                  defaultValue={editingTask.title}
-                  placeholder="Введите название задачи"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-description">Описание</Label>
-                <Textarea
-                  id="edit-description"
-                  name="description"
-                  defaultValue={editingTask.description || ''}
-                  placeholder="Введите описание задачи (необязательно)"
-                  rows={3}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-priority">Приоритет (0-10)</Label>
-                <Select name="priority" defaultValue={editingTask.priority.toString()}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Выберите приоритет" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((priority) => (
-                      <SelectItem key={priority} value={priority.toString()}>
-                        {priority} - {priority >= 8 ? 'Высокий' : priority >= 6 ? 'Средний' : priority >= 4 ? 'Низкий' : 'Очень низкий'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-deadline">Дедлайн</Label>
-                <Input
-                  id="edit-deadline"
-                  name="deadline"
-                  type="datetime-local"
-                  defaultValue={editingTask.deadline ? new Date(editingTask.deadline).toISOString().slice(0, -1) : ''}
-                  placeholder="Выберите дедлайн (необязательно)"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="edit-assignedTo">Назначить пользователю</Label>
-                <Select name="assignedTo" defaultValue={editingTask.assigned_to || undefined}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Выберите пользователя (необязательно)" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {users.map((user) => (
-                      <SelectItem key={user.id} value={user.id}>
-                        {user.username} ({user.full_name})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Canvas (необязательно)</Label>
-                <TaskCanvas
-                  canvasNodes={editingTask.canvas_nodes || []}
-                  canvasEdges={editingTask.canvas_edges || []}
-                  isEditable={true}
-                  onCanvasChange={(nodes, edges) => {
-                    setEditTaskCanvas({ nodes, edges });
-                  }}
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  onClick={() => setIsEditDialogOpen(false)}
-                >
-                  Отмена
-                </Button>
-                <Button type="submit" disabled={isLoading}>
-                  {isLoading ? 'Сохранение...' : 'Сохранить изменения'}
-                </Button>
-              </div>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      <TaskFormDialog
+        open={isEditDialogOpen}
+        onOpenChange={setIsEditDialogOpen}
+        users={users}
+        workspace={currentWorkspace}
+        onTaskSaved={fetchTasks}
+        editTask={editingTask}
+      />
 
       {/* Delete Task Confirmation Dialog */}
       <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>

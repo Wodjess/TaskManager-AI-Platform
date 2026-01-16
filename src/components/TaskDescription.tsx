@@ -227,11 +227,12 @@ const TaskDescription = ({
                 );
 
                 if (firstIdx !== -1) {
-                  const n: any = nodes[firstIdx];
+                  const n = nodes[firstIdx];
                   if (isValidElement(n)) {
-                    nodes[firstIdx] = cloneElement(n, {
-                      className: cn((n.props as any)?.className, 'line-through opacity-60'),
-                    });
+                    const el = n as React.ReactElement<{ className?: string }>;
+                    nodes[firstIdx] = cloneElement(el, {
+                      className: cn(el.props?.className, 'line-through opacity-60'),
+                    } as { className?: string });
                   } else {
                     nodes[firstIdx] = (
                       <span className="line-through opacity-60">{n}</span>
