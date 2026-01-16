@@ -140,11 +140,13 @@ const TaskFormDialog = ({
         await api.post('/tasks/update', {
           workspace_uuid: workspace.id,
           task_id: editTask.id,
-          title,
-          description: description || null,
-          priority: parseInt(priority),
-          deadline: deadline ? new Date(deadline).toISOString() : null,
-          assigned_to: assignedTo || null,
+          patch: {
+            title,
+            description: description || null,
+            priority: parseInt(priority),
+            deadline: deadline ? new Date(deadline).toISOString() : null,
+            assigned_to: assignedTo || null,
+          },
         });
       } else {
         await api.post('/tasks/create', {
