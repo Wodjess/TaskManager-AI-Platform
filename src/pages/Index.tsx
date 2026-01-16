@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { api } from '@/integrations/api/client';
@@ -42,10 +42,31 @@ const Index = () => {
   const navigate = useNavigate();
   const location = useLocation();
   
+  // Animation state for entrance after auth
+  const [showEntrance, setShowEntrance] = useState(false);
+  const hasAnimated = useRef(false);
+  
   // Tab state for admin
   const [adminTab, setAdminTab] = useState(() => adminPathToTab[location.pathname] || 'tasks');
   // Tab state for user
   const [userTab, setUserTab] = useState(() => userPathToTab[location.pathname] || 'tasks');
+  
+  // Trigger entrance animation when user becomes available after auth
+  useEffect(() => {
+    if (user && !authLoading && !roleLoading && !hasAnimated.current) {
+      // Check if coming from auth page (session storage flag)
+      const fromAuth = sessionStorage.getItem('just_authenticated');
+      if (fromAuth) {
+        sessionStorage.removeItem('just_authenticated');
+        setShowEntrance(true);
+        hasAnimated.current = true;
+      } else {
+        // Direct navigation or refresh - skip animation
+        setShowEntrance(true);
+        hasAnimated.current = true;
+      }
+    }
+  }, [user, authLoading, roleLoading]);
   
   const handleSignOut = async () => {
     await signOut();
@@ -100,7 +121,7 @@ const Index = () => {
     return <Navigate to="/auth" replace />;
   }
 
-  if (authLoading || roleLoading) {
+  if (authLoading || roleLoading || !showEntrance) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background">
         <div className="text-center">
@@ -111,10 +132,18 @@ const Index = () => {
     );
   }
 
+  // Check if we should animate (coming from auth)
+  const shouldAnimate = sessionStorage.getItem('entrance_animated') !== 'true';
+  if (shouldAnimate) {
+    sessionStorage.setItem('entrance_animated', 'true');
+  }
+
+  const animationClass = shouldAnimate ? 'animate-slide-up-full' : '';
+
   // Super Admin view
   if (isSuperAdmin) {
     return (
-      <div className="min-h-screen bg-background">
+      <div className={`min-h-screen bg-background ${animationClass}`}>
         <header className="border-b bg-card">
           <div className="container mx-auto px-4 py-4">
             <div className="flex items-center justify-between">
@@ -140,17 +169,21 @@ const Index = () => {
   // Admin view with animated tabs
   if (isAdmin) {
     return (
-      <AdminLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
-        <AdminDashboard activeTab={adminTab} />
-      </AdminLayout>
+      <div className={animationClass}>
+        <AdminLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
+          <AdminDashboard activeTab={adminTab} />
+        </AdminLayout>
+      </div>
     );
   }
 
   // User view with animated tabs
   return (
-    <UserLayout username={profile?.username} activeTab={userTab} onTabChange={handleUserTabChange}>
-      <UserDashboard activeTab={userTab} />
-    </UserLayout>
+    <div className={animationClass}>
+      <UserLayout username={profile?.username} activeTab={userTab} onTabChange={handleUserTabChange}>
+        <UserDashboard activeTab={userTab} />
+      </UserLayout>
+    </div>
   );
 };
 
