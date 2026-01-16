@@ -51,12 +51,10 @@ const CreateTaskDialog = ({
   // Reset form when dialog closes
   useEffect(() => {
     if (!open) {
-      // Clear any pending timeout
       if (closeTimeoutRef.current) {
         clearTimeout(closeTimeoutRef.current);
         closeTimeoutRef.current = null;
       }
-      // Reset form after animation
       setTimeout(() => {
         setStep(0);
         setTitle('');
@@ -124,7 +122,6 @@ const CreateTaskDialog = ({
       setStep(2);
       onTaskCreated();
 
-      // Auto-close after 3 seconds
       closeTimeoutRef.current = setTimeout(() => {
         onOpenChange(false);
       }, 3000);
@@ -141,7 +138,6 @@ const CreateTaskDialog = ({
     }
   };
 
-  // Step indicators
   const StepIndicator = () => (
     <div className="flex justify-center gap-2 mb-6">
       {[0, 1, 2].map((s) => (
@@ -158,26 +154,21 @@ const CreateTaskDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl p-0 overflow-hidden">
-        <div className="relative overflow-hidden">
+      <DialogContent className="w-[80vw] h-[80vh] max-w-none p-0 overflow-hidden">
+        <div className="relative overflow-hidden h-full">
           <div 
-            className="flex transition-transform duration-300 ease-out"
+            className="flex transition-transform duration-300 ease-out h-full"
             style={{ transform: `translateX(-${step * 100}%)` }}
           >
             {/* Step 1: Basic Info */}
             <div 
-              className="w-full flex-shrink-0 p-6"
-              style={{ 
-                minWidth: '100%',
-                visibility: step === 0 ? 'visible' : 'hidden',
-                height: step === 0 ? 'auto' : 0,
-                overflow: step === 0 ? 'visible' : 'hidden'
-              }}
+              className="w-full flex-shrink-0 p-6 flex flex-col"
+              style={{ minWidth: '100%' }}
             >
               <StepIndicator />
               <h2 className="text-2xl font-bold text-center mb-6">Создать новую задачу</h2>
               
-              <div className="space-y-4">
+              <div className="flex-1 flex flex-col space-y-4 min-h-0">
                 <div className="space-y-2">
                   <Label htmlFor="title">Название задачи</Label>
                   <Input
@@ -190,14 +181,14 @@ const CreateTaskDialog = ({
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div className="flex-1 flex flex-col space-y-2 min-h-0">
                   <Label htmlFor="description">Описание</Label>
                   <Textarea
                     id="description"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Введите описание задачи"
-                    className="min-h-[150px]"
+                    className="flex-1 resize-none"
                   />
                 </div>
               </div>
@@ -212,18 +203,13 @@ const CreateTaskDialog = ({
 
             {/* Step 2: Details */}
             <div 
-              className="w-full flex-shrink-0 p-6"
-              style={{ 
-                minWidth: '100%',
-                visibility: step === 1 ? 'visible' : 'hidden',
-                height: step === 1 ? 'auto' : 0,
-                overflow: step === 1 ? 'visible' : 'hidden'
-              }}
+              className="w-full flex-shrink-0 p-6 flex flex-col"
+              style={{ minWidth: '100%' }}
             >
               <StepIndicator />
               <h2 className="text-2xl font-bold text-center mb-6">Параметры задачи</h2>
               
-              <div className="space-y-4">
+              <div className="flex-1 space-y-4">
                 <div className="space-y-2">
                   <Label htmlFor="priority">Приоритет (1-10)</Label>
                   <Select value={priority} onValueChange={setPriority}>
@@ -287,16 +273,11 @@ const CreateTaskDialog = ({
 
             {/* Step 3: Success */}
             <div 
-              className="w-full flex-shrink-0 p-6"
-              style={{ 
-                minWidth: '100%',
-                visibility: step === 2 ? 'visible' : 'hidden',
-                height: step === 2 ? 'auto' : 0,
-                overflow: step === 2 ? 'visible' : 'hidden'
-              }}
+              className="w-full flex-shrink-0 p-6 flex flex-col"
+              style={{ minWidth: '100%' }}
             >
               <StepIndicator />
-              <div className="flex flex-col items-center justify-center py-8">
+              <div className="flex-1 flex flex-col items-center justify-center">
                 <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
                   <Check className="w-8 h-8 text-primary" />
                 </div>
