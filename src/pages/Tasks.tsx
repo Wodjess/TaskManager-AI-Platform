@@ -159,9 +159,6 @@ const Tasks = () => {
     <div className="space-y-6">
       <div>
         <h1 className="font-bold text-4xl text-slate-100">Мои задачи</h1>
-        <p className="text-muted-foreground">
-          Управляйте своими назначенными задачами
-        </p>
       </div>
 
       {getActiveTasks().length === 0 ? (
