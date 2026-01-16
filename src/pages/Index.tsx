@@ -4,15 +4,14 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
-import AdminPanel from '@/components/AdminPanel';
 import AdminLayout from '@/components/AdminLayout';
+import AdminDashboard from '@/components/AdminDashboard';
 import SuperAdminPanel from '@/components/SuperAdminPanel';
 import UserLayout from '@/components/UserLayout';
-import Tasks from './Tasks';
+import UserDashboard from '@/components/UserDashboard';
 import { LogOut, Shield } from 'lucide-react';
 
 const Index = () => {
-  console.log('Index component rendering...');
   const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
@@ -22,14 +21,6 @@ const Index = () => {
     await signOut();
     navigate('/auth');
   };
-
-  console.log('Auth state:', {
-    user: !!user,
-    authLoading,
-    isAdmin,
-    isSuperAdmin,
-    roleLoading
-  });
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -47,9 +38,7 @@ const Index = () => {
     }
   }, [user]);
 
-  // Authentication redirect check
   if (!authLoading && !user) {
-    console.log('Redirecting to auth...');
     return <Navigate to="/auth" replace />;
   }
 
@@ -90,18 +79,19 @@ const Index = () => {
     );
   }
 
-  // Regular Admin view
+  // Admin view with animated tabs
   if (isAdmin) {
     return (
       <AdminLayout>
-        <AdminPanel />
+        <AdminDashboard />
       </AdminLayout>
     );
   }
 
+  // User view with animated tabs
   return (
     <UserLayout username={profile?.username}>
-      <Tasks />
+      <UserDashboard username={profile?.username} />
     </UserLayout>
   );
 };
