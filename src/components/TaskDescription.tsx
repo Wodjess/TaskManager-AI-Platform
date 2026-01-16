@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, Children, isValidElement, cloneElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { Copy, Check } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -48,10 +48,33 @@ const TaskDescription = ({
   // Preprocess custom syntax to standard Markdown
   const processedContent = useMemo(() => {
     let processed = description;
-    
+
     // ~ at start of line → ## (heading)
     processed = processed.replace(/^~\s*(.+)$/gm, '## $1');
-    
+
+    // Make each task checkbox line a single item so the next plain line
+    // doesn't get visually merged/struck through (editor often indents it).
+    processed = (() => {
+      const lines = processed.split(/\r?\n/);
+      const taskLineRe = /^\s*[-*+]\s+\[( |x|X)\]\s+/;
+      const startsNewBlockRe = /^\s*(?:[-*+]\s+|\d+\.\s+|```|>|#{1,6}\s+)/;
+
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (!taskLineRe.test(lines[i])) continue;
+
+        const next = lines[i + 1];
+        if (!next || next.trim() === '') continue;
+        if (startsNewBlockRe.test(next)) continue;
+
+        // Outdent the next line and insert a blank line to terminate the list item.
+        lines[i + 1] = next.replace(/^\s+/, '');
+        lines.splice(i + 1, 0, '');
+        i++;
+      }
+
+      return lines.join('\n');
+    })();
+
     return processed;
   }, [description]);
 
@@ -168,23 +191,67 @@ const TaskDescription = ({
             const hasCheckbox = node?.children?.some(
               (child: any) => child.type === 'element' && child.tagName === 'input'
             );
-            
+
             if (hasCheckbox) {
               // Find the checkbox child to check its state
               const checkboxChild = node?.children?.find(
                 (child: any) => child.type === 'element' && child.tagName === 'input'
               ) as any;
-              const isChecked = checkboxChild?.properties?.checked;
-              
-              return (
-                <li className="list-none flex items-center gap-2 text-sm text-muted-foreground">
-                  <span className={cn(isChecked && "line-through opacity-60")}>
+              const isChecked = !!checkboxChild?.properties?.checked;
+
+              const childArray = Children.toArray(children);
+              const checkboxIndex = childArray.findIndex(
+                (child: any) =>
+                  isValidElement(child) &&
+                  !!(child.props as any)?.['data-md-task-checkbox']
+              );
+
+              if (checkboxIndex === -1) {
+                return (
+                  <li className="list-none my-1 text-sm text-muted-foreground">
                     {children}
-                  </span>
+                  </li>
+                );
+              }
+
+              const checkboxEl = childArray[checkboxIndex];
+              const rest = childArray.filter((_, i) => i !== checkboxIndex);
+
+              // Apply strike-through only to the first content block, not to any
+              // accidental continuation blocks.
+              let restWithStrike = rest;
+              if (isChecked) {
+                const nodes = [...rest];
+                const firstIdx = nodes.findIndex((n: any) =>
+                  typeof n === 'string' ? n.trim() !== '' : true
+                );
+
+                if (firstIdx !== -1) {
+                  const n: any = nodes[firstIdx];
+                  if (isValidElement(n)) {
+                    nodes[firstIdx] = cloneElement(n, {
+                      className: cn((n.props as any)?.className, 'line-through opacity-60'),
+                    });
+                  } else {
+                    nodes[firstIdx] = (
+                      <span className="line-through opacity-60">{n}</span>
+                    );
+                  }
+                }
+
+                restWithStrike = nodes;
+              }
+
+              return (
+                <li className="list-none my-1 text-sm text-muted-foreground">
+                  <div className="grid grid-cols-[auto_1fr] gap-x-2 items-start">
+                    <div className="pt-0.5">{checkboxEl}</div>
+                    <div className="min-w-0">{restWithStrike}</div>
+                  </div>
                 </li>
               );
             }
-            
+
             return <li className="text-sm text-muted-foreground">{children}</li>;
           },
           input: ({ checked, ...props }) => {
@@ -193,6 +260,7 @@ const TaskDescription = ({
             
             return (
               <Checkbox
+                data-md-task-checkbox
                 checked={isChecked}
                 disabled={!isInteractive}
                 onCheckedChange={(newChecked) => {
