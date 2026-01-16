@@ -11,6 +11,8 @@ import { ArrowRight, ArrowLeft, Check, Loader2 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '@/lib/utils';
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
 
 interface User {
   id: string;
@@ -46,8 +48,10 @@ const CreateTaskDialog = ({
   const [assignedTo, setAssignedTo] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [createdTaskInfo, setCreatedTaskInfo] = useState<{ title: string; assignee: string } | null>(null);
+  const [isEditingDescription, setIsEditingDescription] = useState(false);
   
   const { toast } = useToast();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Reset form when dialog closes
@@ -67,6 +71,7 @@ const CreateTaskDialog = ({
         setDeadline('');
         setAssignedTo('');
         setCreatedTaskInfo(null);
+        setIsEditingDescription(false);
       }, 300);
     }
   }, [open]);
@@ -159,127 +164,180 @@ const CreateTaskDialog = ({
     }
   };
 
-  // Custom markdown renderer with interactive checkboxes
-  const renderMarkdownPreview = () => {
-    if (!description.trim()) return null;
+  // Handle entering edit mode
+  const handleDescriptionClick = () => {
+    setIsEditingDescription(true);
+    // Focus textarea after state update
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 0);
+  };
 
-    // Find checkbox line indices
+  // Handle exiting edit mode
+  const handleDescriptionBlur = () => {
+    setIsEditingDescription(false);
+  };
+
+  // Render live markdown content with interactive checkboxes
+  const renderLiveMarkdown = () => {
     const lines = description.split('\n');
     let checkboxIndex = 0;
 
     return (
-      <div className="mt-4 p-4 rounded-lg border border-border bg-muted/30">
-        <Label className="text-xs text-muted-foreground mb-2 block">Превью</Label>
-        <div className="text-sm leading-relaxed prose prose-sm dark:prose-invert max-w-none">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm]}
-            components={{
-              // Interactive checkboxes
-              input: ({ checked, node, ...props }) => {
-                // Find the current checkbox line index
-                const currentIndex = checkboxIndex;
-                checkboxIndex++;
-                
-                // Find the actual line index in the description
-                let lineIdx = -1;
-                let foundCount = 0;
-                for (let i = 0; i < lines.length; i++) {
-                  if (/- \[[ x]\]/i.test(lines[i])) {
-                    if (foundCount === currentIndex) {
-                      lineIdx = i;
-                      break;
-                    }
-                    foundCount++;
+      <div className="text-sm leading-relaxed">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            // Interactive checkboxes
+            input: ({ checked, node, ...props }) => {
+              const currentIndex = checkboxIndex;
+              checkboxIndex++;
+              
+              let lineIdx = -1;
+              let foundCount = 0;
+              for (let i = 0; i < lines.length; i++) {
+                if (/- \[[ x]\]/i.test(lines[i])) {
+                  if (foundCount === currentIndex) {
+                    lineIdx = i;
+                    break;
                   }
+                  foundCount++;
                 }
+              }
 
+              return (
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => {
+                    e.stopPropagation();
+                    if (lineIdx !== -1) {
+                      toggleCheckbox(lineIdx, !checked);
+                    }
+                  }}
+                  className="mr-2 accent-primary cursor-pointer h-4 w-4"
+                />
+              );
+            },
+            // Links
+            a: ({ href, children }) => (
+              <a 
+                href={href} 
+                target="_blank" 
+                rel="noopener noreferrer" 
+                className="text-primary hover:underline"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {children}
+              </a>
+            ),
+            // Code blocks with syntax highlighting
+            code({ node, className: codeClassName, children, ...props }) {
+              const match = /language-(\w+)/.exec(codeClassName || '');
+              const codeString = String(children).replace(/\n$/, '');
+              const isInline = !match && !codeString.includes('\n');
+              
+              if (!isInline) {
+                const language = match ? match[1] : 'text';
                 return (
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => {
-                      if (lineIdx !== -1) {
-                        toggleCheckbox(lineIdx, !checked);
-                      }
-                    }}
-                    className="mr-2 accent-primary cursor-pointer h-4 w-4"
-                  />
+                  <div className="my-2 not-prose" onClick={(e) => e.stopPropagation()}>
+                    <div className="bg-muted/80 rounded-lg border border-border overflow-hidden">
+                      <div className="flex items-center px-3 py-1.5 border-b border-border bg-muted/60">
+                        <span className="text-xs font-semibold text-foreground capitalize">{language}</span>
+                      </div>
+                      <SyntaxHighlighter
+                        style={oneDark}
+                        language={language}
+                        PreTag="div"
+                        customStyle={{
+                          margin: 0,
+                          padding: '0.75rem',
+                          background: 'transparent',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        {codeString}
+                      </SyntaxHighlighter>
+                    </div>
+                  </div>
                 );
-              },
-              // Links
-              a: ({ href, children }) => (
-                <a 
-                  href={href} 
-                  target="_blank" 
-                  rel="noopener noreferrer" 
-                  className="text-primary hover:underline"
-                >
+              }
+              
+              return (
+                <code className="bg-primary/10 text-primary px-1.5 py-0.5 rounded font-mono text-sm">
                   {children}
-                </a>
-              ),
-              // Code
-              code: ({ children, className }) => {
-                const isInline = !className;
-                if (isInline) {
-                  return (
-                    <code className="bg-primary/10 text-primary px-1.5 py-0.5 rounded font-mono text-sm">
-                      {children}
-                    </code>
-                  );
-                }
-                return (
-                  <code className="block bg-muted p-2 rounded font-mono text-sm overflow-x-auto">
-                    {children}
-                  </code>
-                );
-              },
-              // Lists
-              ul: ({ children }) => (
-                <ul className="list-disc list-outside ml-4 space-y-1 my-2">
+                </code>
+              );
+            },
+            // Lists
+            ul: ({ children }) => (
+              <ul className="list-disc list-outside ml-4 space-y-1 my-2">
+                {children}
+              </ul>
+            ),
+            ol: ({ children }) => (
+              <ol className="list-decimal list-outside ml-4 space-y-1 my-2">
+                {children}
+              </ol>
+            ),
+            li: ({ children }) => (
+              <li className="text-foreground leading-relaxed">{children}</li>
+            ),
+            // Paragraphs
+            p: ({ children }) => (
+              <p className="mb-2 last:mb-0 text-foreground">{children}</p>
+            ),
+            // Headers
+            h1: ({ children }) => (
+              <h1 className="text-xl font-bold mb-2 text-foreground">{children}</h1>
+            ),
+            h2: ({ children }) => (
+              <h2 className="text-lg font-semibold mb-2 text-foreground">{children}</h2>
+            ),
+            h3: ({ children }) => (
+              <h3 className="text-base font-semibold mb-1 text-foreground">{children}</h3>
+            ),
+            // Blockquote
+            blockquote: ({ children }) => (
+              <blockquote className="border-l-4 border-primary/50 pl-4 italic text-muted-foreground my-2">
+                {children}
+              </blockquote>
+            ),
+            // Strong/Bold
+            strong: ({ children }) => (
+              <strong className="font-bold text-foreground">{children}</strong>
+            ),
+            // Emphasis/Italic
+            em: ({ children }) => (
+              <em className="italic">{children}</em>
+            ),
+            // Tables
+            table: ({ children }) => (
+              <div className="overflow-x-auto my-2" onClick={(e) => e.stopPropagation()}>
+                <table className="min-w-full border-collapse border border-border text-sm">
                   {children}
-                </ul>
-              ),
-              ol: ({ children }) => (
-                <ol className="list-decimal list-outside ml-4 space-y-1 my-2">
-                  {children}
-                </ol>
-              ),
-              li: ({ children }) => (
-                <li className="text-foreground leading-relaxed">{children}</li>
-              ),
-              // Paragraphs
-              p: ({ children }) => (
-                <p className="mb-2 last:mb-0 text-foreground">{children}</p>
-              ),
-              // Headers
-              h1: ({ children }) => (
-                <h1 className="text-xl font-bold mb-2 text-foreground">{children}</h1>
-              ),
-              h2: ({ children }) => (
-                <h2 className="text-lg font-semibold mb-2 text-foreground">{children}</h2>
-              ),
-              h3: ({ children }) => (
-                <h3 className="text-base font-semibold mb-1 text-foreground">{children}</h3>
-              ),
-              // Blockquote
-              blockquote: ({ children }) => (
-                <blockquote className="border-l-4 border-primary/50 pl-4 italic text-muted-foreground my-2">
-                  {children}
-                </blockquote>
-              ),
-              // Strong/Bold
-              strong: ({ children }) => (
-                <strong className="font-bold text-foreground">{children}</strong>
-              ),
-              // Emphasis/Italic
-              em: ({ children }) => (
-                <em className="italic">{children}</em>
-              ),
-            }}
-          >
-            {description}
-          </ReactMarkdown>
-        </div>
+                </table>
+              </div>
+            ),
+            thead: ({ children }) => (
+              <thead className="bg-muted/50">{children}</thead>
+            ),
+            th: ({ children }) => (
+              <th className="border border-border px-3 py-1.5 text-left font-semibold text-foreground">
+                {children}
+              </th>
+            ),
+            td: ({ children }) => (
+              <td className="border border-border px-3 py-1.5 text-muted-foreground">
+                {children}
+              </td>
+            ),
+            // Horizontal rule
+            hr: () => <hr className="my-4 border-border" />,
+          }}
+        >
+          {description}
+        </ReactMarkdown>
       </div>
     );
   };
@@ -337,17 +395,38 @@ const CreateTaskDialog = ({
                   <Label htmlFor="description">
                     Описание 
                     <span className="text-xs text-muted-foreground ml-2">
-                      (поддерживает Markdown)
+                      (поддерживает Markdown • кликните для редактирования)
                     </span>
                   </Label>
-                  <Textarea
-                    id="description"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Введите описание задачи. Используйте - [ ] для чекбоксов"
-                    className="min-h-[120px] font-mono text-sm"
-                  />
-                  {renderMarkdownPreview()}
+                  {isEditingDescription ? (
+                    <Textarea
+                      ref={textareaRef}
+                      id="description"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      onBlur={handleDescriptionBlur}
+                      placeholder="Введите описание задачи. Используйте - [ ] для чекбоксов"
+                      className="min-h-[200px] font-mono text-sm"
+                      autoFocus
+                    />
+                  ) : (
+                    <div 
+                      onClick={handleDescriptionClick}
+                      className={cn(
+                        "min-h-[200px] border rounded-md p-3 cursor-text transition-colors",
+                        "hover:border-primary/50 hover:bg-muted/20",
+                        description ? "bg-background" : "bg-muted/10"
+                      )}
+                    >
+                      {description ? (
+                        renderLiveMarkdown()
+                      ) : (
+                        <span className="text-muted-foreground text-sm">
+                          Кликните, чтобы добавить описание. Используйте - [ ] для чекбоксов
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
