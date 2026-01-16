@@ -170,14 +170,22 @@ const TaskDescription = ({
             );
             
             if (hasCheckbox) {
+              // Find the checkbox child to check its state
+              const checkboxChild = node?.children?.find(
+                (child: any) => child.type === 'element' && child.tagName === 'input'
+              ) as any;
+              const isChecked = checkboxChild?.properties?.checked;
+              
               return (
-                <li className="list-none flex items-start gap-2">
-                  {children}
+                <li className="list-none flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className={cn(isChecked && "line-through opacity-60")}>
+                    {children}
+                  </span>
                 </li>
               );
             }
             
-            return <li className="text-sm">{children}</li>;
+            return <li className="text-sm text-muted-foreground">{children}</li>;
           },
           input: ({ checked, ...props }) => {
             const currentIndex = checkboxIndexRef.current++;
@@ -192,7 +200,7 @@ const TaskDescription = ({
                     onCheckboxChange(currentIndex, !!newChecked);
                   }
                 }}
-                className="h-3.5 w-3.5 shrink-0 mt-0.5 [&_svg]:h-3 [&_svg]:w-3"
+                className="h-4 w-4 shrink-0 [&_svg]:h-3 [&_svg]:w-3"
               />
             );
           },
