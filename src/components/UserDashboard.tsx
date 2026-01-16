@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ListTodo, TrendingUp, MessageSquare } from 'lucide-react';
-import AnimatedTabs, { Tab } from './AnimatedTabs';
+import { TabsNavigation, TabsContent, Tab } from './AnimatedTabs';
 import Tasks from '@/pages/Tasks';
 import UserKPIContent from './UserKPIContent';
 import UserKnowledgeContent from './UserKnowledgeContent';
+import UserLayout from './UserLayout';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
 import { api } from '@/integrations/api/client';
@@ -33,6 +34,7 @@ interface UserDashboardProps {
 
 const UserDashboard = ({ username }: UserDashboardProps) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { isAdmin } = useUserRole(user);
   
@@ -64,7 +66,7 @@ const UserDashboard = ({ username }: UserDashboardProps) => {
     setActiveTab(tabId);
     const newPath = tabToPath[tabId];
     if (newPath && location.pathname !== newPath) {
-      window.history.replaceState(null, '', newPath);
+      navigate(newPath, { replace: true });
     }
   };
 
@@ -76,27 +78,33 @@ const UserDashboard = ({ username }: UserDashboardProps) => {
     }
   }, [location.pathname]);
 
-  return (
-    <AnimatedTabs
+  const tabsNav = (
+    <TabsNavigation
       tabs={tabs}
       activeTab={activeTab}
       onTabChange={handleTabChange}
-    >
-      {/* Tasks */}
-      <div>
-        <Tasks />
-      </div>
+    />
+  );
 
-      {/* KPI */}
-      <div>
-        <UserKPIContent profile={profile} isAdmin={isAdmin} />
-      </div>
+  return (
+    <UserLayout username={username} tabsNavigation={tabsNav}>
+      <TabsContent tabs={tabs} activeTab={activeTab}>
+        {/* Tasks */}
+        <div>
+          <Tasks />
+        </div>
 
-      {/* Knowledge Base */}
-      <div>
-        <UserKnowledgeContent isAdmin={isAdmin} />
-      </div>
-    </AnimatedTabs>
+        {/* KPI */}
+        <div>
+          <UserKPIContent profile={profile} isAdmin={isAdmin} />
+        </div>
+
+        {/* Knowledge Base */}
+        <div>
+          <UserKnowledgeContent isAdmin={isAdmin} />
+        </div>
+      </TabsContent>
+    </UserLayout>
   );
 };
 

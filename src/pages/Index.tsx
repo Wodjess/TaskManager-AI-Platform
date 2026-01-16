@@ -4,10 +4,8 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserRole } from '@/hooks/useUserRole';
-import AdminLayout from '@/components/AdminLayout';
 import AdminDashboard from '@/components/AdminDashboard';
 import SuperAdminPanel from '@/components/SuperAdminPanel';
-import UserLayout from '@/components/UserLayout';
 import UserDashboard from '@/components/UserDashboard';
 import { LogOut, Shield } from 'lucide-react';
 
@@ -79,21 +77,13 @@ const Index = () => {
     );
   }
 
-  // Admin view with animated tabs
+  // Admin view with animated tabs (includes its own layout)
   if (isAdmin) {
-    return (
-      <AdminLayout>
-        <AdminDashboard />
-      </AdminLayout>
-    );
+    return <AdminDashboard />;
   }
 
-  // User view with animated tabs
-  return (
-    <UserLayout username={profile?.username}>
-      <UserDashboard username={profile?.username} />
-    </UserLayout>
-  );
+  // User view with animated tabs (includes its own layout)
+  return <UserDashboard username={profile?.username} />;
 };
 
 export default Index;
