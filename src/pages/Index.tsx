@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { api } from '@/integrations/api/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -11,16 +11,74 @@ import UserLayout from '@/components/UserLayout';
 import UserDashboard from '@/components/UserDashboard';
 import { LogOut, Shield } from 'lucide-react';
 
+const adminPathToTab: Record<string, string> = {
+  '/': 'tasks',
+  '/admin/kpi': 'kpi',
+  '/admin/extra': 'extra',
+};
+
+const adminTabToPath: Record<string, string> = {
+  tasks: '/',
+  kpi: '/admin/kpi',
+  extra: '/admin/extra',
+};
+
+const userPathToTab: Record<string, string> = {
+  '/': 'tasks',
+  '/kpi': 'kpi',
+  '/knowledge': 'knowledge',
+};
+
+const userTabToPath: Record<string, string> = {
+  tasks: '/',
+  kpi: '/kpi',
+  knowledge: '/knowledge',
+};
+
 const Index = () => {
   const { user, loading: authLoading, signOut } = useAuth();
   const { isAdmin, isSuperAdmin, loading: roleLoading } = useUserRole(user);
   const [profile, setProfile] = useState<any>(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  
+  // Tab state for admin
+  const [adminTab, setAdminTab] = useState(() => adminPathToTab[location.pathname] || 'tasks');
+  // Tab state for user
+  const [userTab, setUserTab] = useState(() => userPathToTab[location.pathname] || 'tasks');
   
   const handleSignOut = async () => {
     await signOut();
     navigate('/auth');
   };
+
+  const handleAdminTabChange = (tabId: string) => {
+    setAdminTab(tabId);
+    const newPath = adminTabToPath[tabId];
+    if (newPath) {
+      window.history.replaceState(null, '', newPath);
+    }
+  };
+
+  const handleUserTabChange = (tabId: string) => {
+    setUserTab(tabId);
+    const newPath = userTabToPath[tabId];
+    if (newPath) {
+      window.history.replaceState(null, '', newPath);
+    }
+  };
+
+  // Sync tabs with browser back/forward
+  useEffect(() => {
+    const adminNewTab = adminPathToTab[location.pathname];
+    if (adminNewTab && adminNewTab !== adminTab) {
+      setAdminTab(adminNewTab);
+    }
+    const userNewTab = userPathToTab[location.pathname];
+    if (userNewTab && userNewTab !== userTab) {
+      setUserTab(userNewTab);
+    }
+  }, [location.pathname]);
 
   const fetchUserProfile = async () => {
     if (!user) return;
@@ -82,16 +140,16 @@ const Index = () => {
   // Admin view with animated tabs
   if (isAdmin) {
     return (
-      <AdminLayout>
-        <AdminDashboard />
+      <AdminLayout activeTab={adminTab} onTabChange={handleAdminTabChange}>
+        <AdminDashboard activeTab={adminTab} />
       </AdminLayout>
     );
   }
 
   // User view with animated tabs
   return (
-    <UserLayout username={profile?.username}>
-      <UserDashboard username={profile?.username} />
+    <UserLayout username={profile?.username} activeTab={userTab} onTabChange={handleUserTabChange}>
+      <UserDashboard activeTab={userTab} />
     </UserLayout>
   );
 };

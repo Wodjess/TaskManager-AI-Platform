@@ -1,58 +1,23 @@
-import { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { ListTodo, TrendingUp, Settings } from 'lucide-react';
-import AnimatedTabs, { Tab } from './AnimatedTabs';
+import { useWorkspace } from '@/hooks/useWorkspace';
 import AdminPanel from './AdminPanel';
 import { AdminKPIContent } from './AdminKPIContent';
 import AdminExtraContent from './AdminExtraContent';
-import { useWorkspace } from '@/hooks/useWorkspace';
+import TabContent from './TabContent';
 
-const tabs: Tab[] = [
-  { id: 'tasks', label: 'Задачи', icon: <ListTodo className="w-4 h-4" /> },
-  { id: 'kpi', label: 'KPI', icon: <TrendingUp className="w-4 h-4" /> },
-  { id: 'extra', label: 'Дополнительно', icon: <Settings className="w-4 h-4" /> },
-];
-
-const tabToPath: Record<string, string> = {
-  tasks: '/',
-  kpi: '/admin/kpi',
-  extra: '/admin/extra',
+const tabToIndex: Record<string, number> = {
+  tasks: 0,
+  kpi: 1,
+  extra: 2,
 };
 
-const pathToTab: Record<string, string> = {
-  '/': 'tasks',
-  '/admin/kpi': 'kpi',
-  '/admin/extra': 'extra',
-};
+interface AdminDashboardProps {
+  activeTab: string;
+}
 
-const AdminDashboard = () => {
-  const location = useLocation();
-  const navigate = useNavigate();
+const AdminDashboard = ({ activeTab }: AdminDashboardProps) => {
   const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
   
-  // Determine initial tab from URL
-  const getInitialTab = () => {
-    return pathToTab[location.pathname] || 'tasks';
-  };
-  
-  const [activeTab, setActiveTab] = useState(getInitialTab);
-
-  // Sync URL when tab changes
-  const handleTabChange = (tabId: string) => {
-    setActiveTab(tabId);
-    const newPath = tabToPath[tabId];
-    if (newPath && location.pathname !== newPath) {
-      window.history.replaceState(null, '', newPath);
-    }
-  };
-
-  // Update tab when navigating via browser back/forward
-  useEffect(() => {
-    const newTab = pathToTab[location.pathname];
-    if (newTab && newTab !== activeTab) {
-      setActiveTab(newTab);
-    }
-  }, [location.pathname]);
+  const activeIndex = tabToIndex[activeTab] ?? 0;
 
   if (workspaceLoading) {
     return (
@@ -76,11 +41,7 @@ const AdminDashboard = () => {
   }
 
   return (
-    <AnimatedTabs
-      tabs={tabs}
-      activeTab={activeTab}
-      onTabChange={handleTabChange}
-    >
+    <TabContent activeIndex={activeIndex}>
       {/* Tasks Panel */}
       <div>
         <AdminPanel />
@@ -95,7 +56,7 @@ const AdminDashboard = () => {
       <div>
         <AdminExtraContent currentWorkspaceId={currentWorkspaceId} />
       </div>
-    </AnimatedTabs>
+    </TabContent>
   );
 };
 

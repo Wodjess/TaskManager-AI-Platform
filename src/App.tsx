@@ -4,11 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Index from "./pages/Index";
-import KPI from "./pages/KPI";
-import AdminKPI from "./pages/AdminKPI";
-import AdminExtra from "./pages/AdminExtra";
 import Auth from "./pages/Auth";
-import TasksKnowledge from "./pages/TasksKnowledge";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -39,11 +35,12 @@ const App = () => (
         <Sonner />
         <BrowserRouter>
           <Routes>
+            {/* All tab routes handled by Index */}
             <Route path="/" element={<Index />} />
-            <Route path="/kpi" element={<KPI />} />
-            <Route path="/knowledge" element={<TasksKnowledge />} />
-            <Route path="/admin/kpi" element={<AdminKPI />} />
-            <Route path="/admin/extra" element={<AdminExtra />} />
+            <Route path="/kpi" element={<Index />} />
+            <Route path="/knowledge" element={<Index />} />
+            <Route path="/admin/kpi" element={<Index />} />
+            <Route path="/admin/extra" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
