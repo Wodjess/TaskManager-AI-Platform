@@ -133,7 +133,7 @@ const DEFAULT_ACTIONS = [{
 }, {
   action_key: "creation_space",
   action_name: "Creation Space",
-  default_model: "gpt-5-mini",
+  default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
 }];
 const getDefaultModelForProvider = (provider: string) => {

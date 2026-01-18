@@ -836,6 +836,7 @@ async def _stream_with_tools(
 
     messages = initial_messages.copy()
     workspace_id = str(workspace_uuid)
+    use_responses_api = client.is_responses_api_model(model_name)
 
     for iteration in range(MAX_TOOL_ITERATIONS):
         payload = client.build_tools_payload(
@@ -904,8 +905,24 @@ async def _stream_with_tools(
                 yield "data: [DONE]\n\n"
                 return
 
+        elif use_responses_api:
+            # OpenAI Responses API streaming (for gpt-5.1-codex-max)
+            async for event_str in _stream_responses_api(
+                db, workspace_id, client, endpoint, headers, payload, messages, iteration
+            ):
+                if event_str == "__CONTINUE__":
+                    break  # Continue to next iteration with updated messages
+                elif event_str == "__DONE__":
+                    return
+                else:
+                    yield event_str
+            else:
+                # No break occurred, stream completed
+                yield "data: [DONE]\n\n"
+                return
+
         else:
-            # OpenAI / DeepSeek / Anthropic streaming
+            # OpenAI / DeepSeek / Anthropic Chat Completions streaming
             timeout = httpx.Timeout(300.0)
             async with httpx.AsyncClient(timeout=timeout) as http_client:
                 async with http_client.stream("POST", endpoint, json=payload, headers=headers) as response:
@@ -993,6 +1010,138 @@ async def _stream_with_tools(
 
     yield f"data: {json.dumps({'type': 'content', 'content': 'Превышен лимит итераций.'})}\n\n"
     yield "data: [DONE]\n\n"
+
+
+async def _stream_responses_api(
+    db: AsyncSession,
+    workspace_id: str,
+    client: AIClient,
+    endpoint: str,
+    headers: dict,
+    payload: dict,
+    messages: list[dict],
+    iteration: int,
+) -> AsyncGenerator[str, None]:
+    """Stream from OpenAI Responses API with tool calling support."""
+    timeout = httpx.Timeout(300.0)
+    
+    async with httpx.AsyncClient(timeout=timeout) as http_client:
+        async with http_client.stream("POST", endpoint, json=payload, headers=headers) as response:
+            if response.status_code >= 400:
+                error_body = await response.aread()
+                error_text = error_body.decode("utf-8", errors="replace")
+                print(f"[CREATION-SPACE] Responses API error {response.status_code}: {error_text}", flush=True)
+                yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
+                yield "__DONE__"
+                return
+
+            text_content = ""
+            function_calls: dict[str, dict] = {}  # call_id -> {name, arguments}
+            current_function_call_id = None
+            response_completed = False
+
+            async for line in response.aiter_lines():
+                if not line.startswith("event:") and not line.startswith("data:"):
+                    continue
+                    
+                if line.startswith("event:"):
+                    event_type = line[6:].strip()
+                    continue
+                    
+                if not line.startswith("data: "):
+                    continue
+                    
+                json_str = line[6:].strip()
+                if not json_str:
+                    continue
+                    
+                try:
+                    event_data = json.loads(json_str)
+                except json.JSONDecodeError:
+                    continue
+
+                event_type = event_data.get("type", "")
+
+                # Handle different Responses API streaming events
+                if event_type == "response.output_text.delta":
+                    delta_text = event_data.get("delta", "")
+                    if delta_text:
+                        text_content += delta_text
+                        yield f"data: {json.dumps({'type': 'content', 'content': delta_text})}\n\n"
+
+                elif event_type == "response.function_call_arguments.delta":
+                    call_id = event_data.get("call_id", "")
+                    delta_args = event_data.get("delta", "")
+                    if call_id and call_id in function_calls:
+                        function_calls[call_id]["arguments"] += delta_args
+
+                elif event_type == "response.output_item.added":
+                    item = event_data.get("item", {})
+                    if item.get("type") == "function_call":
+                        call_id = item.get("call_id", "")
+                        func_name = item.get("name", "")
+                        if call_id:
+                            function_calls[call_id] = {
+                                "name": func_name,
+                                "arguments": "",
+                            }
+                            current_function_call_id = call_id
+                            yield f"data: {json.dumps({'type': 'tool_call', 'name': func_name, 'query': ''})}\n\n"
+
+                elif event_type == "response.output_item.done":
+                    item = event_data.get("item", {})
+                    if item.get("type") == "function_call":
+                        call_id = item.get("call_id", "")
+                        func_name = item.get("name", "")
+                        arguments_str = item.get("arguments", "{}")
+                        
+                        # Store or update function call
+                        if call_id:
+                            function_calls[call_id] = {
+                                "name": func_name,
+                                "arguments": arguments_str,
+                            }
+
+                elif event_type == "response.completed":
+                    response_completed = True
+                    
+                elif event_type == "response.done":
+                    response_completed = True
+
+            # After stream ends, process any function calls
+            if function_calls:
+                for call_id, fc in function_calls.items():
+                    try:
+                        tool_args = json.loads(fc["arguments"]) if fc["arguments"] else {}
+                    except json.JSONDecodeError:
+                        tool_args = {}
+
+                    yield f"data: {json.dumps({'type': 'tool_call_update', 'name': fc['name'], 'query': tool_args.get('query', '')})}\n\n"
+
+                    result, event = await _execute_tool(
+                        db, workspace_id, client, fc["name"], tool_args
+                    )
+
+                    if event:
+                        yield f"data: {json.dumps(event)}\n\n"
+
+                    yield f"data: {json.dumps({'type': 'tool_result', 'name': fc['name'], 'success': 'error' not in result.lower()})}\n\n"
+
+                    # Add to messages for next iteration (Responses API format)
+                    tool_result_items = client.build_tool_result_messages(
+                        "openai", call_id, fc["name"], tool_args, result,
+                        use_responses_api=True
+                    )
+                    messages.extend(tool_result_items)
+
+                # Signal to continue iteration
+                yield "__CONTINUE__"
+                return
+
+            # No function calls, just text content
+            if text_content or response_completed:
+                yield "__DONE__"
+                return
 
 
 @router.post("/creation-space-chat")

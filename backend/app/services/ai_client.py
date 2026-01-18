@@ -37,6 +37,11 @@ REASONING_EFFORT_MODELS = {
     "gpt-5.1-codex-max",
 }
 
+# Models that require Responses API instead of Chat Completions
+CODEX_MODELS = {
+    "gpt-5.1-codex-max",
+}
+
 PROVIDER_SECRET_KEYS = {
     "openai": ["OPENAI_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
@@ -491,9 +496,9 @@ class AIClient:
         defaults = {
             "creation_space": {
                 "action_name": "Creation Space",
-                "model_name": "gpt-5-mini",
+                "model_name": "gpt-5.1-codex-max",
                 "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+                "api_endpoint": "https://api.openai.com/v1/responses",
             },
             "daily_summary": {
                 "action_name": "Суммаризация дня",
@@ -1100,12 +1105,19 @@ class AIClient:
             endpoint = settings.api_endpoint or "https://api.openai.com/v1/chat/completions"
             if provider == "deepseek":
                 endpoint = settings.api_endpoint or "https://api.deepseek.com/chat/completions"
+            # Codex models use Responses API
+            if model_name in CODEX_MODELS:
+                endpoint = "https://api.openai.com/v1/responses"
             headers = {
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             }
 
         return model_name, provider, endpoint, headers
+
+    def is_responses_api_model(self, model_name: str) -> bool:
+        """Check if model uses Responses API instead of Chat Completions."""
+        return model_name in CODEX_MODELS
 
     def build_tools_payload(
         self,
@@ -1147,7 +1159,11 @@ class AIClient:
                 payload["stream"] = True
             return payload
 
-        # OpenAI / DeepSeek format
+        # Check if using Responses API (codex models)
+        if self.is_responses_api_model(model_name):
+            return self._build_responses_api_payload(model_name, messages, tools, max_tokens, stream)
+
+        # OpenAI / DeepSeek Chat Completions format
         max_token_field = self._openai_max_token_field(model_name)
         payload = {
             "model": model_name,
@@ -1161,6 +1177,76 @@ class AIClient:
             payload["stream"] = True
         return payload
 
+    def _build_responses_api_payload(
+        self,
+        model_name: str,
+        messages: list[dict],
+        tools: list[dict],
+        max_tokens: int,
+        stream: bool = True,
+    ) -> dict:
+        """Build payload for OpenAI Responses API (used by codex models)."""
+        # Extract system message as instructions
+        instructions = None
+        input_items = []
+        
+        for msg in messages:
+            role = msg.get("role", "")
+            content = msg.get("content", "")
+            
+            if role == "system":
+                instructions = content
+            elif role == "user":
+                input_items.append({"role": "user", "content": content})
+            elif role == "assistant":
+                # Check if it's a function call response
+                if msg.get("content") is None and msg.get("tool_calls"):
+                    # This is handled differently - add function_call items
+                    for tc in msg.get("tool_calls", []):
+                        input_items.append({
+                            "type": "function_call",
+                            "call_id": tc.get("id", ""),
+                            "name": tc.get("function", {}).get("name", ""),
+                            "arguments": tc.get("function", {}).get("arguments", "{}"),
+                        })
+                else:
+                    input_items.append({"role": "assistant", "content": content or ""})
+            elif role == "tool":
+                # Tool result in Chat Completions format -> function_call_output in Responses API
+                input_items.append({
+                    "type": "function_call_output",
+                    "call_id": msg.get("tool_call_id", ""),
+                    "output": msg.get("content", ""),
+                })
+        
+        # Convert OpenAI-style tools to Responses API format
+        responses_tools = []
+        for tool in tools:
+            func = tool.get("function", {})
+            responses_tools.append({
+                "type": "function",
+                "name": func.get("name"),
+                "description": func.get("description"),
+                "parameters": func.get("parameters"),
+            })
+        
+        payload = {
+            "model": model_name,
+            "input": input_items,
+            "tools": responses_tools,
+            "tool_choice": "auto",
+            "max_output_tokens": max_tokens,
+            "temperature": 0,
+        }
+        
+        if instructions:
+            payload["instructions"] = instructions
+            
+        if stream:
+            payload["stream"] = True
+            
+        return payload
+
     @staticmethod
     def build_tool_result_messages(
         provider: str,
@@ -1169,6 +1255,7 @@ class AIClient:
         tool_args: dict,
         result: str,
         reasoning_content: str | None = None,
+        use_responses_api: bool = False,
     ) -> list[dict]:
         """Build messages to append after a tool call result.
         
@@ -1179,6 +1266,7 @@ class AIClient:
             tool_args: Arguments passed to the tool
             result: Result from the tool execution
             reasoning_content: DeepSeek Thinking Mode reasoning content (required for deepseek-reasoner)
+            use_responses_api: If True, use Responses API format for OpenAI
         """
         if provider == "google":
             return [
@@ -1204,7 +1292,23 @@ class AIClient:
                 },
             ]
 
-        # OpenAI / DeepSeek format
+        # OpenAI Responses API format
+        if use_responses_api:
+            return [
+                {
+                    "type": "function_call",
+                    "call_id": tool_call_id,
+                    "name": tool_name,
+                    "arguments": json.dumps(tool_args) if isinstance(tool_args, dict) else tool_args,
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": tool_call_id,
+                    "output": result,
+                },
+            ]
+
+        # OpenAI / DeepSeek Chat Completions format
         assistant_message: dict = {
             "role": "assistant",
             "content": None,
