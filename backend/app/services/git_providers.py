@@ -25,9 +25,26 @@ class GitProviderConfig:
     base_url: str | None = None
 
 
+def _similarity_ratio(a: str, b: str) -> float:
+    """Calculate similarity ratio between two strings (0.0 - 1.0)."""
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, a.lower(), b.lower()).ratio()
+
+
 class GitProviderService:
+    # Threshold for fuzzy matching repository names (60%)
+    SIMILARITY_THRESHOLD = 0.6
+    
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+        # Stores message if fuzzy match was used instead of exact match
+        self._last_fuzzy_match: str | None = None
+    
+    def get_fuzzy_match_message(self) -> str | None:
+        """Get and clear fuzzy match message if a similar repo was used."""
+        msg = self._last_fuzzy_match
+        self._last_fuzzy_match = None
+        return msg
 
     async def get_provider_config(self, workspace_id: str) -> GitProviderConfig:
         return await self._resolve_provider(workspace_id)
@@ -888,23 +905,50 @@ class GitProviderService:
     async def _find_github_repo(
         self, client: httpx.AsyncClient, token: str, repo_name: str
     ) -> dict[str, Any]:
+        self._last_fuzzy_match = None  # Reset fuzzy match message
         repos = await self._list_github_repos(client, token)
+        repo_name_lower = repo_name.lower()
+        
+        # 1. Exact match with full_name or name
         matches = [
             repo
             for repo in repos
-            if repo_name.lower() in {repo.get("name", "").lower(), repo.get("full_name", "").lower()}
+            if repo_name_lower in {repo.get("name", "").lower(), repo.get("full_name", "").lower()}
         ]
-        if not matches:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
+        if len(matches) == 1:
+            return matches[0]
         if len(matches) > 1:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Repository name is ambiguous",
             )
-        return matches[0]
+        
+        # 2. Fuzzy matching - find most similar repository
+        best_match = None
+        best_score = 0.0
+        
+        for repo in repos:
+            name = repo.get("name", "")
+            full_name = repo.get("full_name", "")
+            score = max(
+                _similarity_ratio(repo_name, name),
+                _similarity_ratio(repo_name, full_name)
+            )
+            if score > best_score:
+                best_score = score
+                best_match = repo
+        
+        if best_match and best_score >= self.SIMILARITY_THRESHOLD:
+            matched_name = best_match.get("full_name", best_match.get("name", ""))
+            self._last_fuzzy_match = f"⚠️ Репозиторий '{repo_name}' не найден, использован похожий: '{matched_name}'"
+            return best_match
+        
+        # 3. No match found
+        available = [r.get("full_name", r.get("name", "")) for r in repos[:5]]
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Репозиторий '{repo_name}' не найден. Доступные: {', '.join(available)}... Используй list_repos.",
+        )
 
     async def _find_github_commit(
         self, client: httpx.AsyncClient, token: str, commit_id: str
@@ -1125,11 +1169,12 @@ class GitProviderService:
         base_url: str,
         repo_name: str,
     ) -> dict[str, Any]:
-        from urllib.parse import quote
         import logging
         logger = logging.getLogger(__name__)
         
-        # 1. Попробовать получить проект напрямую по path (быстрее)
+        self._last_fuzzy_match = None  # Reset fuzzy match message
+        
+        # 1. Try direct project lookup by path (faster)
         encoded_path = quote(repo_name, safe="")
         direct_url = f"{base_url}/projects/{encoded_path}"
         headers = {"PRIVATE-TOKEN": token}
@@ -1141,12 +1186,12 @@ class GitProviderService:
         except Exception as e:
             logger.warning(f"Direct GitLab project lookup failed for '{repo_name}': {e}")
         
-        # 2. Fallback на перебор всех проектов
+        # 2. Fallback to listing all projects
         projects = await self._list_gitlab_projects(client, token, base_url)
         logger.info(f"Searching for '{repo_name}' in {len(projects)} projects")
         repo_name_lower = repo_name.lower()
         
-        # 1. Точное совпадение с full path (path_with_namespace)
+        # 2a. Exact match with full path (path_with_namespace)
         exact_full = [
             p for p in projects
             if p.get("path_with_namespace", "").lower() == repo_name_lower
@@ -1154,7 +1199,7 @@ class GitProviderService:
         if len(exact_full) == 1:
             return exact_full[0]
         
-        # 2. Точное совпадение с коротким именем (path)
+        # 2b. Exact match with short name (path)
         exact_short = [
             p for p in projects
             if p.get("path", "").lower() == repo_name_lower
@@ -1162,7 +1207,7 @@ class GitProviderService:
         if len(exact_short) == 1:
             return exact_short[0]
         
-        # 3. Частичное совпадение (repo_name содержится в path_with_namespace или path)
+        # 2c. Partial match (repo_name contained in path_with_namespace or path)
         partial = [
             p for p in projects
             if repo_name_lower in p.get("path_with_namespace", "").lower()
@@ -1178,6 +1223,28 @@ class GitProviderService:
                 detail=f"Неоднозначное имя репозитория '{repo_name}'. Используй полное имя из list_repos: {', '.join(names)}",
             )
         
+        # 3. Fuzzy matching - find most similar repository
+        best_match = None
+        best_score = 0.0
+        
+        for p in projects:
+            path = p.get("path_with_namespace", "")
+            short_name = p.get("path", "")
+            score = max(
+                _similarity_ratio(repo_name, path),
+                _similarity_ratio(repo_name, short_name)
+            )
+            if score > best_score:
+                best_score = score
+                best_match = p
+        
+        if best_match and best_score >= self.SIMILARITY_THRESHOLD:
+            matched_name = best_match.get("path_with_namespace", "")
+            self._last_fuzzy_match = f"⚠️ Репозиторий '{repo_name}' не найден, использован похожий: '{matched_name}'"
+            logger.info(f"Fuzzy match: '{repo_name}' -> '{matched_name}' (score: {best_score:.2f})")
+            return best_match
+        
+        # 4. No match found
         available_names = [p.get("path_with_namespace", "") for p in projects[:5]]
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -657,10 +657,17 @@ async def _execute_search_code(
     git_service = GitProviderService(db)
     try:
         results = await git_service.search_code(workspace_id, repo, query, branch)
+        fuzzy_msg = git_service.get_fuzzy_match_message()
+        
         if not results:
-            return f"Код по запросу '{query}' не найден в репозитории {repo}."
+            prefix = f"{fuzzy_msg}\n\n" if fuzzy_msg else ""
+            return f"{prefix}Код по запросу '{query}' не найден в репозитории {repo}."
 
-        result_text = f"Результаты поиска '{query}':\n\n"
+        result_text = ""
+        if fuzzy_msg:
+            result_text = f"{fuzzy_msg}\n\n"
+        
+        result_text += f"Результаты поиска '{query}':\n\n"
         for item in results[:10]:  # Limit to 10 results
             result_text += f"📄 {item['file_path']}\n"
             if item.get("author"):
@@ -690,13 +697,20 @@ async def _execute_get_file_content(
     git_service = GitProviderService(db)
     try:
         content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+        fuzzy_msg = git_service.get_fuzzy_match_message()
+        
         if content is None:
-            return f"Файл {file_path} не найден."
+            prefix = f"{fuzzy_msg}\n\n" if fuzzy_msg else ""
+            return f"{prefix}Файл {file_path} не найден."
 
         # Get contributors
         contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch)
 
-        result_text = f"📄 Файл: {file_path}\n\n"
+        result_text = ""
+        if fuzzy_msg:
+            result_text = f"{fuzzy_msg}\n\n"
+        
+        result_text += f"📄 Файл: {file_path}\n\n"
         if contributors:
             result_text += "Авторы:\n"
             for contrib in contributors[:5]:
@@ -731,10 +745,17 @@ async def _execute_list_repo_files(
     git_service = GitProviderService(db)
     try:
         _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
+        fuzzy_msg = git_service.get_fuzzy_match_message()
+        
         if not tree:
-            return f"Файлы в {repo}/{path} не найдены."
+            prefix = f"{fuzzy_msg}\n\n" if fuzzy_msg else ""
+            return f"{prefix}Файлы в {repo}/{path} не найдены."
 
-        result_text = f"Структура {repo}/{path or '(root)'}:\n\n"
+        result_text = ""
+        if fuzzy_msg:
+            result_text = f"{fuzzy_msg}\n\n"
+        
+        result_text += f"Структура {repo}/{path or '(root)'}:\n\n"
         for item in tree[:50]:  # Limit to 50 items
             icon = "📁" if item.get("type") == "tree" else "📄"
             result_text += f"{icon} {item.get('path', item.get('name', ''))}\n"
