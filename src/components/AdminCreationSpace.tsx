@@ -413,7 +413,7 @@ const AdminCreationSpace = () => {
   };
 
   return (
-    <Card className="h-[calc(95vh-4rem)] w-[90%] flex flex-col mx-auto">
+    <Card className="h-[calc(95vh-4rem)] w-[95%] flex flex-col mx-auto">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
