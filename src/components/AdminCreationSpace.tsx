@@ -184,6 +184,7 @@ const AdminCreationSpace = () => {
   const [currentToolCalls, setCurrentToolCalls] = useState<ToolCall[]>([]);
   const [memory, setMemory] = useState<MemoryItem[]>([]);
   const [confirmingTaskId, setConfirmingTaskId] = useState<string | null>(null);
+  const [assistantStarted, setAssistantStarted] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -224,6 +225,7 @@ const AdminCreationSpace = () => {
     setChatInput('');
     setChatLoading(true);
     setCurrentToolCalls([]);
+    setAssistantStarted(false);
 
     try {
       const token = localStorage.getItem('access_token');
@@ -285,6 +287,9 @@ const AdminCreationSpace = () => {
             } else if (event.type === 'memory_saved') {
               setMemory(prev => [...prev, event.item]);
             } else if (event.type === 'content') {
+              if (!assistantStarted) {
+                setAssistantStarted(true);
+              }
               assistantContent += event.content;
               setChatMessages(prev => {
                 const lastMsg = prev[prev.length - 1];
@@ -323,6 +328,7 @@ const AdminCreationSpace = () => {
       setCurrentToolCalls([]);
     } finally {
       setChatLoading(false);
+      setAssistantStarted(false);
     }
   };
 
@@ -361,36 +367,78 @@ const AdminCreationSpace = () => {
             </div>
           ) : (
             <div className="space-y-4">
-              {chatMessages.map((msg, idx) => (
-                <div key={idx}>
-                  {msg.role === 'user' && (
-                    <div className="p-4 rounded-lg bg-primary text-primary-foreground ml-12">
-                      <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                    </div>
-                  )}
-                  {msg.role === 'assistant' && msg.toolCalls && <ToolCallsList toolCalls={msg.toolCalls} />}
-                  {msg.role === 'assistant' && msg.taskConfirmation && (
-                    <TaskConfirmationCard
-                      confirmation={msg.taskConfirmation}
-                      onConfirm={() => handleConfirmTask(msg.taskConfirmation!.confirmation_id)}
-                      onEdit={() => handleEditTask(msg.taskConfirmation!.confirmation_id)}
-                      isLoading={confirmingTaskId === msg.taskConfirmation.confirmation_id}
-                    />
-                  )}
-                  {msg.role === 'assistant' && (
-                    <div className="p-4 rounded-lg bg-card border mr-12">
-                      <MarkdownRenderer content={msg.content} isStreaming={idx === chatMessages.length - 1 && chatLoading} />
-                    </div>
-                  )}
-                </div>
-              ))}
-              {chatLoading && currentToolCalls.length > 0 && <ToolCallsList toolCalls={currentToolCalls} />}
-              {chatLoading && currentToolCalls.length === 0 && chatMessages[chatMessages.length - 1]?.role === 'user' && (
-                <div className="flex items-center gap-2 text-muted-foreground p-4">
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                  <span className="text-sm">Анализирую запрос...</span>
-                </div>
-              )}
+              {chatMessages.map((msg, idx) => {
+                const isLastMessage = idx === chatMessages.length - 1;
+                const isLastAssistant = msg.role === 'assistant' && isLastMessage;
+                const isStreaming = isLastAssistant && chatLoading;
+                const isLastUser = msg.role === 'user' && isLastMessage;
+                const isUserBeforeStreamingAssistant = msg.role === 'user' && 
+                  idx === chatMessages.length - 2 && 
+                  chatMessages[chatMessages.length - 1]?.role === 'assistant' && 
+                  chatLoading;
+                
+                // Показываем tool calls после user-сообщения во время загрузки
+                const showInFlightToolCalls = chatLoading && currentToolCalls.length > 0 && 
+                  (isLastUser || isUserBeforeStreamingAssistant);
+                
+                // Показываем индикатор анализа только если нет tool calls и assistant ещё не начал
+                const showAnalyzingIndicator = chatLoading && currentToolCalls.length === 0 && 
+                  isLastUser && !assistantStarted;
+
+                return (
+                  <div key={idx}>
+                    {/* User message */}
+                    {msg.role === 'user' && (
+                      <div className="p-4 rounded-lg bg-primary text-primary-foreground ml-12">
+                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                      </div>
+                    )}
+                    
+                    {/* Tool calls ПОСЛЕ user-сообщения (во время стриминга) */}
+                    {showInFlightToolCalls && (
+                      <div className="mt-4">
+                        <ToolCallsList toolCalls={currentToolCalls} />
+                        {currentToolCalls.every(tc => tc.status !== 'executing') && !assistantStarted && (
+                          <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                            <span className="text-sm">Думаю...</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    
+                    {/* Индикатор анализа */}
+                    {showAnalyzingIndicator && (
+                      <div className="flex items-center gap-2 text-muted-foreground p-4">
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                        <span className="text-sm">Анализирую запрос...</span>
+                      </div>
+                    )}
+                    
+                    {/* Tool calls для завершённых сообщений (НЕ во время стриминга) */}
+                    {msg.role === 'assistant' && !isStreaming && msg.toolCalls && msg.toolCalls.length > 0 && (
+                      <ToolCallsList toolCalls={msg.toolCalls} />
+                    )}
+                    
+                    {/* Task confirmation */}
+                    {msg.role === 'assistant' && msg.taskConfirmation && (
+                      <TaskConfirmationCard
+                        confirmation={msg.taskConfirmation}
+                        onConfirm={() => handleConfirmTask(msg.taskConfirmation!.confirmation_id)}
+                        onEdit={() => handleEditTask(msg.taskConfirmation!.confirmation_id)}
+                        isLoading={confirmingTaskId === msg.taskConfirmation.confirmation_id}
+                      />
+                    )}
+                    
+                    {/* Assistant message */}
+                    {msg.role === 'assistant' && (
+                      <div className="p-4 rounded-lg bg-card border mr-12">
+                        <MarkdownRenderer content={msg.content} isStreaming={isStreaming} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               <div ref={chatEndRef} />
             </div>
           )}
