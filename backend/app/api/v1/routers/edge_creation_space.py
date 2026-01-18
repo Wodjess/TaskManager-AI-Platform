@@ -896,7 +896,7 @@ async def _execute_search_old_tasks(
 
 
 async def _execute_web_search(query: str, workspace_id: str, db: AsyncSession) -> str:
-    """Web search using OpenAI Responses API with web_search_preview tool."""
+    """Web search using OpenAI Chat Completions API with web_search_options."""
     from app.db.models.workspace_secret import WorkspaceSecret
     
     # Get OpenAI API key from workspace secrets
@@ -920,18 +920,18 @@ async def _execute_web_search(query: str, workspace_id: str, db: AsyncSession) -
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
-                "https://api.openai.com/v1/responses",
+                "https://api.openai.com/v1/chat/completions",
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
                 json={
                     "model": "gpt-4o-search-preview",
-                    "tools": [{"type": "web_search_preview"}],
-                    "input": [
+                    "web_search_options": {},
+                    "messages": [
                         {
                             "role": "user",
-                            "content": f"Search the web and provide a summary of results for: {query}"
+                            "content": f"Search the web and provide a comprehensive summary for: {query}"
                         }
                     ],
                 },
@@ -946,18 +946,12 @@ async def _execute_web_search(query: str, workspace_id: str, db: AsyncSession) -
             
             data = response.json()
             
-            # Extract text from OpenAI Responses API
-            output_text = data.get("output_text", "")
-            if not output_text:
-                # Fallback: try to extract from output array
-                output = data.get("output", [])
-                for item in output:
-                    if item.get("type") == "message":
-                        content = item.get("content", [])
-                        for c in content:
-                            if c.get("type") == "output_text":
-                                output_text = c.get("text", "")
-                                break
+            # Extract response from Chat Completions API
+            choices = data.get("choices", [])
+            if not choices:
+                return f"Web search по запросу '{query}' не вернул результатов."
+            
+            output_text = choices[0].get("message", {}).get("content", "")
             
             if not output_text:
                 return f"Web search по запросу '{query}' не вернул результатов."
