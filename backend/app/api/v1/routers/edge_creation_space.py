@@ -1370,7 +1370,58 @@ async def _stream_with_tools(
                         yield "data: [DONE]\n\n"
                         return
 
-    yield f"data: {json.dumps({'type': 'content', 'content': 'Превышен лимит итераций.'})}\n\n"
+    # Iteration limit reached - ask model for final response
+    print(f"[CREATION-SPACE] Max iterations ({MAX_TOOL_ITERATIONS}) reached, requesting final response", flush=True)
+
+    # Add system message informing about the limit
+    messages.append({
+        "role": "user",
+        "content": (
+            "СИСТЕМНОЕ УВЕДОМЛЕНИЕ: Ты достиг лимита в 25 итераций использования инструментов. "
+            "Пожалуйста, дай финальный ответ пользователю на основе уже собранной информации. "
+            "Если ты не смог выполнить задачу полностью, объясни что удалось сделать и что осталось."
+        )
+    })
+
+    # Make one final call without tools to get text response
+    final_payload = client.build_tools_payload(
+        model_name=model_name,
+        provider=provider,
+        messages=messages,
+        tools=None,  # No tools - force text response
+        max_tokens=MAX_TOKENS,
+        stream=True,
+    )
+    final_payload["temperature"] = 0
+
+    # Stream final response
+    timeout = httpx.Timeout(300.0)
+    async with httpx.AsyncClient(timeout=timeout) as http_client:
+        try:
+            async with http_client.stream("POST", endpoint, json=final_payload, headers=headers) as response:
+                if response.status_code >= 400:
+                    yield f"data: {json.dumps({'type': 'content', 'content': 'Превышен лимит итераций. Попробуйте упростить запрос.'})}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+                
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data: "):
+                        continue
+                    data = line[6:]
+                    if data == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(data)
+                        delta = event.get("choices", [{}])[0].get("delta", {})
+                        content = delta.get("content", "")
+                        if content:
+                            yield f"data: {json.dumps({'type': 'content', 'content': content})}\n\n"
+                    except:
+                        continue
+        except Exception as e:
+            print(f"[CREATION-SPACE] Final response failed: {e}", flush=True)
+            yield f"data: {json.dumps({'type': 'content', 'content': 'Превышен лимит итераций. Попробуйте упростить запрос.'})}\n\n"
+
     yield "data: [DONE]\n\n"
 
 
