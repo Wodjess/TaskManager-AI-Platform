@@ -18,6 +18,7 @@ class ProfileResponse(BaseModel):
     auto_time_enabled: bool
     gitlab_username: str | None
     timezone: str
+    job_title: str | None
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -31,3 +32,4 @@ class ProfileUpdateRequest(BaseModel):
     auto_time_enabled: bool | None = None
     gitlab_username: str | None = None
     timezone: str | None = None
+    job_title: str | None = None

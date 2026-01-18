@@ -24,6 +24,7 @@ interface User {
   full_name: string;
   email: string;
   role: 'admin' | 'user';
+  job_title: string | null;
 }
 
 interface Workspace {
@@ -49,6 +50,8 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
   const [newPassword, setNewPassword] = useState('');
   const [editUsernameDialogUser, setEditUsernameDialogUser] = useState<User | null>(null);
   const [newUsername, setNewUsername] = useState('');
+  const [editJobTitleDialogUser, setEditJobTitleDialogUser] = useState<User | null>(null);
+  const [newJobTitle, setNewJobTitle] = useState('');
   
   // Invitation state
   const [isInviteDialogOpen, setIsInviteDialogOpen] = useState(false);
@@ -87,7 +90,7 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
         return;
       }
 
-      const profiles = await api.get<{ user_id: string; username?: string; full_name?: string }[]>(
+      const profiles = await api.get<{ user_id: string; username?: string; full_name?: string; job_title?: string }[]>(
         `/profiles/workspace/${workspaceId}`
       );
 
@@ -99,6 +102,7 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
           full_name: profile?.full_name || 'Unknown',
           email: 'Hidden',
           role: member.role as 'admin' | 'user',
+          job_title: profile?.job_title || null,
         };
       });
 
@@ -241,6 +245,37 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
     }
   };
 
+  const handleChangeJobTitle = async () => {
+    if (!editJobTitleDialogUser) return;
+    
+    setIsLoading(true);
+    try {
+      await api.patch(`/profiles/${editJobTitleDialogUser.id}`, { 
+        job_title: newJobTitle.trim() || null 
+      });
+
+      toast({
+        title: "Должность изменена",
+        description: "Должность сотрудника успешно обновлена",
+      });
+
+      setEditJobTitleDialogUser(null);
+      setNewJobTitle('');
+      if (currentWorkspace) {
+        await fetchUsers(currentWorkspace.id);
+      }
+    } catch (error) {
+      console.error('Error changing job title:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось изменить должность",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleInviteUser = async () => {
     if (!currentWorkspace || !inviteEmail.trim()) return;
     
@@ -364,6 +399,7 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
                       <TableRow>
                         <TableHead>Никнейм</TableHead>
                         <TableHead>Полное имя</TableHead>
+                        <TableHead>Должность</TableHead>
                         <TableHead>Роль</TableHead>
                         <TableHead className="text-right">Действия</TableHead>
                       </TableRow>
@@ -373,6 +409,25 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
                         <TableRow key={u.id}>
                           <TableCell className="font-medium">{u.username}</TableCell>
                           <TableCell>{u.full_name}</TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-1">
+                              <span className="text-muted-foreground">
+                                {u.job_title || '—'}
+                              </span>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6"
+                                onClick={() => {
+                                  setEditJobTitleDialogUser(u);
+                                  setNewJobTitle(u.job_title || '');
+                                }}
+                                title="Изменить должность"
+                              >
+                                <Edit className="w-3 h-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
                           <TableCell>
                             <Select
                               value={u.role}
@@ -543,6 +598,37 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
                 Отмена
               </Button>
               <Button onClick={handleChangeUsername} disabled={isLoading || !newUsername.trim()}>
+                {isLoading ? 'Сохранение...' : 'Сохранить'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Change Job Title Dialog */}
+      <Dialog open={!!editJobTitleDialogUser} onOpenChange={(open) => !open && setEditJobTitleDialogUser(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Изменить должность</DialogTitle>
+            <DialogDescription>
+              Введите должность для пользователя "{editJobTitleDialogUser?.username}"
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="jobTitle">Должность</Label>
+              <Input
+                id="jobTitle"
+                value={newJobTitle}
+                onChange={(e) => setNewJobTitle(e.target.value)}
+                placeholder="Python Backend, Frontend, Marketing..."
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => { setEditJobTitleDialogUser(null); setNewJobTitle(''); }} disabled={isLoading}>
+                Отмена
+              </Button>
+              <Button onClick={handleChangeJobTitle} disabled={isLoading}>
                 {isLoading ? 'Сохранение...' : 'Сохранить'}
               </Button>
             </div>

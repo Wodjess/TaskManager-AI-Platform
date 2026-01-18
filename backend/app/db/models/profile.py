@@ -27,3 +27,4 @@ class Profile(Base):
     auto_time_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     gitlab_username: Mapped[str | None] = mapped_column(String)
     timezone: Mapped[str] = mapped_column(String, default="Europe/Moscow")
+    job_title: Mapped[str | None] = mapped_column(String)

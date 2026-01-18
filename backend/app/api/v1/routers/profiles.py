@@ -30,6 +30,7 @@ def _to_response(profile: Profile) -> ProfileResponse:
         auto_time_enabled=profile.auto_time_enabled,
         gitlab_username=profile.gitlab_username,
         timezone=profile.timezone,
+        job_title=profile.job_title,
     )
 
 
