@@ -104,7 +104,7 @@ GET_FILE_CONTENT_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string"},
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
                 "file_path": {"type": "string"},
                 "branch": {"type": "string", "default": "main"},
             },
@@ -121,7 +121,7 @@ LIST_REPO_FILES_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string"},
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
                 "branch": {"type": "string", "default": "main"},
                 "path": {
                     "type": "string",
@@ -530,9 +530,10 @@ async def _execute_list_repos(
         if not repos:
             return "Репозитории не найдены. Проверьте настройки Git-провайдера."
 
-        result = f"Доступные репозитории ({provider}):\n\n"
+        result = f"Доступные репозитории ({provider}):\n"
+        result += "ВАЖНО: Для других git-инструментов используй полное имя (full_name)!\n\n"
         for repo in repos:
-            result += f"• {repo['full_name']}\n"
+            result += f"• {repo['full_name']}  <-- используй это имя\n"
             if repo.get("description"):
                 result += f"  Описание: {repo['description']}\n"
             result += f"  Ветка по умолчанию: {repo.get('default_branch', 'main')}\n\n"
