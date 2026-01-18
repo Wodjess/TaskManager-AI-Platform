@@ -35,8 +35,8 @@ from app.services.push_notifications import send_push_notification
 router = APIRouter(prefix="/edge", tags=["edge-creation-space"])
 
 ACTION_KEY = "creation_space"
-MAX_TOKENS = 4096
-MAX_TOOL_ITERATIONS = 25
+MAX_TOKENS = 10096
+MAX_TOOL_ITERATIONS = 50
 
 # In-memory storage for pending task confirmations (in production use Redis)
 _pending_confirmations: dict[str, dict[str, Any]] = {}
@@ -171,7 +171,7 @@ SEARCH_DOCUMENTATION_TOOL = {
     "type": "function",
     "function": {
         "name": "search_documentation",
-        "description": "Семантический поиск по документации проекта",
+        "description": "Семантический поиск по всей документации проекта, которая по текстовому запросу дает нужную информацию, если она имеется",
         "parameters": {
             "type": "object",
             "properties": {
@@ -223,7 +223,7 @@ SAVE_TO_MEMORY_TOOL = {
     "type": "function",
     "function": {
         "name": "save_to_memory",
-        "description": "Сохранить важную информацию для использования в дальнейшем анализе. Используй после получения больших результатов поиска, чтобы сохранить ключевые выводы.",
+        "description": "Сохранить важную информацию для использования в дальнейшем анализе. Используй после получения больших результатов поиска или важных данных, чтобы сохранить ключевые выводы.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -365,6 +365,7 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
 - Используй историю задач для понимания стиля и специализации
 - После получения больших результатов используй save_to_memory
 - При ошибке rate limit от GitHub/GitLab - сообщи пользователю и предложи подождать 1-2 минуты
+- Чтобы быстро разобраться в архитектуре, можно использовать семантический поиск. Это самый простой вариант
 
 ДОСТУПНЫЕ ИНСТРУМЕНТЫ:
 - list_employees: Список сотрудников с загрузкой и git_username (ВЫЗОВИ ПЕРВЫМ!)
