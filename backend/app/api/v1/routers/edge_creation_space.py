@@ -895,10 +895,79 @@ async def _execute_search_old_tasks(
     return result_text
 
 
-async def _execute_web_search(query: str) -> str:
-    """Web search using external API (placeholder - implement with Tavily/SerpAPI)."""
-    # In production, integrate with Tavily API or similar
-    return f"[Web search для '{query}' - требуется интеграция с Tavily API или OpenAI Responses API]"
+async def _execute_web_search(query: str, workspace_id: str, db: AsyncSession) -> str:
+    """Web search using OpenAI Responses API with web_search_preview tool."""
+    from app.db.models.workspace_secret import WorkspaceSecret
+    
+    # Get OpenAI API key from workspace secrets
+    result = await db.execute(
+        select(WorkspaceSecret).where(
+            WorkspaceSecret.workspace_id == workspace_id,
+            WorkspaceSecret.secret_key == "OPENAI_KEY",
+        )
+    )
+    secret = result.scalars().first()
+    api_key = secret.secret_value if secret else None
+    
+    # Fallback to environment variable
+    if not api_key:
+        import os
+        api_key = os.getenv("OPENAI_KEY")
+    
+    if not api_key:
+        return "Web search недоступен: не настроен OPENAI_KEY в секретах workspace."
+    
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                "https://api.openai.com/v1/responses",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "gpt-4o-search-preview",
+                    "tools": [{"type": "web_search_preview"}],
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": f"Search the web and provide a summary of results for: {query}"
+                        }
+                    ],
+                },
+            )
+            
+            if response.status_code == 401:
+                return "Web search недоступен: неверный OPENAI_KEY."
+            if response.status_code == 429:
+                return "Web search: превышен лимит запросов OpenAI API. Попробуйте позже."
+            if response.status_code != 200:
+                return f"Web search ошибка: HTTP {response.status_code} - {response.text[:200]}"
+            
+            data = response.json()
+            
+            # Extract text from OpenAI Responses API
+            output_text = data.get("output_text", "")
+            if not output_text:
+                # Fallback: try to extract from output array
+                output = data.get("output", [])
+                for item in output:
+                    if item.get("type") == "message":
+                        content = item.get("content", [])
+                        for c in content:
+                            if c.get("type") == "output_text":
+                                output_text = c.get("text", "")
+                                break
+            
+            if not output_text:
+                return f"Web search по запросу '{query}' не вернул результатов."
+            
+            return f"Результаты web search для '{query}':\n\n{output_text}"
+            
+    except httpx.TimeoutException:
+        return "Web search: превышено время ожидания ответа от OpenAI API."
+    except Exception as e:
+        return f"Web search ошибка: {str(e)}"
 
 
 def _execute_save_to_memory(args: dict) -> tuple[str, dict]:
@@ -998,7 +1067,7 @@ async def _execute_tool(
         return result, None
 
     if tool_name == "web_search":
-        result = await _execute_web_search(tool_args.get("query", ""))
+        result = await _execute_web_search(tool_args.get("query", ""), workspace_id, db)
         return result, None
 
     if tool_name == "save_to_memory":
