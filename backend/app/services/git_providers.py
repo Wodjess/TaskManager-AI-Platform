@@ -31,6 +31,16 @@ def _similarity_ratio(a: str, b: str) -> float:
     return SequenceMatcher(None, a.lower(), b.lower()).ratio()
 
 
+def _gitlab_web_base(api_url: str) -> str:
+    """
+    Convert GitLab API URL to web URL.
+    Example: https://git.swifttask.ru/api/v4 → https://git.swifttask.ru
+    """
+    if api_url.endswith("/api/v4"):
+        return api_url[:-len("/api/v4")]
+    return api_url
+
+
 class GitProviderService:
     # Threshold for fuzzy matching repository names (60%)
     SIMILARITY_THRESHOLD = 0.6
@@ -1745,9 +1755,10 @@ class GitProviderService:
                 project = await self._find_gitlab_project(
                     client, provider.token, provider.base_url, repo
                 )
-                base_url = provider.base_url or "https://gitlab.com"
+                api_base = provider.base_url or "https://gitlab.com/api/v4"
+                web_base = _gitlab_web_base(api_base)
                 headers = {"PRIVATE-TOKEN": provider.token}
-                search_url = f"{base_url}/api/v4/projects/{project['id']}/search"
+                search_url = f"{api_base}/projects/{project['id']}/search"
                 params = {
                     "scope": "blobs",
                     "search": query,
@@ -1777,7 +1788,7 @@ class GitProviderService:
                     # Get last commit author for this file
                     author = ""
                     try:
-                        commits_url = f"{base_url}/api/v4/projects/{project['id']}/repository/commits"
+                        commits_url = f"{api_base}/projects/{project['id']}/repository/commits"
                         commits_resp = await client.get(
                             commits_url,
                             headers=headers,
@@ -1793,7 +1804,7 @@ class GitProviderService:
                     results.append({
                         "file_path": file_path,
                         "snippet": item.get("data", "")[:300],
-                        "url": f"{base_url}/{repo}/-/blob/{branch}/{file_path}",
+                        "url": f"{web_base}/{repo}/-/blob/{branch}/{file_path}",
                         "author": author,
                     })
                 return results
@@ -1843,9 +1854,9 @@ class GitProviderService:
                 project = await self._find_gitlab_project(
                     client, provider.token, provider.base_url, repo
                 )
-                base_url = provider.base_url or "https://gitlab.com"
+                api_base = provider.base_url or "https://gitlab.com/api/v4"
                 headers = {"PRIVATE-TOKEN": provider.token}
-                url = f"{base_url}/api/v4/projects/{project['id']}/repository/commits"
+                url = f"{api_base}/projects/{project['id']}/repository/commits"
                 params = {"path": file_path, "per_page": limit}
                 response = await client.get(url, headers=headers, params=params)
                 if response.status_code >= 400:
@@ -1922,9 +1933,9 @@ class GitProviderService:
                 project = await self._find_gitlab_project(
                     client, provider.token, provider.base_url, repo
                 )
-                base_url = provider.base_url or "https://gitlab.com"
+                api_base = provider.base_url or "https://gitlab.com/api/v4"
                 headers = {"PRIVATE-TOKEN": provider.token}
-                url = f"{base_url}/api/v4/projects/{project['id']}/repository/tree"
+                url = f"{api_base}/projects/{project['id']}/repository/tree"
                 params = {"ref": branch, "recursive": True, "per_page": 100}
                 if path:
                     params["path"] = path
