@@ -1585,8 +1585,21 @@ class GitProviderService:
                         status_code=response.status_code,
                         detail="GitHub API rate limit exceeded",
                     )
+                if response.status_code == 404:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Репозиторий '{repo}' не найден в GitHub"
+                    )
+                if response.status_code == 422:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Поисковый запрос слишком короткий или некорректный"
+                    )
                 if response.status_code >= 400:
-                    return []
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"GitHub Search API error: {response.text[:200]}"
+                    )
                 data = response.json()
                 items = data.get("items", [])
 
@@ -1642,8 +1655,16 @@ class GitProviderService:
                         status_code=response.status_code,
                         detail="GitLab API rate limit exceeded",
                     )
+                if response.status_code == 404:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Репозиторий '{repo}' не найден в GitLab"
+                    )
                 if response.status_code >= 400:
-                    return []
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"GitLab Search API error: {response.text[:200]}"
+                    )
                 items = response.json()
 
                 results = []
@@ -1762,8 +1783,21 @@ class GitProviderService:
                 url = f"{GITHUB_API_BASE}/repos/{repo}/git/trees/{branch}"
                 params = {"recursive": "1"} if not path else {}
                 response = await client.get(url, headers=headers, params=params)
+                if response.status_code == 404:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Репозиторий '{repo}' или ветка '{branch}' не найдены в GitHub"
+                    )
+                if response.status_code in (403, 429):
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail="GitHub API rate limit exceeded"
+                    )
                 if response.status_code >= 400:
-                    return provider.provider, []
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"GitHub API error: {response.text[:200]}"
+                    )
                 data = response.json()
                 tree = data.get("tree", [])
 
@@ -1791,8 +1825,21 @@ class GitProviderService:
                 if path:
                     params["path"] = path
                 response = await client.get(url, headers=headers, params=params)
+                if response.status_code == 404:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Репозиторий '{repo}' или ветка '{branch}' не найдены в GitLab"
+                    )
+                if response.status_code in (403, 429):
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail="GitLab API rate limit exceeded"
+                    )
                 if response.status_code >= 400:
-                    return provider.provider, []
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=f"GitLab API error: {response.text[:200]}"
+                    )
                 items = response.json()
 
                 return provider.provider, [
