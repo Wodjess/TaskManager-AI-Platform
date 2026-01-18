@@ -491,7 +491,7 @@ class AIClient:
         defaults = {
             "creation_space": {
                 "action_name": "Creation Space",
-                "model_name": "gpt-5.1-codex-max",
+                "model_name": "gpt-5-mini",
                 "api_provider": "openai",
                 "api_endpoint": "https://api.openai.com/v1/chat/completions",
             },
