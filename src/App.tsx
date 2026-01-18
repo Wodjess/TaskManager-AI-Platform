@@ -31,8 +31,8 @@ const App = () => (
   <DomainGuard>
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <Toaster />
-        <Sonner />
+        {/* <Toaster /> */}
+        {/* <Sonner /> */}
         <BrowserRouter>
           <Routes>
             {/* All tab routes handled by Index */}
