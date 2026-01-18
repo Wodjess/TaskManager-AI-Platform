@@ -1192,6 +1192,9 @@ async def _stream_with_tools(
             stream=True,
         )
         
+        # Set temperature=0 for deterministic outputs
+        payload["temperature"] = 0
+        
         # Log payload for debugging
         if use_responses_api:
             input_items = payload.get("input", [])
