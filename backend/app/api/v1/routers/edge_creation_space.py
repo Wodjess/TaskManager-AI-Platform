@@ -59,7 +59,10 @@ GET_EMPLOYEE_TASKS_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "ID сотрудника"},
+                "user_id": {
+                    "type": "string",
+                    "description": "UUID сотрудника из результата list_employees (формат: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). ВАЖНО: Сначала вызови list_employees!",
+                },
                 "status": {
                     "type": "string",
                     "enum": ["pending", "in_progress", "completed", "all"],
@@ -134,7 +137,7 @@ CREATE_TASK_TOOL = {
     "type": "function",
     "function": {
         "name": "create_task",
-        "description": "Подготовить задачу для создания. ВАЖНО: Требуется подтверждение пользователя!",
+        "description": "Подготовить задачу для создания. ВАЖНО: Требуется подтверждение пользователя! Сначала вызови list_employees чтобы получить UUID исполнителя.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -145,7 +148,7 @@ CREATE_TASK_TOOL = {
                 },
                 "assigned_to": {
                     "type": "string",
-                    "description": "user_id исполнителя",
+                    "description": "UUID исполнителя из результата list_employees (формат: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx). НИКОГДА не используй placeholder типа 'user_1'!",
                 },
                 "priority": {
                     "type": "integer",
@@ -192,7 +195,7 @@ SEARCH_OLD_TASKS_TOOL = {
                 "query": {"type": "string"},
                 "user_id": {
                     "type": "string",
-                    "description": "Фильтр по исполнителю (опционально)",
+                    "description": "UUID сотрудника из list_employees (опционально). Используй только реальные UUID!",
                 },
             },
             "required": ["query"],
@@ -260,6 +263,15 @@ ALL_TOOLS = [
 ]
 
 
+def _is_valid_uuid(value: str) -> bool:
+    """Check if string is a valid UUID."""
+    try:
+        uuid.UUID(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
 def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
     memory_section = ""
     if memory:
@@ -274,6 +286,13 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
     return f"""Ты - ассистент для руководителей и администраторов.
 Твоя задача - помочь сформулировать и распределить задачи между сотрудниками.
 
+КРИТИЧЕСКИ ВАЖНО - UUID СОТРУДНИКОВ:
+- Для get_employee_tasks, create_task, search_old_tasks ВСЕГДА используй РЕАЛЬНЫЕ UUID сотрудников
+- UUID выглядит как: c7930894-3bbf-4fef-939a-9e09f933bba0 (36 символов с дефисами)
+- НИКОГДА не используй placeholder значения типа "user_1", "employee_id", "john" и т.д.
+- ПЕРЕД созданием задачи или получением задач сотрудника ОБЯЗАТЕЛЬНО вызови list_employees
+- list_employees вернёт список с реальными UUID в поле "ID"
+
 ПРАВИЛА:
 - Общайся простым языком, избегай технических терминов
 - Перед созданием задачи ВСЕГДА покажи превью через create_task
@@ -285,15 +304,15 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
 - При ошибке rate limit от GitHub/GitLab - сообщи пользователю и предложи подождать 1-2 минуты
 
 ДОСТУПНЫЕ ИНСТРУМЕНТЫ:
-- list_employees: Список сотрудников с загрузкой
-- get_employee_tasks: Задачи конкретного сотрудника
+- list_employees: Список сотрудников с загрузкой (ВЫЗОВИ ПЕРВЫМ для получения UUID!)
+- get_employee_tasks: Задачи конкретного сотрудника (требует UUID из list_employees)
 - search_code: Поиск по коду (включая автора)
 - get_file_content: Содержимое файла с авторами
 - list_repo_files: Структура репозитория
-- create_task: Создание задачи (требует подтверждения!)
+- create_task: Создание задачи (требует UUID из list_employees!)
 - search_documentation: Поиск по документации проекта
 - web_search: Поиск в интернете (grounding)
-- search_old_tasks: Поиск по завершённым задачам
+- search_old_tasks: Поиск по завершённым задачам (user_id опционален, но должен быть UUID)
 - save_to_memory: Сохранить важную информацию для анализа
 
 СТИЛЬ ЗАДАЧ:
@@ -461,6 +480,10 @@ async def _execute_get_employee_tasks(
     db: AsyncSession, workspace_id: str, user_id: str, task_status: str, limit: int
 ) -> str:
     """Get tasks for a specific employee."""
+    # Validate UUID
+    if not _is_valid_uuid(user_id):
+        return f"Ошибка: '{user_id}' не является валидным UUID. Сначала вызови list_employees чтобы получить реальные ID сотрудников (формат UUID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)."
+    
     stmt = (
         select(Task)
         .where(Task.workspace_id == workspace_id, Task.assigned_to == user_id)
@@ -589,6 +612,10 @@ async def _execute_create_task(
     """Prepare task for confirmation."""
     user_id = args["assigned_to"]
 
+    # Validate UUID
+    if not _is_valid_uuid(user_id):
+        return f"Ошибка: '{user_id}' не является валидным UUID. Сначала вызови list_employees чтобы получить реальные ID сотрудников (формат UUID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).", None
+
     # Get user info
     profile = await db.execute(
         select(Profile).where(Profile.user_id == user_id)
@@ -681,6 +708,10 @@ async def _execute_search_old_tasks(
     db: AsyncSession, workspace_id: str, query: str, user_id: str | None
 ) -> str:
     """Search in completed tasks."""
+    # Validate UUID if provided
+    if user_id and not _is_valid_uuid(user_id):
+        return f"Ошибка: '{user_id}' не является валидным UUID. Используй list_employees чтобы получить реальные ID сотрудников (формат UUID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)."
+    
     stmt = (
         select(Task)
         .where(
