@@ -433,7 +433,7 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
                               value={u.role}
                               onValueChange={(value: 'admin' | 'user') => handleRoleChange(u.id, value)}
                             >
-                              <SelectTrigger className="w-[140px]">
+                              <SelectTrigger className="w-[160px]">
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
