@@ -1236,8 +1236,11 @@ class AIClient:
             "tools": responses_tools,
             "tool_choice": "auto",
             "max_output_tokens": max_tokens,
-            "temperature": 0,
         }
+        
+        # Don't include temperature for codex models - they don't support it
+        if model_name not in CODEX_MODELS:
+            payload["temperature"] = 0
         
         if instructions:
             payload["instructions"] = instructions
