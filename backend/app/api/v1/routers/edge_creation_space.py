@@ -1508,15 +1508,26 @@ async def confirm_task_creation(
 
     preview = confirmation["preview"]
 
-    # Convert deadline string to datetime if needed
+    # Convert deadline string to datetime if needed, normalize empty strings to None
     deadline = preview.get("deadline")
-    if deadline and isinstance(deadline, str):
-        try:
-            from datetime import datetime
-            # Handle ISO format with timezone
-            deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
-        except ValueError:
+    if isinstance(deadline, str):
+        deadline = deadline.strip() if deadline else None
+        if deadline:
+            try:
+                from datetime import datetime
+                # Handle ISO format with timezone
+                deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+            except ValueError:
+                deadline = None
+        else:
             deadline = None
+
+    # Normalize assigned_to (empty string -> None)
+    assigned_to = preview.get("assigned_to")
+    if isinstance(assigned_to, str) and not assigned_to.strip():
+        assigned_to = None
+    else:
+        assigned_to = assigned_to if assigned_to else None
 
     # Create the task
     task = await tasks_service.create_task(
@@ -1526,7 +1537,7 @@ async def confirm_task_creation(
         payload={
             "title": preview["title"],
             "description": preview["description"],
-            "assigned_to": preview["assigned_to"],
+            "assigned_to": assigned_to,
             "priority": preview["priority"],
             "deadline": deadline,
         },
