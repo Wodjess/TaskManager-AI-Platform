@@ -990,7 +990,7 @@ class GitProviderService:
             client,
             f"{base_url}/projects",
             headers,
-            params={"membership": "true", "per_page": 100},
+            params={"min_access_level": 10, "per_page": 100},
         )
 
     async def _list_gitlab_projects_edge(
