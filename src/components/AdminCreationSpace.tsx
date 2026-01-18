@@ -9,6 +9,7 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, Brain } from 'lucide-react';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import { api } from '@/integrations/api/client';
+import { readSSEStream, SSEEvent } from '@/utils/sse';
 
 interface ToolCall {
   name: string;
@@ -254,78 +255,81 @@ const AdminCreationSpace = () => {
       const reader = response.body?.getReader();
       if (!reader) throw new Error('No response body');
 
-      const decoder = new TextDecoder();
       let assistantContent = '';
       const toolCalls: ToolCall[] = [];
       const taskConfirmations: TaskConfirmation[] = [];
+      const seenConfirmationIds = new Set<string>();
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      // Helper to update/create assistant message immediately
+      const upsertAssistantMessage = () => {
+        setChatMessages(prev => {
+          const lastMsg = prev[prev.length - 1];
+          const newMessage: ChatMessage = {
+            role: 'assistant',
+            content: assistantContent,
+            toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined,
+            taskConfirmations: taskConfirmations.length > 0 ? [...taskConfirmations] : undefined,
+          };
+          if (lastMsg?.role === 'assistant') {
+            return prev.map((m, i) => i === prev.length - 1 ? newMessage : m);
+          }
+          return [...prev, newMessage];
+        });
+      };
 
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
-
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const jsonStr = line.slice(6).trim();
-          if (jsonStr === '[DONE]') continue;
-
-          try {
-            const event = JSON.parse(jsonStr);
-
-            if (event.type === 'tool_call') {
-              toolCalls.push({ name: event.name, query: event.query || '', status: 'executing' });
-              setCurrentToolCalls([...toolCalls]);
-            } else if (event.type === 'tool_call_update') {
-              const last = toolCalls[toolCalls.length - 1];
-              if (last) last.query = event.query;
-              setCurrentToolCalls([...toolCalls]);
-            } else if (event.type === 'tool_result') {
-              const last = toolCalls[toolCalls.length - 1];
-              if (last) last.status = event.success ? 'success' : 'error';
-              setCurrentToolCalls([...toolCalls]);
-            } else if (event.type === 'task_confirmation') {
+      await readSSEStream(reader, {
+        onEvent: (event: SSEEvent) => {
+          if (event.type === 'tool_call') {
+            toolCalls.push({ 
+              name: event.name as string, 
+              query: (event.query as string) || '', 
+              status: 'executing' 
+            });
+            setCurrentToolCalls([...toolCalls]);
+          } else if (event.type === 'tool_call_update') {
+            const last = toolCalls[toolCalls.length - 1];
+            if (last) last.query = event.query as string;
+            setCurrentToolCalls([...toolCalls]);
+          } else if (event.type === 'tool_result') {
+            const last = toolCalls[toolCalls.length - 1];
+            if (last) last.status = event.success ? 'success' : 'error';
+            setCurrentToolCalls([...toolCalls]);
+          } else if (event.type === 'task_confirmation') {
+            const confirmationId = event.confirmation_id as string;
+            // Deduplicate confirmations
+            if (!seenConfirmationIds.has(confirmationId)) {
+              seenConfirmationIds.add(confirmationId);
               taskConfirmations.push({
-                confirmation_id: event.confirmation_id,
-                preview: event.task_preview,
+                confirmation_id: confirmationId,
+                preview: event.task_preview as TaskPreview,
                 status: 'pending',
               });
-            } else if (event.type === 'memory_saved') {
-              setMemory(prev => [...prev, event.item]);
-            } else if (event.type === 'content') {
+              // Immediately update UI with new confirmation card
               if (!assistantStarted) {
                 setAssistantStarted(true);
               }
-              assistantContent += event.content;
-              setChatMessages(prev => {
-                const lastMsg = prev[prev.length - 1];
-                if (lastMsg?.role === 'assistant') {
-                  return prev.map((m, i) => i === prev.length - 1 
-                    ? { ...m, content: assistantContent, toolCalls: [...toolCalls], taskConfirmations: [...taskConfirmations] } 
-                    : m);
-                }
-                return [...prev, { role: 'assistant', content: assistantContent, toolCalls: [...toolCalls], taskConfirmations: [...taskConfirmations] }];
-              });
-            } else if (event.type === 'error') {
-              throw new Error(event.content || 'Unknown error');
+              upsertAssistantMessage();
             }
-          } catch (e) {
-            if (jsonStr !== '') console.debug('Parse error:', jsonStr, e);
+          } else if (event.type === 'memory_saved') {
+            setMemory(prev => [...prev, event.item as MemoryItem]);
+          } else if (event.type === 'content') {
+            if (!assistantStarted) {
+              setAssistantStarted(true);
+            }
+            assistantContent += event.content as string;
+            upsertAssistantMessage();
+          } else if (event.type === 'error') {
+            throw new Error((event.content as string) || 'Unknown error');
           }
+        },
+        onError: (error) => {
+          console.debug('[SSE] Parse error:', error);
         }
-      }
+      });
 
+      // Final update to ensure everything is saved
       if (assistantContent || taskConfirmations.length > 0) {
-        setChatMessages(prev => {
-          const lastMsg = prev[prev.length - 1];
-          if (lastMsg?.role === 'assistant') {
-            return prev.map((m, i) => i === prev.length - 1 
-              ? { ...m, content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmations: taskConfirmations.length > 0 ? [...taskConfirmations] : undefined }
-              : m);
-          }
-          return [...prev, { role: 'assistant', content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmations: taskConfirmations.length > 0 ? [...taskConfirmations] : undefined }];
-        });
+        upsertAssistantMessage();
       }
       setCurrentToolCalls([]);
     } catch (error) {
