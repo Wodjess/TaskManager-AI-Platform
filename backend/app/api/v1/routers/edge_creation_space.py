@@ -88,7 +88,7 @@ SEARCH_CODE_TOOL = {
                     "type": "string",
                     "description": "Поисковый запрос (функции, классы, паттерны)",
                 },
-                "repo": {"type": "string", "description": "Репозиторий (owner/repo)"},
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
                 "branch": {"type": "string", "default": "main"},
             },
             "required": ["query", "repo"],
@@ -651,6 +651,9 @@ async def _execute_search_code(
     db: AsyncSession, workspace_id: str, query: str, repo: str, branch: str
 ) -> str:
     """Search code in repository."""
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"search_code called with repo='{repo}', query='{query}', branch='{branch}'")
     git_service = GitProviderService(db)
     try:
         results = await git_service.search_code(workspace_id, repo, query, branch)
@@ -722,6 +725,9 @@ async def _execute_list_repo_files(
     db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str
 ) -> str:
     """List repository files."""
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"list_repo_files called with repo='{repo}', branch='{branch}', path='{path}'")
     git_service = GitProviderService(db)
     try:
         _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
