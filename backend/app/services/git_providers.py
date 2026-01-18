@@ -1125,7 +1125,25 @@ class GitProviderService:
         base_url: str,
         repo_name: str,
     ) -> dict[str, Any]:
+        from urllib.parse import quote
+        import logging
+        logger = logging.getLogger(__name__)
+        
+        # 1. Попробовать получить проект напрямую по path (быстрее)
+        encoded_path = quote(repo_name, safe="")
+        direct_url = f"{base_url}/projects/{encoded_path}"
+        headers = {"PRIVATE-TOKEN": token}
+        try:
+            response = await client.get(direct_url, headers=headers)
+            if response.status_code == 200:
+                logger.info(f"Found GitLab project directly: {repo_name}")
+                return response.json()
+        except Exception as e:
+            logger.warning(f"Direct GitLab project lookup failed for '{repo_name}': {e}")
+        
+        # 2. Fallback на перебор всех проектов
         projects = await self._list_gitlab_projects(client, token, base_url)
+        logger.info(f"Searching for '{repo_name}' in {len(projects)} projects")
         repo_name_lower = repo_name.lower()
         
         # 1. Точное совпадение с full path (path_with_namespace)
@@ -1160,9 +1178,10 @@ class GitProviderService:
                 detail=f"Неоднозначное имя репозитория '{repo_name}'. Используй полное имя из list_repos: {', '.join(names)}",
             )
         
+        available_names = [p.get("path_with_namespace", "") for p in projects[:5]]
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Репозиторий '{repo_name}' не найден. Используй list_repos для получения списка доступных репозиториев.",
+            detail=f"Репозиторий '{repo_name}' не найден среди {len(projects)} доступных проектов. Доступные: {', '.join(available_names)}... Используй list_repos для получения списка.",
         )
 
     async def _find_gitlab_commit(
