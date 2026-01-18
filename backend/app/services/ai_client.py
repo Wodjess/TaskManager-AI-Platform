@@ -465,11 +465,98 @@ class AIClient:
             )
             settings = result.scalars().first()
         if not settings:
+            # Auto-create default settings for known action keys
+            default_settings = self._get_default_action_settings(action_key)
+            if default_settings:
+                new_setting = AIModelSetting(
+                    workspace_id=workspace_id,
+                    action_key=action_key,
+                    action_name=default_settings["action_name"],
+                    model_name=default_settings["model_name"],
+                    api_provider=default_settings["api_provider"],
+                    api_endpoint=default_settings["api_endpoint"],
+                )
+                self.db.add(new_setting)
+                await self.db.commit()
+                await self.db.refresh(new_setting)
+                return new_setting
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Model settings not found",
             )
         return settings
+
+    def _get_default_action_settings(self, action_key: str) -> dict | None:
+        """Return default settings for known action keys."""
+        defaults = {
+            "creation_space": {
+                "action_name": "Creation Space",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "daily_summary": {
+                "action_name": "Суммаризация дня",
+                "model_name": "gpt-5-mini",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "commits_chat": {
+                "action_name": "Чат о коммитах",
+                "model_name": "gpt-5-mini",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "code_verification": {
+                "action_name": "Верификация кода задач",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "continue_verification": {
+                "action_name": "Продолжение верификации кода",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "task_hours_estimation": {
+                "action_name": "Оценка задач",
+                "model_name": "gpt-5-mini",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "commit_hours_estimation": {
+                "action_name": "Оценка часов коммитов",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "documentation_chat": {
+                "action_name": "Чат по документации",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "documentation_query_expansion": {
+                "action_name": "Расширение запроса документации",
+                "model_name": "gpt-5-mini",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "documentation_generation": {
+                "action_name": "Обновление документации",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+            "tasks_knowledge_chat": {
+                "action_name": "База знаний задач",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
+        }
+        return defaults.get(action_key)
 
     async def _get_api_key(self, workspace_id: uuid.UUID, provider: str) -> str:
         secret_keys = PROVIDER_SECRET_KEYS.get(provider)
