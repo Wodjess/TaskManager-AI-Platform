@@ -793,6 +793,17 @@ async def _execute_create_task(
     db: AsyncSession, workspace_id: str, args: dict
 ) -> tuple[str, dict | None]:
     """Prepare task for confirmation."""
+    # Validate required parameters
+    required_fields = ["title", "description", "assigned_to"]
+    missing = [f for f in required_fields if f not in args or not args[f]]
+    if missing:
+        return (
+            f"Ошибка: отсутствуют обязательные параметры: {', '.join(missing)}. "
+            "Сначала вызови list_employees чтобы получить UUID исполнителя, "
+            "затем укажи title, description и assigned_to.",
+            None
+        )
+    
     user_id = args["assigned_to"]
 
     # Validate UUID
