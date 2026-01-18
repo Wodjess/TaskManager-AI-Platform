@@ -44,7 +44,7 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   toolCalls?: ToolCall[];
-  taskConfirmation?: TaskConfirmation;
+  taskConfirmations?: TaskConfirmation[];
 }
 
 const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
@@ -201,8 +201,15 @@ const AdminCreationSpace = () => {
       });
       toast({ title: 'Задача создана', description: 'Задача успешно добавлена' });
       setChatMessages(prev => prev.map(msg => {
-        if (msg.taskConfirmation?.confirmation_id === confirmationId) {
-          return { ...msg, taskConfirmation: { ...msg.taskConfirmation, status: 'confirmed' as const } };
+        if (msg.taskConfirmations?.some(tc => tc.confirmation_id === confirmationId)) {
+          return {
+            ...msg,
+            taskConfirmations: msg.taskConfirmations.map(tc =>
+              tc.confirmation_id === confirmationId
+                ? { ...tc, status: 'confirmed' as const }
+                : tc
+            ),
+          };
         }
         return msg;
       }));
@@ -250,7 +257,7 @@ const AdminCreationSpace = () => {
       const decoder = new TextDecoder();
       let assistantContent = '';
       const toolCalls: ToolCall[] = [];
-      let taskConfirmation: TaskConfirmation | undefined;
+      const taskConfirmations: TaskConfirmation[] = [];
 
       while (true) {
         const { done, value } = await reader.read();
@@ -279,11 +286,11 @@ const AdminCreationSpace = () => {
               if (last) last.status = event.success ? 'success' : 'error';
               setCurrentToolCalls([...toolCalls]);
             } else if (event.type === 'task_confirmation') {
-              taskConfirmation = {
+              taskConfirmations.push({
                 confirmation_id: event.confirmation_id,
                 preview: event.task_preview,
                 status: 'pending',
-              };
+              });
             } else if (event.type === 'memory_saved') {
               setMemory(prev => [...prev, event.item]);
             } else if (event.type === 'content') {
@@ -295,10 +302,10 @@ const AdminCreationSpace = () => {
                 const lastMsg = prev[prev.length - 1];
                 if (lastMsg?.role === 'assistant') {
                   return prev.map((m, i) => i === prev.length - 1 
-                    ? { ...m, content: assistantContent, toolCalls: [...toolCalls], taskConfirmation } 
+                    ? { ...m, content: assistantContent, toolCalls: [...toolCalls], taskConfirmations: [...taskConfirmations] } 
                     : m);
                 }
-                return [...prev, { role: 'assistant', content: assistantContent, toolCalls: [...toolCalls], taskConfirmation }];
+                return [...prev, { role: 'assistant', content: assistantContent, toolCalls: [...toolCalls], taskConfirmations: [...taskConfirmations] }];
               });
             } else if (event.type === 'error') {
               throw new Error(event.content || 'Unknown error');
@@ -309,15 +316,15 @@ const AdminCreationSpace = () => {
         }
       }
 
-      if (assistantContent || taskConfirmation) {
+      if (assistantContent || taskConfirmations.length > 0) {
         setChatMessages(prev => {
           const lastMsg = prev[prev.length - 1];
           if (lastMsg?.role === 'assistant') {
             return prev.map((m, i) => i === prev.length - 1 
-              ? { ...m, content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmation }
+              ? { ...m, content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmations: taskConfirmations.length > 0 ? [...taskConfirmations] : undefined }
               : m);
           }
-          return [...prev, { role: 'assistant', content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmation }];
+          return [...prev, { role: 'assistant', content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmations: taskConfirmations.length > 0 ? [...taskConfirmations] : undefined }];
         });
       }
       setCurrentToolCalls([]);
@@ -420,14 +427,19 @@ const AdminCreationSpace = () => {
                       <ToolCallsList toolCalls={msg.toolCalls} />
                     )}
                     
-                    {/* Task confirmation */}
-                    {msg.role === 'assistant' && msg.taskConfirmation && (
-                      <TaskConfirmationCard
-                        confirmation={msg.taskConfirmation}
-                        onConfirm={() => handleConfirmTask(msg.taskConfirmation!.confirmation_id)}
-                        onEdit={() => handleEditTask(msg.taskConfirmation!.confirmation_id)}
-                        isLoading={confirmingTaskId === msg.taskConfirmation.confirmation_id}
-                      />
+                    {/* Task confirmations */}
+                    {msg.role === 'assistant' && msg.taskConfirmations && msg.taskConfirmations.length > 0 && (
+                      <div className="space-y-4">
+                        {msg.taskConfirmations.map((confirmation) => (
+                          <TaskConfirmationCard
+                            key={confirmation.confirmation_id}
+                            confirmation={confirmation}
+                            onConfirm={() => handleConfirmTask(confirmation.confirmation_id)}
+                            onEdit={() => handleEditTask(confirmation.confirmation_id)}
+                            isLoading={confirmingTaskId === confirmation.confirmation_id}
+                          />
+                        ))}
+                      </div>
                     )}
                     
                     {/* Assistant message */}
