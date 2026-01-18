@@ -535,12 +535,15 @@ async def _execute_search_code(
 
         return result_text
     except HTTPException as e:
-        if e.status_code in (403, 429):
+        if e.status_code == 404:
+            return f"Репозиторий '{repo}' не найден. Используй list_repos чтобы получить список доступных репозиториев."
+        elif e.status_code in (403, 429):
             return json.dumps({
                 "error": "rate_limited",
                 "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
             })
-        raise
+        else:
+            return f"Ошибка при поиске кода в репозитории: {e.detail}"
 
 
 async def _execute_get_file_content(
@@ -570,12 +573,15 @@ async def _execute_get_file_content(
         result_text += f"Содержимое:\n```\n{content}\n```"
         return result_text
     except HTTPException as e:
-        if e.status_code in (403, 429):
+        if e.status_code == 404:
+            return f"Репозиторий '{repo}' или файл '{file_path}' не найден. Используй list_repos и list_repo_files для проверки."
+        elif e.status_code in (403, 429):
             return json.dumps({
                 "error": "rate_limited",
                 "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
             })
-        raise
+        else:
+            return f"Ошибка при получении файла: {e.detail}"
 
 
 async def _execute_list_repo_files(
@@ -598,12 +604,15 @@ async def _execute_list_repo_files(
 
         return result_text
     except HTTPException as e:
-        if e.status_code in (403, 429):
+        if e.status_code == 404:
+            return f"Репозиторий '{repo}' или путь '{path}' не найден. Используй list_repos для проверки доступных репозиториев."
+        elif e.status_code in (403, 429):
             return json.dumps({
                 "error": "rate_limited",
                 "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
             })
-        raise
+        else:
+            return f"Ошибка при получении списка файлов: {e.detail}"
 
 
 async def _execute_create_task(
