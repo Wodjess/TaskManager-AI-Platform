@@ -232,12 +232,12 @@ const AdminCreationSpace = () => {
       const response = await fetch(`${baseUrl}/edge/creation-space-chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({
-          question: chatInput,
-          chatHistory: chatMessages.map(m => ({ role: m.role, content: m.content })),
-          workspace_id: currentWorkspaceId,
-          memory: memory,
-        }),
+      body: JSON.stringify({
+        question: chatInput,
+        chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
+        workspace_id: currentWorkspaceId,
+        memory: memory,
+      }),
       });
 
       if (!response.ok) throw new Error('Failed to send message');
