@@ -40,6 +40,7 @@ const App = () => (
             <Route path="/kpi" element={<Index />} />
             <Route path="/knowledge" element={<Index />} />
             <Route path="/admin/kpi" element={<Index />} />
+            <Route path="/admin/creation" element={<Index />} />
             <Route path="/admin/extra" element={<Index />} />
             <Route path="/auth" element={<Auth />} />
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
