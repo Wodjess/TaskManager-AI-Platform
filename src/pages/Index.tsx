@@ -14,12 +14,14 @@ import { LogOut, Shield } from 'lucide-react';
 const adminPathToTab: Record<string, string> = {
   '/': 'tasks',
   '/admin/kpi': 'kpi',
+  '/admin/creation': 'creation',
   '/admin/extra': 'extra',
 };
 
 const adminTabToPath: Record<string, string> = {
   tasks: '/',
   kpi: '/admin/kpi',
+  creation: '/admin/creation',
   extra: '/admin/extra',
 };
 

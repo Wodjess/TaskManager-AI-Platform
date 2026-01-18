@@ -9,6 +9,7 @@ from app.api.v1.routers import (
     daily_summaries,
     documentation,
     edge_chat_about_commits,
+    edge_creation_space,
     edge_documentation_chat,
     edge_auto_time_scheduler,
     edge_ai_writer_scheduler,
@@ -53,6 +54,7 @@ api_router.include_router(token_usage.router)
 api_router.include_router(documentation.router)
 api_router.include_router(daily_summaries.router)
 api_router.include_router(edge_chat_about_commits.router)
+api_router.include_router(edge_creation_space.router)
 api_router.include_router(edge_documentation_chat.router)
 api_router.include_router(edge_auto_time_scheduler.router)
 api_router.include_router(edge_ai_writer_scheduler.router)
