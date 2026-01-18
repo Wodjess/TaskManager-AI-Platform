@@ -1190,10 +1190,34 @@ class AIClient:
         instructions = None
         input_items = []
         
+        print(f"[AI-CLIENT] Building Responses API payload, messages: {len(messages)}", flush=True)
+        
         for msg in messages:
             role = msg.get("role", "")
             content = msg.get("content", "")
+            msg_type = msg.get("type", "")  # Check type field for Responses API format
             
+            # Handle Responses API format items (function_call, function_call_output)
+            if msg_type == "function_call":
+                input_items.append({
+                    "type": "function_call",
+                    "call_id": msg.get("call_id", ""),
+                    "name": msg.get("name", ""),
+                    "arguments": msg.get("arguments", "{}"),
+                })
+                print(f"[AI-CLIENT]   Added function_call: {msg.get('name', '')}", flush=True)
+                continue
+                
+            if msg_type == "function_call_output":
+                input_items.append({
+                    "type": "function_call_output",
+                    "call_id": msg.get("call_id", ""),
+                    "output": msg.get("output", ""),
+                })
+                print(f"[AI-CLIENT]   Added function_call_output for call_id: {msg.get('call_id', '')}", flush=True)
+                continue
+            
+            # Handle role-based messages (Chat Completions format)
             if role == "system":
                 instructions = content
             elif role == "user":
@@ -1218,6 +1242,11 @@ class AIClient:
                     "call_id": msg.get("tool_call_id", ""),
                     "output": msg.get("content", ""),
                 })
+        
+        print(f"[AI-CLIENT] Built input with {len(input_items)} items", flush=True)
+        for i, item in enumerate(input_items):
+            item_type = item.get("type", item.get("role", "unknown"))
+            print(f"[AI-CLIENT]   {i}: {item_type}", flush=True)
         
         # Convert OpenAI-style tools to Responses API format
         responses_tools = []

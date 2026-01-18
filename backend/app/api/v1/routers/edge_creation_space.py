@@ -869,7 +869,12 @@ async def _stream_with_tools(
     workspace_id = str(workspace_uuid)
     use_responses_api = client.is_responses_api_model(model_name)
 
+    print(f"[CREATION-SPACE] Starting tool loop, model={model_name}, provider={provider}, use_responses_api={use_responses_api}", flush=True)
+
     for iteration in range(MAX_TOOL_ITERATIONS):
+        print(f"[CREATION-SPACE] Iteration {iteration + 1}/{MAX_TOOL_ITERATIONS}", flush=True)
+        print(f"[CREATION-SPACE] Messages count: {len(messages)}", flush=True)
+        
         payload = client.build_tools_payload(
             model_name=model_name,
             provider=provider,
@@ -878,6 +883,14 @@ async def _stream_with_tools(
             max_tokens=MAX_TOKENS,
             stream=True,
         )
+        
+        # Log payload for debugging
+        if use_responses_api:
+            input_items = payload.get("input", [])
+            print(f"[CREATION-SPACE] Responses API input items: {len(input_items)}", flush=True)
+            for i, item in enumerate(input_items[-5:]):  # Last 5 items
+                item_type = item.get("type", item.get("role", "unknown"))
+                print(f"[CREATION-SPACE]   Item {len(input_items) - 5 + i}: {item_type}", flush=True)
 
         if provider == "google":
             # Google doesn't support streaming with tools well
@@ -1141,7 +1154,9 @@ async def _stream_responses_api(
 
             # After stream ends, process any function calls
             if function_calls:
+                print(f"[CREATION-SPACE] Processing {len(function_calls)} function calls", flush=True)
                 for call_id, fc in function_calls.items():
+                    print(f"[CREATION-SPACE] Executing tool: {fc['name']}", flush=True)
                     try:
                         tool_args = json.loads(fc["arguments"]) if fc["arguments"] else {}
                     except json.JSONDecodeError:
@@ -1152,6 +1167,8 @@ async def _stream_responses_api(
                     result, event = await _execute_tool(
                         db, workspace_id, client, fc["name"], tool_args
                     )
+                    
+                    print(f"[CREATION-SPACE] Tool result length: {len(result)}", flush=True)
 
                     if event:
                         yield f"data: {json.dumps(event)}\n\n"
@@ -1163,8 +1180,12 @@ async def _stream_responses_api(
                         "openai", call_id, fc["name"], tool_args, result,
                         use_responses_api=True
                     )
+                    print(f"[CREATION-SPACE] Adding {len(tool_result_items)} items to messages", flush=True)
+                    for item in tool_result_items:
+                        print(f"[CREATION-SPACE]   Item keys: {list(item.keys())}", flush=True)
                     messages.extend(tool_result_items)
 
+                print(f"[CREATION-SPACE] Messages after tool execution: {len(messages)}", flush=True)
                 # Signal to continue iteration
                 yield "__CONTINUE__"
                 return
