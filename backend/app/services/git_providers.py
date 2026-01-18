@@ -1126,26 +1126,44 @@ class GitProviderService:
         repo_name: str,
     ) -> dict[str, Any]:
         projects = await self._list_gitlab_projects(client, token, base_url)
-        matches = [
-            project
-            for project in projects
-            if repo_name.lower()
-            in {
-                project.get("path", "").lower(),
-                project.get("path_with_namespace", "").lower(),
-            }
+        repo_name_lower = repo_name.lower()
+        
+        # 1. Точное совпадение с full path (path_with_namespace)
+        exact_full = [
+            p for p in projects
+            if p.get("path_with_namespace", "").lower() == repo_name_lower
         ]
-        if not matches:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Repository not found",
-            )
-        if len(matches) > 1:
+        if len(exact_full) == 1:
+            return exact_full[0]
+        
+        # 2. Точное совпадение с коротким именем (path)
+        exact_short = [
+            p for p in projects
+            if p.get("path", "").lower() == repo_name_lower
+        ]
+        if len(exact_short) == 1:
+            return exact_short[0]
+        
+        # 3. Частичное совпадение (repo_name содержится в path_with_namespace или path)
+        partial = [
+            p for p in projects
+            if repo_name_lower in p.get("path_with_namespace", "").lower()
+               or repo_name_lower in p.get("path", "").lower()
+        ]
+        if len(partial) == 1:
+            return partial[0]
+        
+        if len(partial) > 1:
+            names = [p.get("path_with_namespace") for p in partial[:5]]
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Repository name is ambiguous",
+                detail=f"Неоднозначное имя репозитория '{repo_name}'. Используй полное имя из list_repos: {', '.join(names)}",
             )
-        return matches[0]
+        
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Репозиторий '{repo_name}' не найден. Используй list_repos для получения списка доступных репозиториев.",
+        )
 
     async def _find_gitlab_commit(
         self,
