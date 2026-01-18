@@ -307,6 +307,34 @@ def _is_valid_uuid(value: str) -> bool:
         return False
 
 
+import re
+
+def _is_corrupted_text(text: str) -> bool:
+    """Detect hex-encoded or corrupted text from LLM hallucination.
+    
+    Patterns detected:
+    - Sequences of hex pairs separated by spaces: "3f40383c35404b 343b4f 3e473540353438"
+    - High ratio of hex-like characters vs normal letters
+    """
+    if not text or len(text) < 10:
+        return False
+    
+    # Pattern: sequences of hex pairs separated by spaces (e.g., "3f40 343b 3e47")
+    hex_pattern = r'([0-9a-f]{2,}\s+){3,}'
+    if re.search(hex_pattern, text.lower()):
+        return True
+    
+    # High ratio of hex-like characters vs normal letters
+    hex_chars = sum(1 for c in text.lower() if c in '0123456789abcdef ')
+    # Count Cyrillic and Latin letters excluding hex letters
+    alpha_chars = sum(1 for c in text if c.isalpha() and c.lower() not in 'abcdef')
+    
+    if len(text) > 20 and hex_chars > len(text) * 0.6 and alpha_chars < len(text) * 0.2:
+        return True
+    
+    return False
+
+
 def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
     memory_section = ""
     if memory:
@@ -801,6 +829,17 @@ async def _execute_create_task(
             f"Ошибка: отсутствуют обязательные параметры: {', '.join(missing)}. "
             "Сначала вызови list_employees чтобы получить UUID исполнителя, "
             "затем укажи title, description и assigned_to.",
+            None
+        )
+    
+    title = args["title"]
+    description = args["description"]
+    
+    # Check for corrupted/hex-encoded text
+    if _is_corrupted_text(title) or _is_corrupted_text(description):
+        return (
+            "Ошибка: текст задачи выглядит повреждённым (содержит hex-данные вместо обычного текста). "
+            "Пожалуйста, сгенерируй title и description заново на русском языке, используя обычные слова.",
             None
         )
     

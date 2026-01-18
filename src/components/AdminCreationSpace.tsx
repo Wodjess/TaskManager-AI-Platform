@@ -6,10 +6,33 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, Brain } from 'lucide-react';
+import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, Brain, AlertTriangle, RefreshCw } from 'lucide-react';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import { api } from '@/integrations/api/client';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
+
+/**
+ * Detect hex-encoded or corrupted text from LLM hallucination.
+ * Example corrupted text: "2url-3f40383c35404b 343b4f 3e473540353438"
+ */
+const isCorruptedText = (text: string): boolean => {
+  if (!text || text.length < 10) return false;
+  
+  // Pattern: sequences of hex pairs separated by spaces
+  const hexPattern = /([0-9a-f]{2,}\s+){3,}/i;
+  if (hexPattern.test(text)) return true;
+  
+  // High ratio of hex-like characters
+  const hexChars = (text.match(/[0-9a-f\s]/gi) || []).length;
+  // Count Cyrillic and Latin letters excluding hex letters (a-f)
+  const alphaChars = (text.match(/[g-zа-яёG-ZА-ЯЁ]/g) || []).length;
+  
+  if (text.length > 20 && hexChars > text.length * 0.6 && alphaChars < text.length * 0.2) {
+    return true;
+  }
+  
+  return false;
+};
 
 interface ToolCall {
   name: string;
@@ -121,60 +144,94 @@ interface TaskConfirmationCardProps {
   confirmation: TaskConfirmation;
   onConfirm: () => void;
   onEdit: () => void;
+  onRequestRedo: () => void;
   isLoading: boolean;
 }
 
-const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, isLoading }: TaskConfirmationCardProps) => (
-  <Card className="border-2 border-primary bg-primary/5 my-4">
-    <CardHeader className="pb-2">
-      <div className="flex items-center gap-2">
-        <CheckCircle2 className="h-5 w-5 text-primary" />
-        <CardTitle className="text-lg">Создать задачу?</CardTitle>
-      </div>
-    </CardHeader>
-    <CardContent className="space-y-3">
-      <div>
-        <Label className="text-muted-foreground text-xs">Название</Label>
-        <p className="font-medium">{confirmation.preview.title}</p>
-      </div>
-      <div className="flex gap-4">
+const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, isLoading }: TaskConfirmationCardProps) => {
+  const isCorrupted = isCorruptedText(confirmation.preview.title) || isCorruptedText(confirmation.preview.description);
+  
+  return (
+    <Card className={`border-2 my-4 ${isCorrupted ? 'border-destructive bg-destructive/5' : 'border-primary bg-primary/5'}`}>
+      <CardHeader className="pb-2">
+        <div className="flex items-center gap-2">
+          {isCorrupted ? (
+            <>
+              <AlertTriangle className="h-5 w-5 text-destructive" />
+              <CardTitle className="text-lg text-destructive">Повреждённый текст</CardTitle>
+            </>
+          ) : (
+            <>
+              <CheckCircle2 className="h-5 w-5 text-primary" />
+              <CardTitle className="text-lg">Создать задачу?</CardTitle>
+            </>
+          )}
+        </div>
+        {isCorrupted && (
+          <p className="text-sm text-muted-foreground mt-1">
+            Текст задачи содержит повреждённые данные. Рекомендуется переделать.
+          </p>
+        )}
+      </CardHeader>
+      <CardContent className="space-y-3">
         <div>
-          <Label className="text-muted-foreground text-xs">Исполнитель</Label>
-          <p>{confirmation.preview.assigned_to_name}</p>
-          {confirmation.preview.assigned_to_job_title && (
-            <Badge variant="outline" className="mt-1">{confirmation.preview.assigned_to_job_title}</Badge>
+          <Label className="text-muted-foreground text-xs">Название</Label>
+          <p className={`font-medium ${isCorrupted ? 'text-destructive/80' : ''}`}>{confirmation.preview.title}</p>
+        </div>
+        <div className="flex gap-4">
+          <div>
+            <Label className="text-muted-foreground text-xs">Исполнитель</Label>
+            <p>{confirmation.preview.assigned_to_name}</p>
+            {confirmation.preview.assigned_to_job_title && (
+              <Badge variant="outline" className="mt-1">{confirmation.preview.assigned_to_job_title}</Badge>
+            )}
+          </div>
+          <div>
+            <Label className="text-muted-foreground text-xs">Приоритет</Label>
+            <p>{confirmation.preview.priority}/10</p>
+          </div>
+          {confirmation.preview.deadline && (
+            <div>
+              <Label className="text-muted-foreground text-xs">Дедлайн</Label>
+              <p>{new Date(confirmation.preview.deadline).toLocaleDateString('ru-RU')}</p>
+            </div>
           )}
         </div>
         <div>
-          <Label className="text-muted-foreground text-xs">Приоритет</Label>
-          <p>{confirmation.preview.priority}/10</p>
-        </div>
-        {confirmation.preview.deadline && (
-          <div>
-            <Label className="text-muted-foreground text-xs">Дедлайн</Label>
-            <p>{new Date(confirmation.preview.deadline).toLocaleDateString('ru-RU')}</p>
+          <Label className="text-muted-foreground text-xs">Описание</Label>
+          <div className={`mt-1 p-3 rounded-md max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10' : 'bg-muted/50'}`}>
+            <MarkdownRenderer content={confirmation.preview.description} />
           </div>
-        )}
-      </div>
-      <div>
-        <Label className="text-muted-foreground text-xs">Описание</Label>
-        <div className="mt-1 p-3 rounded-md bg-muted/50 max-h-48 overflow-y-auto">
-          <MarkdownRenderer content={confirmation.preview.description} />
         </div>
-      </div>
-    </CardContent>
-    <CardFooter className="gap-2 pt-2">
-      <Button onClick={onConfirm} disabled={isLoading || confirmation.status !== 'pending'}>
-        {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
-        Создать задачу
-      </Button>
-      <Button variant="outline" onClick={onEdit} disabled={isLoading || confirmation.status !== 'pending'}>
-        <Pencil className="h-4 w-4 mr-2" />
-        Изменить
-      </Button>
-    </CardFooter>
-  </Card>
-);
+      </CardContent>
+      <CardFooter className="gap-2 pt-2">
+        {isCorrupted ? (
+          <>
+            <Button onClick={onRequestRedo} variant="default">
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Переделать
+            </Button>
+            <Button variant="ghost" onClick={onConfirm} disabled className="text-muted-foreground">
+              <Check className="h-4 w-4 mr-2" />
+              Создать (недоступно)
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button onClick={onConfirm} disabled={isLoading || confirmation.status !== 'pending'}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
+              Создать задачу
+            </Button>
+            <Button variant="outline" onClick={onEdit} disabled={isLoading || confirmation.status !== 'pending'}>
+              <Pencil className="h-4 w-4 mr-2" />
+              Изменить
+            </Button>
+          </>
+        )}
+      </CardFooter>
+    </Card>
+  );
+};
 
 const AdminCreationSpace = () => {
   const { toast } = useToast();
@@ -223,6 +280,11 @@ const AdminCreationSpace = () => {
 
   const handleEditTask = (confirmationId: string) => {
     setChatInput('Измени задачу: ');
+  };
+
+  const handleRequestRedo = (confirmation: TaskConfirmation) => {
+    const shortTitle = confirmation.preview.title.substring(0, 50);
+    setChatInput(`Переделай задачу "${shortTitle}..." — текст повреждён, сгенерируй заново на русском языке.`);
   };
 
   const handleChatSend = async () => {
@@ -440,6 +502,7 @@ const AdminCreationSpace = () => {
                             confirmation={confirmation}
                             onConfirm={() => handleConfirmTask(confirmation.confirmation_id)}
                             onEdit={() => handleEditTask(confirmation.confirmation_id)}
+                            onRequestRedo={() => handleRequestRedo(confirmation)}
                             isLoading={confirmingTaskId === confirmation.confirmation_id}
                           />
                         ))}
