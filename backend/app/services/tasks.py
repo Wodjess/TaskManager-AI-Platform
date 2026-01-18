@@ -36,6 +36,15 @@ async def create_task(
         )
 
     priority = payload.get("priority")
+    
+    # Convert deadline from string to datetime if needed
+    deadline = payload.get("deadline")
+    if deadline and isinstance(deadline, str):
+        try:
+            deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+        except ValueError:
+            deadline = None
+    
     task = Task(
         workspace_id=workspace_id,
         assigned_by=assigned_by,
@@ -43,7 +52,7 @@ async def create_task(
         description=payload.get("description"),
         assigned_to=payload.get("assigned_to"),
         priority=priority if priority is not None else 5,
-        deadline=payload.get("deadline"),
+        deadline=deadline,
         status="pending",
     )
     db.add(task)
