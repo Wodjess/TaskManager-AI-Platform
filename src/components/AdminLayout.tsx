@@ -2,13 +2,14 @@ import { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/hooks/useAuth';
-import { LogOut, User, ListTodo, TrendingUp, Settings } from 'lucide-react';
+import { LogOut, User, ListTodo, TrendingUp, Settings, Sparkles } from 'lucide-react';
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 import TabNavigation from '@/components/TabNavigation';
 
 const tabs = [
   { id: 'tasks', label: 'Задачи', icon: <ListTodo className="w-4 h-4" /> },
   { id: 'kpi', label: 'KPI', icon: <TrendingUp className="w-4 h-4" /> },
+  { id: 'creation', label: 'Creation Space', icon: <Sparkles className="w-4 h-4" /> },
   { id: 'extra', label: 'Дополнительно', icon: <Settings className="w-4 h-4" /> },
 ];
 

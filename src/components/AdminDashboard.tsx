@@ -2,12 +2,14 @@ import { useWorkspace } from '@/hooks/useWorkspace';
 import AdminPanel from './AdminPanel';
 import { AdminKPIContent } from './AdminKPIContent';
 import AdminExtraContent from './AdminExtraContent';
+import AdminCreationSpace from './AdminCreationSpace';
 import TabContent from './TabContent';
 
 const tabToIndex: Record<string, number> = {
   tasks: 0,
   kpi: 1,
-  extra: 2,
+  creation: 2,
+  extra: 3,
 };
 
 interface AdminDashboardProps {
@@ -42,20 +44,10 @@ const AdminDashboard = ({ activeTab }: AdminDashboardProps) => {
 
   return (
     <TabContent activeIndex={activeIndex}>
-      {/* Tasks Panel */}
-      <div>
-        <AdminPanel />
-      </div>
-
-      {/* KPI Panel */}
-      <div>
-        <AdminKPIContent currentWorkspaceId={currentWorkspaceId} />
-      </div>
-
-      {/* Extra Panel */}
-      <div>
-        <AdminExtraContent currentWorkspaceId={currentWorkspaceId} />
-      </div>
+      <div><AdminPanel /></div>
+      <div><AdminKPIContent currentWorkspaceId={currentWorkspaceId} /></div>
+      <div><AdminCreationSpace /></div>
+      <div><AdminExtraContent currentWorkspaceId={currentWorkspaceId} /></div>
     </TabContent>
   );
 };

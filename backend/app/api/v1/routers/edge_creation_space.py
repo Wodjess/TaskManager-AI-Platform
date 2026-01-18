@@ -1,0 +1,1094 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any, AsyncGenerator
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+import httpx
+
+from app.core.config import settings
+from app.core.deps import get_db
+from app.core.security import decode_token
+from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.profile import Profile
+from app.db.models.task import Task
+from app.db.models.user_role import UserRole
+from app.db.models.workspace import Workspace
+from app.db.models.workspace_member import WorkspaceMember
+from app.schemas.edge_creation_space import (
+    ConfirmTaskRequest,
+    CreationSpaceChatRequest,
+    MemoryItem,
+    TaskPreview,
+)
+from app.services.ai_client import AIClient
+from app.services.git_providers import GitProviderService
+from app.services import tasks as tasks_service
+from app.services.push_notifications import send_push_notification
+
+router = APIRouter(prefix="/edge", tags=["edge-creation-space"])
+
+ACTION_KEY = "creation_space"
+MAX_TOKENS = 4096
+MAX_TOOL_ITERATIONS = 25
+
+# In-memory storage for pending task confirmations (in production use Redis)
+_pending_confirmations: dict[str, dict[str, Any]] = {}
+
+# === TOOLS ===
+
+LIST_EMPLOYEES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_employees",
+        "description": "Получить список сотрудников (исключая администраторов) с их должностями и количеством открытых задач",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+GET_EMPLOYEE_TASKS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_employee_tasks",
+        "description": "Получить задачи конкретного сотрудника для понимания его загрузки и стиля задач",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string", "description": "ID сотрудника"},
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "in_progress", "completed", "all"],
+                    "default": "all",
+                },
+                "limit": {"type": "integer", "default": 10},
+            },
+            "required": ["user_id"],
+        },
+    },
+}
+
+SEARCH_CODE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_code",
+        "description": "Поиск по коду в репозитории. Возвращает сниппеты кода с указанием автора",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Поисковый запрос (функции, классы, паттерны)",
+                },
+                "repo": {"type": "string", "description": "Репозиторий (owner/repo)"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["query", "repo"],
+        },
+    },
+}
+
+GET_FILE_CONTENT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_file_content",
+        "description": "Получить содержимое файла и информацию о его авторах",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string"},
+                "file_path": {"type": "string"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
+LIST_REPO_FILES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_repo_files",
+        "description": "Получить структуру файлов репозитория",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string"},
+                "branch": {"type": "string", "default": "main"},
+                "path": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Путь к директории",
+                },
+            },
+            "required": ["repo"],
+        },
+    },
+}
+
+CREATE_TASK_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "create_task",
+        "description": "Подготовить задачу для создания. ВАЖНО: Требуется подтверждение пользователя!",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "description": {
+                    "type": "string",
+                    "description": "Markdown описание задачи",
+                },
+                "assigned_to": {
+                    "type": "string",
+                    "description": "user_id исполнителя",
+                },
+                "priority": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "default": 5,
+                },
+                "deadline": {
+                    "type": "string",
+                    "description": "ISO дата дедлайна (опционально)",
+                },
+            },
+            "required": ["title", "description", "assigned_to"],
+        },
+    },
+}
+
+SEARCH_DOCUMENTATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_documentation",
+        "description": "Семантический поиск по документации проекта",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Поисковый запрос по документации",
+                }
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+SEARCH_OLD_TASKS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_old_tasks",
+        "description": "Поиск по завершённым задачам для понимания прошлого опыта и стиля описания задач",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "user_id": {
+                    "type": "string",
+                    "description": "Фильтр по исполнителю (опционально)",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+WEB_SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": "Поиск актуальной информации в интернете (grounding)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковый запрос"}
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+SAVE_TO_MEMORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_to_memory",
+        "description": "Сохранить важную информацию для использования в дальнейшем анализе. Используй после получения больших результатов поиска, чтобы сохранить ключевые выводы.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "architecture",
+                        "employee_expertise",
+                        "file_structure",
+                        "code_pattern",
+                        "dependency",
+                    ],
+                },
+                "key": {"type": "string", "description": "Короткий идентификатор"},
+                "summary": {
+                    "type": "string",
+                    "description": "Краткое описание до 200 символов",
+                },
+                "related_files": {"type": "array", "items": {"type": "string"}},
+                "related_employees": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["category", "key", "summary"],
+        },
+    },
+}
+
+ALL_TOOLS = [
+    LIST_EMPLOYEES_TOOL,
+    GET_EMPLOYEE_TASKS_TOOL,
+    SEARCH_CODE_TOOL,
+    GET_FILE_CONTENT_TOOL,
+    LIST_REPO_FILES_TOOL,
+    CREATE_TASK_TOOL,
+    SEARCH_DOCUMENTATION_TOOL,
+    SEARCH_OLD_TASKS_TOOL,
+    WEB_SEARCH_TOOL,
+    SAVE_TO_MEMORY_TOOL,
+]
+
+
+def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
+    memory_section = ""
+    if memory:
+        memory_section = "\n\n=== ТВОИ ЗАМЕТКИ ИЗ АНАЛИЗА ===\n"
+        for item in memory:
+            memory_section += f"[{item.category}] {item.key}: {item.summary}\n"
+            if item.related_files:
+                memory_section += f"  Файлы: {', '.join(item.related_files)}\n"
+            if item.related_employees:
+                memory_section += f"  Сотрудники: {', '.join(item.related_employees)}\n"
+
+    return f"""Ты - ассистент для руководителей и администраторов.
+Твоя задача - помочь сформулировать и распределить задачи между сотрудниками.
+
+ПРАВИЛА:
+- Общайся простым языком, избегай технических терминов
+- Перед созданием задачи ВСЕГДА покажи превью через create_task
+- Учитывай загрузку сотрудников (количество открытых задач)
+- Учитывай должность сотрудника при назначении задачи
+- Анализируй код проекта для понимания архитектуры
+- Используй историю задач для понимания стиля и специализации
+- После получения больших результатов используй save_to_memory
+- При ошибке rate limit от GitHub/GitLab - сообщи пользователю и предложи подождать 1-2 минуты
+
+ДОСТУПНЫЕ ИНСТРУМЕНТЫ:
+- list_employees: Список сотрудников с загрузкой
+- get_employee_tasks: Задачи конкретного сотрудника
+- search_code: Поиск по коду (включая автора)
+- get_file_content: Содержимое файла с авторами
+- list_repo_files: Структура репозитория
+- create_task: Создание задачи (требует подтверждения!)
+- search_documentation: Поиск по документации проекта
+- web_search: Поиск в интернете (grounding)
+- search_old_tasks: Поиск по завершённым задачам
+- save_to_memory: Сохранить важную информацию для анализа
+
+СТИЛЬ ЗАДАЧ:
+Посмотри на существующие задачи через search_old_tasks или get_employee_tasks и пиши в похожем стиле.
+{memory_section}"""
+
+
+async def _get_user_and_payload(
+    db: AsyncSession, token: str
+) -> tuple[AuthCredentials, dict]:
+    try:
+        payload = decode_token(token)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+        ) from exc
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type"
+        )
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject"
+        )
+    user = await db.get(AuthCredentials, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive"
+        )
+    return user, payload
+
+
+async def _resolve_workspace_id(
+    db: AsyncSession, request: Request, workspace_id: str | None
+) -> tuple[AuthCredentials, str]:
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    token = auth_header.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    user, payload = await _get_user_and_payload(db, token)
+    token_workspace_id = payload.get("workspace_id")
+    if token_workspace_id and workspace_id and token_workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace mismatch",
+        )
+    resolved_workspace_id = token_workspace_id or workspace_id
+    if not resolved_workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Workspace ID is required",
+        )
+    workspace = await db.get(Workspace, resolved_workspace_id)
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
+        )
+    # Check admin role
+    if not user.is_super_admin:
+        membership = await WorkspaceMember.fetch_member(
+            db, user.id, str(resolved_workspace_id)
+        )
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User is not part of the workspace",
+            )
+        if membership.role.value != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin access required",
+            )
+    return user, str(resolved_workspace_id)
+
+
+# === TOOL EXECUTION ===
+
+
+async def _execute_list_employees(
+    db: AsyncSession, workspace_id: str
+) -> str:
+    """List non-admin employees with their task counts."""
+    # Get all members of the workspace
+    stmt = (
+        select(
+            WorkspaceMember.user_id,
+            WorkspaceMember.role,
+            Profile.username,
+            Profile.full_name,
+            Profile.job_title,
+        )
+        .join(Profile, Profile.user_id == WorkspaceMember.user_id)
+        .where(WorkspaceMember.workspace_id == workspace_id)
+    )
+    result = await db.execute(stmt)
+    members = result.mappings().all()
+
+    employees = []
+    for member in members:
+        # Skip admins
+        if member["role"].value == "admin":
+            continue
+
+        # Count open tasks
+        task_count_stmt = (
+            select(func.count())
+            .select_from(Task)
+            .where(
+                Task.workspace_id == workspace_id,
+                Task.assigned_to == member["user_id"],
+                Task.status.in_(["pending", "in_progress"]),
+            )
+        )
+        task_count_result = await db.execute(task_count_stmt)
+        open_tasks = task_count_result.scalar_one() or 0
+
+        # Get recent task titles
+        recent_tasks_stmt = (
+            select(Task.title)
+            .where(
+                Task.workspace_id == workspace_id,
+                Task.assigned_to == member["user_id"],
+            )
+            .order_by(Task.created_at.desc())
+            .limit(5)
+        )
+        recent_result = await db.execute(recent_tasks_stmt)
+        recent_titles = [row[0] for row in recent_result.fetchall()]
+
+        employees.append(
+            {
+                "user_id": str(member["user_id"]),
+                "username": member["username"] or "",
+                "full_name": member["full_name"] or "",
+                "job_title": member["job_title"] or "Не указана",
+                "open_tasks_count": open_tasks,
+                "recent_tasks": recent_titles,
+            }
+        )
+
+    if not employees:
+        return "Сотрудники (не-администраторы) не найдены."
+
+    result_text = "Список сотрудников:\n\n"
+    for emp in employees:
+        result_text += f"• {emp['full_name']} (@{emp['username']})\n"
+        result_text += f"  ID: {emp['user_id']}\n"
+        result_text += f"  Должность: {emp['job_title']}\n"
+        result_text += f"  Открытых задач: {emp['open_tasks_count']}\n"
+        if emp["recent_tasks"]:
+            result_text += f"  Последние задачи: {', '.join(emp['recent_tasks'][:3])}\n"
+        result_text += "\n"
+
+    return result_text
+
+
+async def _execute_get_employee_tasks(
+    db: AsyncSession, workspace_id: str, user_id: str, task_status: str, limit: int
+) -> str:
+    """Get tasks for a specific employee."""
+    stmt = (
+        select(Task)
+        .where(Task.workspace_id == workspace_id, Task.assigned_to == user_id)
+        .order_by(Task.created_at.desc())
+        .limit(limit)
+    )
+    if task_status and task_status != "all":
+        stmt = stmt.where(Task.status == task_status)
+
+    result = await db.execute(stmt)
+    tasks = result.scalars().all()
+
+    if not tasks:
+        return f"Задачи для сотрудника {user_id} не найдены."
+
+    result_text = f"Задачи сотрудника ({len(tasks)} шт.):\n\n"
+    for task in tasks:
+        result_text += f"• [{task.status}] {task.title}\n"
+        result_text += f"  Приоритет: {task.priority}/10\n"
+        if task.deadline:
+            result_text += f"  Дедлайн: {task.deadline.isoformat()}\n"
+        if task.description:
+            desc_preview = task.description[:200] + "..." if len(task.description) > 200 else task.description
+            result_text += f"  Описание: {desc_preview}\n"
+        result_text += "\n"
+
+    return result_text
+
+
+async def _execute_search_code(
+    db: AsyncSession, workspace_id: str, query: str, repo: str, branch: str
+) -> str:
+    """Search code in repository."""
+    git_service = GitProviderService(db)
+    try:
+        results = await git_service.search_code(workspace_id, repo, query, branch)
+        if not results:
+            return f"Код по запросу '{query}' не найден в репозитории {repo}."
+
+        result_text = f"Результаты поиска '{query}':\n\n"
+        for item in results[:10]:  # Limit to 10 results
+            result_text += f"📄 {item['file_path']}\n"
+            if item.get("author"):
+                result_text += f"   Автор: {item['author']}\n"
+            if item.get("snippet"):
+                snippet = item["snippet"][:300] + "..." if len(item.get("snippet", "")) > 300 else item.get("snippet", "")
+                result_text += f"   Сниппет: {snippet}\n"
+            result_text += "\n"
+
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({
+                "error": "rate_limited",
+                "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
+            })
+        raise
+
+
+async def _execute_get_file_content(
+    db: AsyncSession, workspace_id: str, repo: str, file_path: str, branch: str
+) -> str:
+    """Get file content with contributor info."""
+    git_service = GitProviderService(db)
+    try:
+        content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+        if content is None:
+            return f"Файл {file_path} не найден."
+
+        # Get contributors
+        contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch)
+
+        result_text = f"📄 Файл: {file_path}\n\n"
+        if contributors:
+            result_text += "Авторы:\n"
+            for contrib in contributors[:5]:
+                result_text += f"  • {contrib['author']} ({contrib['date']}): {contrib['message'][:50]}\n"
+            result_text += "\n"
+
+        # Limit content to avoid context overflow
+        if len(content) > 5000:
+            content = content[:5000] + "\n\n... [файл обрезан, используй save_to_memory для сохранения важной информации]"
+
+        result_text += f"Содержимое:\n```\n{content}\n```"
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({
+                "error": "rate_limited",
+                "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
+            })
+        raise
+
+
+async def _execute_list_repo_files(
+    db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str
+) -> str:
+    """List repository files."""
+    git_service = GitProviderService(db)
+    try:
+        _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
+        if not tree:
+            return f"Файлы в {repo}/{path} не найдены."
+
+        result_text = f"Структура {repo}/{path or '(root)'}:\n\n"
+        for item in tree[:50]:  # Limit to 50 items
+            icon = "📁" if item.get("type") == "tree" else "📄"
+            result_text += f"{icon} {item.get('path', item.get('name', ''))}\n"
+
+        if len(tree) > 50:
+            result_text += f"\n... и ещё {len(tree) - 50} файлов"
+
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({
+                "error": "rate_limited",
+                "message": "Превышен лимит запросов к GitHub/GitLab API. Подождите 1-2 минуты и попробуйте снова."
+            })
+        raise
+
+
+async def _execute_create_task(
+    db: AsyncSession, workspace_id: str, args: dict
+) -> tuple[str, dict | None]:
+    """Prepare task for confirmation."""
+    user_id = args["assigned_to"]
+
+    # Get user info
+    profile = await db.execute(
+        select(Profile).where(Profile.user_id == user_id)
+    )
+    user = profile.scalars().first()
+
+    if not user:
+        return "Сотрудник с указанным ID не найден.", None
+
+    confirmation_id = str(uuid.uuid4())
+
+    preview = TaskPreview(
+        title=args["title"],
+        description=args["description"],
+        assigned_to=user_id,
+        assigned_to_name=user.full_name or user.username or "Unknown",
+        assigned_to_job_title=user.job_title,
+        priority=args.get("priority", 5),
+        deadline=args.get("deadline"),
+    )
+
+    # Store for confirmation
+    _pending_confirmations[confirmation_id] = {
+        "preview": preview.model_dump(),
+        "workspace_id": workspace_id,
+    }
+
+    return json.dumps({
+        "status": "awaiting_confirmation",
+        "confirmation_id": confirmation_id,
+        "message": "Задача подготовлена. Ожидаю подтверждения пользователя.",
+    }), {
+        "type": "task_confirmation",
+        "confirmation_id": confirmation_id,
+        "task_preview": preview.model_dump(),
+    }
+
+
+async def _execute_search_documentation(
+    db: AsyncSession, workspace_id: str, query: str, client: AIClient
+) -> str:
+    """Semantic search in documentation."""
+    workspace_uuid = uuid.UUID(workspace_id)
+
+    embedding = await client.embed_text(
+        action_key=ACTION_KEY,
+        workspace_id=workspace_uuid,
+        input_text=query,
+    )
+    embedding_literal = "[" + ", ".join(str(value) for value in embedding) + "]"
+
+    semantic_query = text(
+        """
+        SELECT
+            de.file_path,
+            de.content,
+            1 - (de.embedding <=> (:query_embedding_text)::vector) AS similarity
+        FROM documentation_embeddings de
+        WHERE 1 - (de.embedding <=> (:query_embedding_text)::vector) > :match_threshold
+          AND de.workspace_id = :workspace_id
+        ORDER BY de.embedding <=> (:query_embedding_text)::vector
+        LIMIT :match_count
+        """
+    )
+
+    result = await db.execute(
+        semantic_query,
+        {
+            "query_embedding_text": embedding_literal,
+            "match_threshold": 0,
+            "match_count": 10,
+            "workspace_id": workspace_uuid,
+        },
+    )
+    matches = result.mappings().all()
+
+    if not matches:
+        return "Документы по запросу не найдены."
+
+    docs_context = "\n---\n".join(
+        [
+            f"\nДокумент ({row['file_path']}):\n{row['content']}\n"
+            for row in matches
+        ]
+    )
+    return docs_context
+
+
+async def _execute_search_old_tasks(
+    db: AsyncSession, workspace_id: str, query: str, user_id: str | None
+) -> str:
+    """Search in completed tasks."""
+    stmt = (
+        select(Task)
+        .where(
+            Task.workspace_id == workspace_id,
+            Task.status == "completed",
+        )
+        .order_by(Task.completed_at.desc())
+        .limit(20)
+    )
+    if user_id:
+        stmt = stmt.where(Task.assigned_to == user_id)
+
+    result = await db.execute(stmt)
+    tasks = result.scalars().all()
+
+    if not tasks:
+        return "Завершённые задачи не найдены."
+
+    # Simple keyword matching (in production use vector search)
+    query_lower = query.lower()
+    matching_tasks = [
+        t for t in tasks
+        if query_lower in (t.title or "").lower() or query_lower in (t.description or "").lower()
+    ]
+
+    if not matching_tasks:
+        matching_tasks = tasks[:10]
+
+    result_text = f"Найдено задач: {len(matching_tasks)}\n\n"
+    for task in matching_tasks[:10]:
+        result_text += f"• {task.title}\n"
+        if task.description:
+            desc_preview = task.description[:150] + "..." if len(task.description) > 150 else task.description
+            result_text += f"  Описание: {desc_preview}\n"
+        if task.completed_at:
+            result_text += f"  Завершено: {task.completed_at.strftime('%Y-%m-%d')}\n"
+        result_text += "\n"
+
+    return result_text
+
+
+async def _execute_web_search(query: str) -> str:
+    """Web search using external API (placeholder - implement with Tavily/SerpAPI)."""
+    # In production, integrate with Tavily API or similar
+    return f"[Web search для '{query}' - требуется интеграция с Tavily API или OpenAI Responses API]"
+
+
+def _execute_save_to_memory(args: dict) -> tuple[str, dict]:
+    """Save information to memory."""
+    memory_item = MemoryItem(
+        category=args["category"],
+        key=args["key"],
+        summary=args["summary"][:200],  # Limit summary length
+        related_files=args.get("related_files"),
+        related_employees=args.get("related_employees"),
+    )
+    return (
+        f"Сохранено в память: [{memory_item.category}] {memory_item.key}",
+        {"type": "memory_saved", "item": memory_item.model_dump()},
+    )
+
+
+async def _execute_tool(
+    db: AsyncSession,
+    workspace_id: str,
+    client: AIClient,
+    tool_name: str,
+    tool_args: dict,
+) -> tuple[str, dict | None]:
+    """Execute a tool and return result + optional event."""
+    if tool_name == "list_employees":
+        return await _execute_list_employees(db, workspace_id), None
+
+    if tool_name == "get_employee_tasks":
+        result = await _execute_get_employee_tasks(
+            db,
+            workspace_id,
+            tool_args.get("user_id", ""),
+            tool_args.get("status", "all"),
+            tool_args.get("limit", 10),
+        )
+        return result, None
+
+    if tool_name == "search_code":
+        result = await _execute_search_code(
+            db,
+            workspace_id,
+            tool_args.get("query", ""),
+            tool_args.get("repo", ""),
+            tool_args.get("branch", "main"),
+        )
+        return result, None
+
+    if tool_name == "get_file_content":
+        result = await _execute_get_file_content(
+            db,
+            workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
+        )
+        return result, None
+
+    if tool_name == "list_repo_files":
+        result = await _execute_list_repo_files(
+            db,
+            workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("branch", "main"),
+            tool_args.get("path", ""),
+        )
+        return result, None
+
+    if tool_name == "create_task":
+        return await _execute_create_task(db, workspace_id, tool_args)
+
+    if tool_name == "search_documentation":
+        result = await _execute_search_documentation(
+            db, workspace_id, tool_args.get("query", ""), client
+        )
+        return result, None
+
+    if tool_name == "search_old_tasks":
+        result = await _execute_search_old_tasks(
+            db,
+            workspace_id,
+            tool_args.get("query", ""),
+            tool_args.get("user_id"),
+        )
+        return result, None
+
+    if tool_name == "web_search":
+        result = await _execute_web_search(tool_args.get("query", ""))
+        return result, None
+
+    if tool_name == "save_to_memory":
+        return _execute_save_to_memory(tool_args)
+
+    return f"Unknown tool: {tool_name}", None
+
+
+async def _stream_with_tools(
+    db: AsyncSession,
+    workspace_uuid: uuid.UUID,
+    client: AIClient,
+    initial_messages: list[dict],
+    memory: list[MemoryItem] | None,
+) -> AsyncGenerator[str, None]:
+    """Stream chat with tool calling support."""
+    model_name, provider, endpoint, headers = await client.get_provider_config(
+        ACTION_KEY, workspace_uuid
+    )
+
+    messages = initial_messages.copy()
+    workspace_id = str(workspace_uuid)
+
+    for iteration in range(MAX_TOOL_ITERATIONS):
+        payload = client.build_tools_payload(
+            model_name=model_name,
+            provider=provider,
+            messages=messages,
+            tools=ALL_TOOLS,
+            max_tokens=MAX_TOKENS,
+            stream=True,
+        )
+
+        if provider == "google":
+            # Google doesn't support streaming with tools well
+            payload.pop("stream", None)
+            timeout = httpx.Timeout(300.0)
+            async with httpx.AsyncClient(timeout=timeout) as http_client:
+                response = await http_client.post(endpoint, json=payload, headers=headers)
+                if response.status_code >= 400:
+                    error_text = response.text
+                    print(f"[CREATION-SPACE] Google API error {response.status_code}: {error_text}", flush=True)
+                    yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
+                    return
+                data = response.json()
+
+            candidates = data.get("candidates", [])
+            if not candidates:
+                yield f"data: {json.dumps({'type': 'error', 'content': 'No response'})}\n\n"
+                return
+
+            content = candidates[0].get("content", {})
+            parts = content.get("parts", [])
+
+            function_call = None
+            text_content = ""
+            for part in parts:
+                if "functionCall" in part:
+                    function_call = part["functionCall"]
+                    break
+                if "text" in part:
+                    text_content += part["text"]
+
+            if function_call:
+                tool_name = function_call.get("name")
+                tool_args = function_call.get("args", {})
+
+                yield f"data: {json.dumps({'type': 'tool_call', 'name': tool_name, 'query': tool_args.get('query', '')})}\n\n"
+
+                result, event = await _execute_tool(
+                    db, workspace_id, client, tool_name, tool_args
+                )
+
+                if event:
+                    yield f"data: {json.dumps(event)}\n\n"
+
+                yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': 'error' not in result.lower()})}\n\n"
+
+                tool_result_messages = client.build_tool_result_messages(
+                    provider, f"call_{iteration}", tool_name, tool_args, result
+                )
+                messages.extend(tool_result_messages)
+                continue
+            else:
+                for chunk in text_content.split(". "):
+                    if chunk.strip():
+                        yield f"data: {json.dumps({'type': 'content', 'content': chunk + '. '})}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+        else:
+            # OpenAI / DeepSeek / Anthropic streaming
+            timeout = httpx.Timeout(300.0)
+            async with httpx.AsyncClient(timeout=timeout) as http_client:
+                async with http_client.stream("POST", endpoint, json=payload, headers=headers) as response:
+                    if response.status_code >= 400:
+                        error_body = await response.aread()
+                        error_text = error_body.decode("utf-8", errors="replace")
+                        print(f"[CREATION-SPACE] API error {response.status_code}: {error_text}", flush=True)
+                        yield f"data: {json.dumps({'type': 'error', 'content': f'API error: {error_text[:500]}'})}\n\n"
+                        return
+
+                    tool_calls_in_progress: dict[int, dict] = {}
+                    text_content = ""
+                    finish_reason = None
+
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        json_str = line[6:].strip()
+                        if json_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(json_str)
+                        except json.JSONDecodeError:
+                            continue
+
+                        choices = chunk.get("choices", [])
+                        if not choices:
+                            continue
+
+                        delta = choices[0].get("delta", {})
+                        finish_reason = choices[0].get("finish_reason")
+
+                        if delta.get("content"):
+                            text = delta["content"]
+                            text_content += text
+                            yield f"data: {json.dumps({'type': 'content', 'content': text})}\n\n"
+
+                        if delta.get("tool_calls"):
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_in_progress:
+                                    tool_calls_in_progress[idx] = {
+                                        "id": tc.get("id", ""),
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                if tc.get("id"):
+                                    tool_calls_in_progress[idx]["id"] = tc["id"]
+                                if tc.get("function", {}).get("name"):
+                                    tool_calls_in_progress[idx]["name"] = tc["function"]["name"]
+                                    yield f"data: {json.dumps({'type': 'tool_call', 'name': tc['function']['name'], 'query': ''})}\n\n"
+                                if tc.get("function", {}).get("arguments"):
+                                    tool_calls_in_progress[idx]["arguments"] += tc["function"]["arguments"]
+
+                    # Process completed tool calls
+                    if finish_reason == "tool_calls" or tool_calls_in_progress:
+                        for idx, tc in tool_calls_in_progress.items():
+                            try:
+                                tool_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+                            except json.JSONDecodeError:
+                                tool_args = {}
+
+                            yield f"data: {json.dumps({'type': 'tool_call_update', 'name': tc['name'], 'query': tool_args.get('query', '')})}\n\n"
+
+                            result, event = await _execute_tool(
+                                db, workspace_id, client, tc["name"], tool_args
+                            )
+
+                            if event:
+                                yield f"data: {json.dumps(event)}\n\n"
+
+                            yield f"data: {json.dumps({'type': 'tool_result', 'name': tc['name'], 'success': 'error' not in result.lower()})}\n\n"
+
+                            tool_result_messages = client.build_tool_result_messages(
+                                provider, tc["id"], tc["name"], tool_args, result
+                            )
+                            messages.extend(tool_result_messages)
+
+                        if tool_calls_in_progress:
+                            continue
+
+                    if text_content or finish_reason == "stop":
+                        yield "data: [DONE]\n\n"
+                        return
+
+    yield f"data: {json.dumps({'type': 'content', 'content': 'Превышен лимит итераций.'})}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+@router.post("/creation-space-chat")
+async def creation_space_chat(
+    payload: CreationSpaceChatRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    if not payload.question.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Question is required",
+        )
+
+    user, workspace_id = await _resolve_workspace_id(db, request, payload.workspace_id)
+    try:
+        workspace_uuid = uuid.UUID(workspace_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid workspace ID",
+        ) from exc
+
+    client = AIClient(db)
+
+    messages = [
+        {"role": "system", "content": _build_system_prompt(payload.memory)},
+        *[
+            {"role": item.role, "content": item.content}
+            for item in (payload.chat_history or [])
+        ],
+        {"role": "user", "content": payload.question},
+    ]
+
+    return StreamingResponse(
+        _stream_with_tools(db, workspace_uuid, client, messages, payload.memory),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/creation-space-confirm-task")
+async def confirm_task_creation(
+    payload: ConfirmTaskRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Confirm and create a task after preview."""
+    user, workspace_id = await _resolve_workspace_id(db, request, payload.workspace_id)
+
+    confirmation = _pending_confirmations.get(payload.confirmation_id)
+    if not confirmation:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Confirmation expired or not found",
+        )
+
+    if confirmation["workspace_id"] != workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Workspace mismatch",
+        )
+
+    preview = confirmation["preview"]
+
+    # Create the task
+    task = await tasks_service.create_task(
+        db,
+        workspace_id=workspace_id,
+        assigned_by=user.id,
+        payload={
+            "title": preview["title"],
+            "description": preview["description"],
+            "assigned_to": preview["assigned_to"],
+            "priority": preview["priority"],
+            "deadline": preview.get("deadline"),
+        },
+    )
+
+    # Clean up confirmation
+    del _pending_confirmations[payload.confirmation_id]
+
+    # Send push notification
+    try:
+        await send_push_notification(
+            db,
+            user_id=preview["assigned_to"],
+            title="Новая задача",
+            body=preview["title"],
+            url=f"/tasks/{task.id}",
+        )
+    except Exception as e:
+        print(f"[CREATION-SPACE] Push notification error: {e}", flush=True)
+
+    return {"status": "created", "task_id": str(task.id)}

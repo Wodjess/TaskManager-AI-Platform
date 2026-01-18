@@ -1550,3 +1550,258 @@ class GitProviderService:
             sections.append("Changed Files (OnlyDiff):")
             sections.extend(diff_entries)
         return "\n".join(sections)
+
+    async def search_code(
+        self,
+        workspace_id: str,
+        repo: str,
+        query: str,
+        branch: str = "main",
+        per_page: int = 10,
+    ) -> list[dict[str, Any]]:
+        """
+        Search code in repository using GitHub/GitLab Search API.
+        Returns: [{"file_path", "snippet", "url", "author"}]
+        """
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                # GitHub code search
+                headers = {
+                    "Authorization": f"Bearer {provider.token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                }
+                search_url = f"{GITHUB_API_BASE}/search/code"
+                params = {
+                    "q": f"{query} repo:{repo}",
+                    "per_page": per_page,
+                }
+                response = await client.get(search_url, headers=headers, params=params)
+                if response.status_code == 403 or response.status_code == 429:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail="GitHub API rate limit exceeded",
+                    )
+                if response.status_code >= 400:
+                    return []
+                data = response.json()
+                items = data.get("items", [])
+
+                results = []
+                for item in items[:per_page]:
+                    file_path = item.get("path", "")
+                    # Get last commit author for this file
+                    author = ""
+                    try:
+                        commits_url = f"{GITHUB_API_BASE}/repos/{repo}/commits"
+                        commits_resp = await client.get(
+                            commits_url,
+                            headers=headers,
+                            params={"path": file_path, "per_page": 1},
+                        )
+                        if commits_resp.status_code == 200:
+                            commits = commits_resp.json()
+                            if commits:
+                                author = (
+                                    commits[0].get("commit", {})
+                                    .get("author", {})
+                                    .get("name", "")
+                                )
+                    except Exception:
+                        pass
+
+                    results.append({
+                        "file_path": file_path,
+                        "snippet": item.get("text_matches", [{}])[0].get("fragment", "")
+                        if item.get("text_matches")
+                        else "",
+                        "url": item.get("html_url", ""),
+                        "author": author,
+                    })
+                return results
+
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                base_url = provider.base_url or "https://gitlab.com"
+                headers = {"PRIVATE-TOKEN": provider.token}
+                search_url = f"{base_url}/api/v4/projects/{project['id']}/search"
+                params = {
+                    "scope": "blobs",
+                    "search": query,
+                    "per_page": per_page,
+                }
+                response = await client.get(search_url, headers=headers, params=params)
+                if response.status_code == 403 or response.status_code == 429:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail="GitLab API rate limit exceeded",
+                    )
+                if response.status_code >= 400:
+                    return []
+                items = response.json()
+
+                results = []
+                for item in items[:per_page]:
+                    file_path = item.get("path", "")
+                    # Get last commit author for this file
+                    author = ""
+                    try:
+                        commits_url = f"{base_url}/api/v4/projects/{project['id']}/repository/commits"
+                        commits_resp = await client.get(
+                            commits_url,
+                            headers=headers,
+                            params={"path": file_path, "per_page": 1},
+                        )
+                        if commits_resp.status_code == 200:
+                            commits = commits_resp.json()
+                            if commits:
+                                author = commits[0].get("author_name", "")
+                    except Exception:
+                        pass
+
+                    results.append({
+                        "file_path": file_path,
+                        "snippet": item.get("data", "")[:300],
+                        "url": f"{base_url}/{repo}/-/blob/{branch}/{file_path}",
+                        "author": author,
+                    })
+                return results
+
+        return []
+
+    async def get_file_contributors(
+        self,
+        workspace_id: str,
+        repo: str,
+        file_path: str,
+        branch: str,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """
+        Get contributors of a file through commits endpoint with path.
+        Returns: [{"author": "username", "date": "2024-01-15", "message": "..."}]
+        """
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                headers = {
+                    "Authorization": f"Bearer {provider.token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                }
+                url = f"{GITHUB_API_BASE}/repos/{repo}/commits"
+                params = {"path": file_path, "per_page": limit}
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    return []
+                commits = response.json()
+
+                return [
+                    {
+                        "author": commit.get("commit", {}).get("author", {}).get("name", ""),
+                        "date": commit.get("commit", {}).get("author", {}).get("date", "")[:10],
+                        "message": commit.get("commit", {}).get("message", "").split("\n")[0],
+                    }
+                    for commit in commits
+                ]
+
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                base_url = provider.base_url or "https://gitlab.com"
+                headers = {"PRIVATE-TOKEN": provider.token}
+                url = f"{base_url}/api/v4/projects/{project['id']}/repository/commits"
+                params = {"path": file_path, "per_page": limit}
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    return []
+                commits = response.json()
+
+                return [
+                    {
+                        "author": commit.get("author_name", ""),
+                        "date": (commit.get("authored_date") or "")[:10],
+                        "message": commit.get("message", "").split("\n")[0],
+                    }
+                    for commit in commits
+                ]
+
+        return []
+
+    async def get_repo_tree(
+        self,
+        workspace_id: str,
+        repo: str,
+        branch: str = "main",
+        path: str = "",
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """
+        Get repository file tree.
+        Returns: (provider, [{"path": "...", "type": "tree|blob", "name": "..."}])
+        """
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                headers = {
+                    "Authorization": f"Bearer {provider.token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                }
+                url = f"{GITHUB_API_BASE}/repos/{repo}/git/trees/{branch}"
+                params = {"recursive": "1"} if not path else {}
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    return provider.provider, []
+                data = response.json()
+                tree = data.get("tree", [])
+
+                if path:
+                    tree = [t for t in tree if t.get("path", "").startswith(path)]
+
+                return provider.provider, [
+                    {
+                        "path": item.get("path", ""),
+                        "type": item.get("type", ""),
+                        "name": item.get("path", "").split("/")[-1],
+                    }
+                    for item in tree
+                ]
+
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                base_url = provider.base_url or "https://gitlab.com"
+                headers = {"PRIVATE-TOKEN": provider.token}
+                url = f"{base_url}/api/v4/projects/{project['id']}/repository/tree"
+                params = {"ref": branch, "recursive": True, "per_page": 100}
+                if path:
+                    params["path"] = path
+                response = await client.get(url, headers=headers, params=params)
+                if response.status_code >= 400:
+                    return provider.provider, []
+                items = response.json()
+
+                return provider.provider, [
+                    {
+                        "path": item.get("path", ""),
+                        "type": item.get("type", ""),
+                        "name": item.get("name", ""),
+                    }
+                    for item in items
+                ]
+
+        return provider.provider, []

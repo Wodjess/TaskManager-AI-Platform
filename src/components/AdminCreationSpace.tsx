@@ -1,0 +1,416 @@
+import { useState, useRef, useEffect } from 'react';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, Brain } from 'lucide-react';
+import MarkdownRenderer from '@/components/MarkdownRenderer';
+import { api } from '@/integrations/api/client';
+
+interface ToolCall {
+  name: string;
+  query: string;
+  status: 'executing' | 'success' | 'error';
+}
+
+interface MemoryItem {
+  category: string;
+  key: string;
+  summary: string;
+  related_files?: string[];
+  related_employees?: string[];
+}
+
+interface TaskPreview {
+  title: string;
+  description: string;
+  assigned_to: string;
+  assigned_to_name: string;
+  assigned_to_job_title: string | null;
+  priority: number;
+  deadline: string | null;
+}
+
+interface TaskConfirmation {
+  confirmation_id: string;
+  preview: TaskPreview;
+  status: 'pending' | 'confirmed' | 'cancelled';
+}
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  toolCalls?: ToolCall[];
+  taskConfirmation?: TaskConfirmation;
+}
+
+const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
+  const getToolLabel = (name: string) => {
+    const labels: Record<string, string> = {
+      list_employees: 'Список сотрудников',
+      get_employee_tasks: 'Задачи сотрудника',
+      search_code: 'Поиск по коду',
+      get_file_content: 'Содержимое файла',
+      list_repo_files: 'Структура репозитория',
+      create_task: 'Создание задачи',
+      search_documentation: 'Поиск документации',
+      search_old_tasks: 'Поиск задач',
+      web_search: 'Поиск в интернете',
+      save_to_memory: 'Сохранение в память',
+    };
+    return labels[name] || name;
+  };
+
+  return (
+    <div className="flex items-center gap-2 text-sm bg-muted/50 rounded-lg px-3 py-2 mb-2 border border-border/50">
+      {toolCall.status === 'executing' ? (
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+      ) : toolCall.status === 'success' ? (
+        <CheckCircle2 className="h-4 w-4 text-green-500" />
+      ) : (
+        <XCircle className="h-4 w-4 text-orange-500" />
+      )}
+      <Search className="h-3.5 w-3.5 text-muted-foreground" />
+      <span className="text-muted-foreground">{getToolLabel(toolCall.name)}:</span>
+      <span className="font-medium text-foreground truncate max-w-[300px]">
+        {toolCall.query || 'Выполнение...'}
+      </span>
+    </div>
+  );
+};
+
+const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (toolCalls.length === 0) return null;
+  const visibleCalls = expanded ? toolCalls : toolCalls.slice(0, 2);
+  const hasMore = toolCalls.length > 2;
+
+  return (
+    <div className="mb-2 mr-12">
+      {visibleCalls.map((tc, idx) => (
+        <ToolCallIndicator key={idx} toolCall={tc} />
+      ))}
+      {hasMore && (
+        <button
+          onClick={() => setExpanded(!expanded)}
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1"
+        >
+          {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          <span>{expanded ? 'Свернуть' : `Ещё ${toolCalls.length - 2}`}</span>
+        </button>
+      )}
+    </div>
+  );
+};
+
+const MemoryIndicator = ({ memory }: { memory: MemoryItem[] }) => {
+  if (memory.length === 0) return null;
+  return (
+    <div className="flex items-center gap-2 text-xs text-muted-foreground mb-4">
+      <Brain className="h-4 w-4" />
+      <span>В памяти: {memory.length} заметок</span>
+    </div>
+  );
+};
+
+interface TaskConfirmationCardProps {
+  confirmation: TaskConfirmation;
+  onConfirm: () => void;
+  onEdit: () => void;
+  isLoading: boolean;
+}
+
+const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, isLoading }: TaskConfirmationCardProps) => (
+  <Card className="border-2 border-primary bg-primary/5 my-4">
+    <CardHeader className="pb-2">
+      <div className="flex items-center gap-2">
+        <CheckCircle2 className="h-5 w-5 text-primary" />
+        <CardTitle className="text-lg">Создать задачу?</CardTitle>
+      </div>
+    </CardHeader>
+    <CardContent className="space-y-3">
+      <div>
+        <Label className="text-muted-foreground text-xs">Название</Label>
+        <p className="font-medium">{confirmation.preview.title}</p>
+      </div>
+      <div className="flex gap-4">
+        <div>
+          <Label className="text-muted-foreground text-xs">Исполнитель</Label>
+          <p>{confirmation.preview.assigned_to_name}</p>
+          {confirmation.preview.assigned_to_job_title && (
+            <Badge variant="outline" className="mt-1">{confirmation.preview.assigned_to_job_title}</Badge>
+          )}
+        </div>
+        <div>
+          <Label className="text-muted-foreground text-xs">Приоритет</Label>
+          <p>{confirmation.preview.priority}/10</p>
+        </div>
+        {confirmation.preview.deadline && (
+          <div>
+            <Label className="text-muted-foreground text-xs">Дедлайн</Label>
+            <p>{new Date(confirmation.preview.deadline).toLocaleDateString('ru-RU')}</p>
+          </div>
+        )}
+      </div>
+      <div>
+        <Label className="text-muted-foreground text-xs">Описание</Label>
+        <div className="mt-1 p-3 rounded-md bg-muted/50 max-h-48 overflow-y-auto">
+          <MarkdownRenderer content={confirmation.preview.description} />
+        </div>
+      </div>
+    </CardContent>
+    <CardFooter className="gap-2 pt-2">
+      <Button onClick={onConfirm} disabled={isLoading || confirmation.status !== 'pending'}>
+        {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
+        Создать задачу
+      </Button>
+      <Button variant="outline" onClick={onEdit} disabled={isLoading || confirmation.status !== 'pending'}>
+        <Pencil className="h-4 w-4 mr-2" />
+        Изменить
+      </Button>
+    </CardFooter>
+  </Card>
+);
+
+const AdminCreationSpace = () => {
+  const { toast } = useToast();
+  const { currentWorkspaceId } = useWorkspace();
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [currentToolCalls, setCurrentToolCalls] = useState<ToolCall[]>([]);
+  const [memory, setMemory] = useState<MemoryItem[]>([]);
+  const [confirmingTaskId, setConfirmingTaskId] = useState<string | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages, currentToolCalls]);
+
+  const handleConfirmTask = async (confirmationId: string) => {
+    setConfirmingTaskId(confirmationId);
+    try {
+      const token = localStorage.getItem('access_token');
+      await api.post('/edge/creation-space-confirm-task', {
+        confirmation_id: confirmationId,
+        workspace_id: currentWorkspaceId,
+      });
+      toast({ title: 'Задача создана', description: 'Задача успешно добавлена' });
+      setChatMessages(prev => prev.map(msg => {
+        if (msg.taskConfirmation?.confirmation_id === confirmationId) {
+          return { ...msg, taskConfirmation: { ...msg.taskConfirmation, status: 'confirmed' as const } };
+        }
+        return msg;
+      }));
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Ошибка', description: 'Не удалось создать задачу' });
+    } finally {
+      setConfirmingTaskId(null);
+    }
+  };
+
+  const handleEditTask = (confirmationId: string) => {
+    setChatInput('Измени задачу: ');
+  };
+
+  const handleChatSend = async () => {
+    if (!chatInput.trim() || chatLoading) return;
+
+    const userMessage: ChatMessage = { role: 'user', content: chatInput };
+    setChatMessages(prev => [...prev, userMessage]);
+    setChatInput('');
+    setChatLoading(true);
+    setCurrentToolCalls([]);
+
+    try {
+      const token = localStorage.getItem('access_token');
+      const baseUrl = import.meta.env.VITE_API_URL || '';
+
+      const response = await fetch(`${baseUrl}/edge/creation-space-chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({
+          question: chatInput,
+          chatHistory: chatMessages.map(m => ({ role: m.role, content: m.content })),
+          workspace_id: currentWorkspaceId,
+          memory: memory,
+        }),
+      });
+
+      if (!response.ok) throw new Error('Failed to send message');
+
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('No response body');
+
+      const decoder = new TextDecoder();
+      let assistantContent = '';
+      const toolCalls: ToolCall[] = [];
+      let taskConfirmation: TaskConfirmation | undefined;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        const chunk = decoder.decode(value, { stream: true });
+        const lines = chunk.split('\n');
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const jsonStr = line.slice(6).trim();
+          if (jsonStr === '[DONE]') continue;
+
+          try {
+            const event = JSON.parse(jsonStr);
+
+            if (event.type === 'tool_call') {
+              toolCalls.push({ name: event.name, query: event.query || '', status: 'executing' });
+              setCurrentToolCalls([...toolCalls]);
+            } else if (event.type === 'tool_call_update') {
+              const last = toolCalls[toolCalls.length - 1];
+              if (last) last.query = event.query;
+              setCurrentToolCalls([...toolCalls]);
+            } else if (event.type === 'tool_result') {
+              const last = toolCalls[toolCalls.length - 1];
+              if (last) last.status = event.success ? 'success' : 'error';
+              setCurrentToolCalls([...toolCalls]);
+            } else if (event.type === 'task_confirmation') {
+              taskConfirmation = {
+                confirmation_id: event.confirmation_id,
+                preview: event.task_preview,
+                status: 'pending',
+              };
+            } else if (event.type === 'memory_saved') {
+              setMemory(prev => [...prev, event.item]);
+            } else if (event.type === 'content') {
+              assistantContent += event.content;
+              setChatMessages(prev => {
+                const lastMsg = prev[prev.length - 1];
+                if (lastMsg?.role === 'assistant') {
+                  return prev.map((m, i) => i === prev.length - 1 
+                    ? { ...m, content: assistantContent, toolCalls: [...toolCalls], taskConfirmation } 
+                    : m);
+                }
+                return [...prev, { role: 'assistant', content: assistantContent, toolCalls: [...toolCalls], taskConfirmation }];
+              });
+            } else if (event.type === 'error') {
+              throw new Error(event.content || 'Unknown error');
+            }
+          } catch (e) {
+            if (jsonStr !== '') console.debug('Parse error:', jsonStr, e);
+          }
+        }
+      }
+
+      if (assistantContent || taskConfirmation) {
+        setChatMessages(prev => {
+          const lastMsg = prev[prev.length - 1];
+          if (lastMsg?.role === 'assistant') {
+            return prev.map((m, i) => i === prev.length - 1 
+              ? { ...m, content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmation }
+              : m);
+          }
+          return [...prev, { role: 'assistant', content: assistantContent, toolCalls: toolCalls.length > 0 ? [...toolCalls] : undefined, taskConfirmation }];
+        });
+      }
+      setCurrentToolCalls([]);
+    } catch (error) {
+      console.error('Chat error:', error);
+      toast({ variant: 'destructive', title: 'Ошибка', description: 'Не удалось отправить сообщение' });
+      setChatMessages(prev => prev.slice(0, -1));
+      setCurrentToolCalls([]);
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleClearChat = () => {
+    setChatMessages([]);
+    setCurrentToolCalls([]);
+    setMemory([]);
+    toast({ title: 'История очищена', description: 'Чат начат заново' });
+  };
+
+  return (
+    <Card className="h-[80vh] flex flex-col max-w-4xl mx-auto">
+      <CardHeader>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-5 w-5 text-primary" />
+            <CardTitle>Creation Space</CardTitle>
+          </div>
+          <div className="flex items-center gap-2">
+            <MemoryIndicator memory={memory} />
+            {chatMessages.length > 0 && (
+              <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="flex-1 flex flex-col min-h-0">
+        <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
+          {chatMessages.length === 0 && currentToolCalls.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full text-center py-12">
+              <Sparkles className="w-12 h-12 text-muted-foreground mb-4" />
+              <p className="text-muted-foreground mb-2">Опишите, что нужно сделать</p>
+              <p className="text-sm text-muted-foreground">AI поможет создать и распределить задачи</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {chatMessages.map((msg, idx) => (
+                <div key={idx}>
+                  {msg.role === 'user' && (
+                    <div className="p-4 rounded-lg bg-primary text-primary-foreground ml-12">
+                      <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                    </div>
+                  )}
+                  {msg.role === 'assistant' && msg.toolCalls && <ToolCallsList toolCalls={msg.toolCalls} />}
+                  {msg.role === 'assistant' && msg.taskConfirmation && (
+                    <TaskConfirmationCard
+                      confirmation={msg.taskConfirmation}
+                      onConfirm={() => handleConfirmTask(msg.taskConfirmation!.confirmation_id)}
+                      onEdit={() => handleEditTask(msg.taskConfirmation!.confirmation_id)}
+                      isLoading={confirmingTaskId === msg.taskConfirmation.confirmation_id}
+                    />
+                  )}
+                  {msg.role === 'assistant' && (
+                    <div className="p-4 rounded-lg bg-card border mr-12">
+                      <MarkdownRenderer content={msg.content} isStreaming={idx === chatMessages.length - 1 && chatLoading} />
+                    </div>
+                  )}
+                </div>
+              ))}
+              {chatLoading && currentToolCalls.length > 0 && <ToolCallsList toolCalls={currentToolCalls} />}
+              {chatLoading && currentToolCalls.length === 0 && chatMessages[chatMessages.length - 1]?.role === 'user' && (
+                <div className="flex items-center gap-2 text-muted-foreground p-4">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <span className="text-sm">Анализирую запрос...</span>
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <Input
+            value={chatInput}
+            onChange={e => setChatInput(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
+            placeholder="Опишите задачу..."
+            disabled={chatLoading}
+            className="flex-1"
+          />
+          <Button onClick={handleChatSend} disabled={chatLoading || !chatInput.trim()}>
+            {chatLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+};
+
+export default AdminCreationSpace;
