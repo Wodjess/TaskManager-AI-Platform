@@ -283,6 +283,54 @@ export const ModelsTab = () => {
       setIsCreatingDefaults(false);
     }
   };
+
+  const syncMissingActions = async () => {
+    if (!currentWorkspaceId) return;
+    const existingKeys = new Set(models.map(m => m.action_key));
+    const missingActions = DEFAULT_ACTIONS.filter(a => !existingKeys.has(a.action_key));
+    
+    if (missingActions.length === 0) {
+      toast({
+        title: "Всё актуально",
+        description: "Все действия уже добавлены"
+      });
+      return;
+    }
+
+    setIsCreatingDefaults(true);
+    try {
+      const settingsToCreate = missingActions.map(action => ({
+        workspace_id: currentWorkspaceId,
+        action_key: action.action_key,
+        action_name: action.action_name,
+        model_name: action.default_model,
+        api_provider: action.default_provider,
+        api_endpoint: getApiEndpointForProvider(action.default_provider)
+      }));
+      await api.post("/ai-model-settings/bulk", {
+        items: settingsToCreate
+      });
+      toast({
+        title: "Успешно",
+        description: `Добавлено ${missingActions.length} действий: ${missingActions.map(a => a.action_name).join(", ")}`
+      });
+      fetchModels();
+    } catch (error) {
+      console.error("Error syncing missing actions:", error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось добавить недостающие действия"
+      });
+    } finally {
+      setIsCreatingDefaults(false);
+    }
+  };
+
+  const getMissingActionsCount = () => {
+    const existingKeys = new Set(models.map(m => m.action_key));
+    return DEFAULT_ACTIONS.filter(a => !existingKeys.has(a.action_key)).length;
+  };
   const handleProviderChange = (actionKey: string, value: string) => {
     const currentModel = editedModels[actionKey]?.model_name || models.find(m => m.action_key === actionKey)?.model_name;
     const isCodexModel = CODEX_MODELS.includes(currentModel || "");
@@ -469,11 +517,30 @@ export const ModelsTab = () => {
       {/* Model Settings Table */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Cpu className="h-5 w-5" />
-            Настройки моделей
-          </CardTitle>
-          <CardDescription>Управление моделями для различных действий в системе</CardDescription>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Cpu className="h-5 w-5" />
+                Настройки моделей
+              </CardTitle>
+              <CardDescription>Управление моделями для различных действий в системе</CardDescription>
+            </div>
+            {models.length > 0 && getMissingActionsCount() > 0 && (
+              <Button 
+                variant="outline" 
+                size="sm" 
+                onClick={syncMissingActions}
+                disabled={isCreatingDefaults}
+              >
+                {isCreatingDefaults ? (
+                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <Cpu className="h-4 w-4 mr-2" />
+                )}
+                Добавить недостающие ({getMissingActionsCount()})
+              </Button>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
           {models.length === 0 ? <div className="flex flex-col items-center justify-center py-12 text-center">
