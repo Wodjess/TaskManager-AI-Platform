@@ -547,21 +547,22 @@ const TaskSubmissionWizard = ({
             {/* Step 0: Method Selection */}
             <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
-              <h2 className="text-2xl font-bold text-center mb-2">Сдача задачи</h2>
-              <p className="text-muted-foreground text-center mb-8">{taskTitle}</p>
+              <p className="text-muted-foreground text-center mb-4">{taskTitle}</p>
               
-              <div className="flex-1 flex items-center justify-center">
-                <div className="grid grid-cols-2 gap-6 max-w-2xl w-full">
+              <div className="flex-1 flex flex-col items-center justify-center">
+                <h2 className="text-3xl font-bold text-center mb-10">Как вы хотите сдать задачу?</h2>
+                
+                <div className="grid grid-cols-2 gap-8 max-w-3xl w-full">
                   <button
                     onClick={handleSelectAI}
-                    className="p-8 border-2 rounded-xl hover:border-primary transition-all group text-left"
+                    className="p-12 border-2 rounded-2xl hover:border-primary hover:shadow-lg transition-all group text-left min-h-[280px]"
                   >
-                    <div className="flex flex-col items-center gap-4">
-                      <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
-                        <Bot className="w-8 h-8 text-primary" />
+                    <div className="flex flex-col items-center gap-6">
+                      <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
+                        <Bot className="w-12 h-12 text-primary" />
                       </div>
-                      <h3 className="text-xl font-semibold text-center">Пусть AI найдёт</h3>
-                      <p className="text-muted-foreground text-center text-sm">
+                      <h3 className="text-2xl font-semibold text-center">Пусть AI найдёт</h3>
+                      <p className="text-muted-foreground text-center">
                         AI агент сам найдёт файлы, которые вы сделали, и проверит их
                       </p>
                     </div>
@@ -569,14 +570,14 @@ const TaskSubmissionWizard = ({
                   
                   <button
                     onClick={handleSelectManual}
-                    className="p-8 border-2 rounded-xl hover:border-primary transition-all group text-left"
+                    className="p-12 border-2 rounded-2xl hover:border-primary hover:shadow-lg transition-all group text-left min-h-[280px]"
                   >
-                    <div className="flex flex-col items-center gap-4">
-                      <div className="w-16 h-16 rounded-full bg-secondary/50 flex items-center justify-center group-hover:bg-secondary transition-colors">
-                        <Search className="w-8 h-8" />
+                    <div className="flex flex-col items-center gap-6">
+                      <div className="w-24 h-24 rounded-full bg-secondary/50 flex items-center justify-center group-hover:bg-secondary transition-colors">
+                        <Search className="w-12 h-12" />
                       </div>
-                      <h3 className="text-xl font-semibold text-center">Найду сам</h3>
-                      <p className="text-muted-foreground text-center text-sm">
+                      <h3 className="text-2xl font-semibold text-center">Найду сам</h3>
+                      <p className="text-muted-foreground text-center">
                         Выберу репозиторий, ветку и коммит для проверки
                       </p>
                     </div>
