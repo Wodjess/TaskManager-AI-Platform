@@ -756,22 +756,30 @@ async def _run_file_finder_job(
             job.updated_at = now
             await db.commit()
 
-            # If passed, update the task
-            if job.result and job.result.get("passed"):
+            # Update task.last_ai_verification_at for cooldown (regardless of result)
+            if job.task_id:
                 task = await db.get(Task, job.task_id)
                 if task:
-                    task.code_review_passed = True
-                    task.status = "completed"
-                    task.completed_at = now
-                    task.updated_at = now
-                    task.ai_reasoning_summary = {
-                        "type": "file_finder",
-                        "files_found": job.result.get("files_found", []),
-                        "reasoning": job.result.get("reasoning", ""),
-                        "confidence": job.result.get("confidence", 0),
-                    }
+                    task.last_ai_verification_at = now
+                    if user_id:
+                        task.last_ai_verification_by = user_id
+                    
+                    # If passed, also update task status
+                    if job.result and job.result.get("passed"):
+                        task.code_review_passed = True
+                        task.status = "completed"
+                        task.completed_at = now
+                        task.updated_at = now
+                        task.ai_reasoning_summary = {
+                            "type": "file_finder",
+                            "files_found": job.result.get("files_found", []),
+                            "reasoning": job.result.get("reasoning", ""),
+                            "confidence": job.result.get("confidence", 0),
+                        }
+                        print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
+                    
                     await db.commit()
-                    print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
+                    print(f"[FILE-FINDER] Updated last_ai_verification_at for task {job.task_id}", flush=True)
 
         except Exception as exc:
             import traceback
