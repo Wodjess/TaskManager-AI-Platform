@@ -335,7 +335,7 @@ const CommitSelector = ({
 
   // File Finder functionality
   const pollFileFinderStatus = async (jobId: string) => {
-    const maxAttempts = 300; // 5 minutes
+    const maxAttempts = 1500; // 25 minutes
     let attempts = 0;
     const workspaceId = parseAccessToken()?.workspace_id;
     if (!workspaceId) {

@@ -291,7 +291,7 @@ const TaskSubmissionWizard = ({
   };
 
   const pollFileFinderStatus = async (jobId: string) => {
-    const maxAttempts = 300;
+    const maxAttempts = 1500; // 25 minutes
     let attempts = 0;
     const workspaceId = parseAccessToken()?.workspace_id;
 
