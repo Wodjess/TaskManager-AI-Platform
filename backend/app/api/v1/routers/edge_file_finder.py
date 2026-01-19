@@ -893,7 +893,7 @@ async def start_file_finder(
     await db.commit()
     await db.refresh(job)
 
-    background_tasks.add_task(_run_file_finder_job, job.id, workspace_id, user.user_id if user else None)
+    background_tasks.add_task(_run_file_finder_job, job.id, workspace_id, user.id if user else None)
 
     return EdgeStartFileFinderResponse(
         job_id=str(job.id),
