@@ -376,6 +376,36 @@ async def start_verification(
                 detail="Task does not belong to workspace",
             )
 
+    # Check for active verification jobs for this task
+    if task_uuid:
+        active_job_result = await db.execute(
+            select(VerificationJob).where(
+                VerificationJob.task_id == task_uuid,
+                VerificationJob.status == "pending"
+            )
+        )
+        active_job = active_job_result.scalars().first()
+        if active_job:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="A verification job is already running for this task"
+            )
+
+        # Check cooldown (20 minutes)
+        COOLDOWN_MINUTES = 20
+        if task and task.last_ai_verification_at:
+            last_verification = task.last_ai_verification_at
+            if last_verification.tzinfo is None:
+                last_verification = last_verification.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            diff_minutes = (now - last_verification).total_seconds() / 60
+            if diff_minutes < COOLDOWN_MINUTES:
+                remaining = int(COOLDOWN_MINUTES - diff_minutes)
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Please wait {remaining} minutes before starting another verification"
+                )
+
     job = VerificationJob(
         task_id=task_uuid,
         repo=payload.repo,

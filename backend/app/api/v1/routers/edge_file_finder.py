@@ -858,6 +858,35 @@ async def start_file_finder(
             detail="Task does not belong to workspace",
         )
 
+    # Check for active file finder jobs for this task
+    active_job_result = await db.execute(
+        select(FileFinderJob).where(
+            FileFinderJob.task_id == task_uuid,
+            FileFinderJob.status == "pending"
+        )
+    )
+    active_job = active_job_result.scalars().first()
+    if active_job:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="A file finder job is already running for this task"
+        )
+
+    # Check cooldown (20 minutes)
+    COOLDOWN_MINUTES = 20
+    if task.last_ai_verification_at:
+        last_verification = task.last_ai_verification_at
+        if last_verification.tzinfo is None:
+            last_verification = last_verification.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        diff_minutes = (now - last_verification).total_seconds() / 60
+        if diff_minutes < COOLDOWN_MINUTES:
+            remaining = int(COOLDOWN_MINUTES - diff_minutes)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {remaining} minutes before starting another verification"
+            )
+
     # Get assignee git username
     if not task.assigned_to:
         raise HTTPException(
