@@ -6,7 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { api, parseAccessToken } from '@/integrations/api/client';
-import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, ExternalLink, GitBranch, Search } from 'lucide-react';
 import { format } from 'date-fns';
 
 interface Commit {
@@ -55,6 +55,9 @@ const CommitSelector = ({
   const [isVerifying, setIsVerifying] = useState(false);
   const [verificationResult, setVerificationResult] = useState<any>(null);
   const [showVerificationDialog, setShowVerificationDialog] = useState(false);
+  const [isFindingFiles, setIsFindingFiles] = useState(false);
+  const [fileFinderResult, setFileFinderResult] = useState<any>(null);
+  const [showFileFinderDialog, setShowFileFinderDialog] = useState(false);
   const { toast } = useToast();
 
   // Load repos and force refresh commits when dialog opens
@@ -330,6 +333,135 @@ const CommitSelector = ({
     }
   };
 
+  // File Finder functionality
+  const pollFileFinderStatus = async (jobId: string) => {
+    const maxAttempts = 300; // 5 minutes
+    let attempts = 0;
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось определить workspace",
+      });
+      setIsFindingFiles(false);
+      return;
+    }
+
+    const poll = async (): Promise<void> => {
+      try {
+        const data = await api.post<any>('/edge/check-file-finder', { jobId });
+
+        console.log('File finder status:', data.status);
+
+        if (data.status === 'completed') {
+          setFileFinderResult(data.result);
+          setIsFindingFiles(false);
+
+          if (data.result?.confidence >= 75 && data.result?.filesFound?.length > 0) {
+            toast({
+              title: "✅ Файлы найдены!",
+              description: "AI агент нашёл код, соответствующий ТЗ. Задача завершена."
+            });
+
+            setTimeout(() => {
+              onSuccess();
+              onOpenChange(false);
+              setShowFileFinderDialog(false);
+            }, 2000);
+          } else {
+            toast({
+              variant: "destructive",
+              title: "Файлы не найдены",
+              description: data.errorMessage || "AI агент не смог найти соответствующий код"
+            });
+          }
+          return;
+        }
+
+        if (data.status === 'failed') {
+          setIsFindingFiles(false);
+          setFileFinderResult(null);
+          
+          // Check for rate limit error
+          if (data.errorMessage?.includes('rate limit')) {
+            toast({
+              variant: "destructive",
+              title: "Rate Limit",
+              description: "Мы превысили rate limit, попробуй обычным способом"
+            });
+          } else {
+            toast({
+              variant: "destructive",
+              title: "Ошибка поиска",
+              description: data.errorMessage || "Не удалось выполнить поиск файлов"
+            });
+          }
+          return;
+        }
+
+        attempts++;
+        if (attempts >= maxAttempts) {
+          setIsFindingFiles(false);
+          toast({
+            variant: "destructive",
+            title: "Таймаут",
+            description: "Поиск файлов занял слишком много времени"
+          });
+          return;
+        }
+
+        setTimeout(poll, 1000);
+      } catch (error) {
+        console.error('File finder polling error:', error);
+        setIsFindingFiles(false);
+        toast({
+          variant: "destructive",
+          title: "Ошибка",
+          description: error instanceof Error ? error.message : "Не удалось получить результат"
+        });
+      }
+    };
+
+    poll();
+  };
+
+  const startFileFinder = async () => {
+    setShowFileFinderDialog(true);
+    setIsFindingFiles(true);
+    setFileFinderResult(null);
+
+    try {
+      console.log('Starting file finder...');
+      const data = await api.post<{ jobId?: string; error?: string }>('/edge/start-file-finder', {
+        taskId,
+        taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
+      });
+
+      if (data.error) {
+        throw new Error(data.error);
+      }
+
+      console.log('File finder job started:', data.jobId);
+      toast({
+        title: "Поиск запущен",
+        description: "AI агент ищет файлы..."
+      });
+
+      if (data.jobId) {
+        pollFileFinderStatus(data.jobId);
+      }
+    } catch (error) {
+      console.error('Error starting file finder:', error);
+      setIsFindingFiles(false);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error instanceof Error ? error.message : "Не удалось запустить поиск"
+      });
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col p-6">
@@ -443,8 +575,25 @@ const CommitSelector = ({
             Отмена
           </Button>
           <Button
+            variant="secondary"
+            onClick={startFileFinder}
+            disabled={isVerifying || isFindingFiles}
+          >
+            {isFindingFiles ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Поиск...
+              </>
+            ) : (
+              <>
+                <Search className="mr-2 h-4 w-4" />
+                Найти файлы
+              </>
+            )}
+          </Button>
+          <Button
             onClick={verifyCommit}
-            disabled={!selectedCommit || isVerifying}
+            disabled={!selectedCommit || isVerifying || isFindingFiles}
           >
             {isVerifying ? (
               <>
@@ -513,6 +662,70 @@ const CommitSelector = ({
 
           <DialogFooter>
             <Button onClick={() => setShowVerificationDialog(false)}>
+              Закрыть
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* File Finder Dialog */}
+      <Dialog open={showFileFinderDialog} onOpenChange={setShowFileFinderDialog}>
+        <DialogContent className="w-[80vw] max-w-none">
+          <DialogHeader>
+            <DialogTitle>
+              {isFindingFiles ? 'AI ищет файлы...' : fileFinderResult?.confidence >= 75 ? 'Файлы найдены!' : 'Файлы не найдены'}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="py-6">
+            {isFindingFiles ? (
+              <div className="flex flex-col items-center justify-center gap-4">
+                <Loader2 className="h-12 w-12 animate-spin text-primary" />
+                <p className="text-muted-foreground text-center">
+                  AI агент автономно ищет файлы, соответствующие ТЗ...
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Можете закрыть окно — поиск продолжится в фоне
+                </p>
+              </div>
+            ) : fileFinderResult && (
+              <div className={`p-6 border rounded-lg ${
+                fileFinderResult.confidence >= 75 ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
+              }`}>
+                <div className="flex items-start gap-4">
+                  {fileFinderResult.confidence >= 75 ? (
+                    <CheckCircle2 className="h-8 w-8 text-green-500 shrink-0 mt-1" />
+                  ) : (
+                    <XCircle className="h-8 w-8 text-red-500 shrink-0 mt-1" />
+                  )}
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-3">
+                      <h4 className="font-semibold text-lg">
+                        {fileFinderResult.confidence >= 75 ? 'Код соответствует ТЗ' : 'Не удалось найти файлы'}
+                      </h4>
+                      <span className="text-sm text-muted-foreground">
+                        Уверенность: {fileFinderResult.confidence}%
+                      </span>
+                    </div>
+                    <p className="text-sm mb-4">{fileFinderResult.reasoning}</p>
+                    {fileFinderResult.filesFound?.length > 0 && (
+                      <div>
+                        <h5 className="font-medium mb-2">Найденные файлы:</h5>
+                        <ul className="list-disc list-inside text-sm space-y-1">
+                          {fileFinderResult.filesFound.map((file: string, i: number) => (
+                            <li key={i} className="font-mono text-xs">{file}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button onClick={() => setShowFileFinderDialog(false)}>
               Закрыть
             </Button>
           </DialogFooter>

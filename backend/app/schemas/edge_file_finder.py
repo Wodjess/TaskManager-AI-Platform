@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class EdgeStartFileFinderRequest(BaseModel):
+    task_id: str = Field(..., alias="taskId")
+    task_description: str = Field(..., alias="taskDescription")
+    workspace_id: str | None = Field(None, alias="workspaceId")
+
+    class Config:
+        populate_by_name = True
+
+
+class EdgeStartFileFinderResponse(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+    status: str
+    message: str
+
+    class Config:
+        populate_by_name = True
+
+
+class EdgeCheckFileFinderRequest(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+
+    class Config:
+        populate_by_name = True
+
+
+class FileFinderResult(BaseModel):
+    files_found: list[str] = Field(default_factory=list, alias="filesFound")
+    reasoning: str
+    confidence: int
+
+    class Config:
+        populate_by_name = True
+
+
+class EdgeCheckFileFinderResponse(BaseModel):
+    status: str
+    result: FileFinderResult | None = None
+    error_message: str | None = Field(None, alias="errorMessage")
+
+    class Config:
+        populate_by_name = True
