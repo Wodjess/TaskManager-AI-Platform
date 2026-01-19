@@ -494,6 +494,7 @@ async def _execute_tool(
 async def _run_file_finder_job(
     job_id: uuid.UUID,
     workspace_id: str,
+    user_id: uuid.UUID | None = None,
 ) -> None:
     """Background job to run the file finder agent."""
     async with SessionLocal() as db:
@@ -892,7 +893,7 @@ async def start_file_finder(
     await db.commit()
     await db.refresh(job)
 
-    background_tasks.add_task(_run_file_finder_job, job.id, workspace_id)
+    background_tasks.add_task(_run_file_finder_job, job.id, workspace_id, user.user_id if user else None)
 
     return EdgeStartFileFinderResponse(
         job_id=str(job.id),
