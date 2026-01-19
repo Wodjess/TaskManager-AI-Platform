@@ -591,7 +591,7 @@ const TaskSubmissionWizard = ({
               <div className="flex-1 flex flex-col items-center justify-center">
                 <h2 className="text-3xl font-bold text-center mb-10">Как вы хотите сдать задачу?</h2>
                 
-                <div className="grid grid-cols-2 gap-8 max-w-3xl w-full">
+                <div className="grid grid-cols-2 gap-8 max-w-3xl w-full items-start">
                   <button
                     onClick={handleSelectAI}
                     className="p-12 border-2 rounded-2xl hover:border-primary hover:shadow-lg transition-all group text-left min-h-[280px]"
