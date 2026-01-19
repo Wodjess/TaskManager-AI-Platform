@@ -135,6 +135,11 @@ const DEFAULT_ACTIONS = [{
   action_name: "Creation Space",
   default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
+}, {
+  action_key: "file_finder",
+  action_name: "AI поиск и оценка",
+  default_model: "gpt-5.1-codex-max",
+  default_provider: "openai"
 }];
 const getDefaultModelForProvider = (provider: string) => {
   switch (provider) {
