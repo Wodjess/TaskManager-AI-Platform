@@ -606,22 +606,20 @@ async def _run_file_finder_job(
                                     },
                                 })
 
-                # Add assistant message
-                assistant_message = {
-                    "role": "assistant",
-                    "content": assistant_content,
-                    "tool_calls": tool_calls if tool_calls else None
-                }
-                # DeepSeek Thinking Mode ALWAYS requires reasoning_content in assistant message
-                # Even if empty, the field must be present for all assistant messages
-                if provider == "deepseek":
-                    assistant_message["reasoning_content"] = reasoning_content  # даже если пустое
-                messages.append(assistant_message)
-
+                # If no tool calls, add assistant message and finish
                 if not tool_calls:
-                    # No tool calls, agent finished without calling verify_completion
+                    assistant_message = {
+                        "role": "assistant",
+                        "content": assistant_content,
+                    }
+                    if provider == "deepseek":
+                        assistant_message["reasoning_content"] = reasoning_content
+                    messages.append(assistant_message)
                     print(f"[FILE-FINDER] Agent finished without tool calls", flush=True)
                     break
+                
+                # If there are tool_calls, DON'T add assistant message here!
+                # It will be added via build_tool_result_messages() below
 
                 # Execute tool calls
                 for tool_call in tool_calls:
@@ -674,12 +672,19 @@ async def _run_file_finder_job(
                     # Increment tool_iterations only for non-verify_completion tools
                     tool_iterations += 1
 
-                    # Add tool result to messages
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.get("id", f"call_{iteration}"),
-                        "content": result if isinstance(result, str) else json.dumps(result),
-                    })
+                    # Add tool result to messages using build_tool_result_messages
+                    # This correctly adds BOTH assistant message (with tool_calls) AND tool message
+                    # Critical for DeepSeek Reasoner which requires proper message format
+                    tool_result_messages = client.build_tool_result_messages(
+                        provider,
+                        tool_call.get("id", f"call_{iteration}"),
+                        tool_name,
+                        tool_args,
+                        result if isinstance(result, str) else json.dumps(result),
+                        reasoning_content=reasoning_content if provider == "deepseek" else None,
+                    )
+                    messages.extend(tool_result_messages)
+                    reasoning_content = ""  # Reset after use
 
                 if completion_result:
                     break
@@ -721,12 +726,8 @@ async def _run_file_finder_job(
                     "content": "Лимит использования инструментов превышен. Пора ответить пользователю. Вызови verify_completion с текущими результатами поиска."
                 })
                 
-                # Нормализация всех assistant-сообщений для DeepSeek Reasoner
-                # DeepSeek API требует поле reasoning_content во ВСЕХ assistant-сообщениях
-                if provider == "deepseek":
-                    for msg in messages:
-                        if msg.get("role") == "assistant" and "reasoning_content" not in msg:
-                            msg["reasoning_content"] = ""  # Добавить пустое значение
+                # NOTE: No need for reasoning_content normalization anymore
+                # build_tool_result_messages() correctly handles it for each message
                 
                 # Финальный вызов только с verify_completion
                 payload = client.build_tools_payload(
