@@ -528,10 +528,23 @@ async def _run_file_finder_job(
             
             iteration = 0
             tool_iterations = 0  # Only counts non-verify_completion tool calls
+            limit_exceeded = False  # Soft limit flag
+            
+            # Allow extra iterations after limit for soft limit mode
+            MAX_LOOP_ITERATIONS = MAX_TOOL_ITERATIONS + 50
 
-            while tool_iterations < MAX_TOOL_ITERATIONS:
+            while iteration < MAX_LOOP_ITERATIONS:
                 iteration += 1
                 print(f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{MAX_TOOL_ITERATIONS}", flush=True)
+                
+                # Check and set limit_exceeded flag
+                if tool_iterations >= MAX_TOOL_ITERATIONS and not limit_exceeded:
+                    limit_exceeded = True
+                    print(f"[FILE-FINDER] Tool limit exceeded, switching to soft limit mode", flush=True)
+                    messages.append({
+                        "role": "user",
+                        "content": "ВНИМАНИЕ: Лимит использования инструментов превышен. Теперь доступен только инструмент verify_completion. Пожалуйста, вызови verify_completion с текущими результатами поиска."
+                    })
 
                 payload = client.build_tools_payload(
                     model_name=model_name,
@@ -615,7 +628,18 @@ async def _run_file_finder_job(
                     if provider == "deepseek":
                         assistant_message["reasoning_content"] = reasoning_content
                     messages.append(assistant_message)
-                    print(f"[FILE-FINDER] Agent finished without tool calls", flush=True)
+                    
+                    if limit_exceeded:
+                        # Agent responded with text after limit - treat as confidence=0
+                        print(f"[FILE-FINDER] Agent finished with text response after limit (treating as confidence=0)", flush=True)
+                        completion_result = {
+                            "files_found": [],
+                            "reasoning": assistant_content[:1000] if assistant_content else "Агент не смог определить файлы",
+                            "confidence": 0,
+                            "type": "completion",
+                        }
+                    else:
+                        print(f"[FILE-FINDER] Agent finished without tool calls", flush=True)
                     break
                 
                 # If there are tool_calls, DON'T add assistant message here!
@@ -644,8 +668,13 @@ async def _run_file_finder_job(
                     job.updated_at = datetime.now(timezone.utc)
                     await db.commit()
 
-                    # Execute tool
-                    result = await _execute_tool(db, workspace_id, tool_name, tool_args)
+                    # Execute tool (with soft limit check)
+                    if limit_exceeded and tool_name != "verify_completion":
+                        # In soft limit mode, all tools except verify_completion return a message
+                        result = "Превышен лимит инструментов. Пора генерировать финальный ответ. Вызови verify_completion с текущими результатами поиска (files_found, reasoning, confidence)."
+                        print(f"[FILE-FINDER] Soft limit: blocked {tool_name}", flush=True)
+                    else:
+                        result = await _execute_tool(db, workspace_id, tool_name, tool_args)
 
                     # Update log to "completed"
                     tool_log[-1]["status"] = "completed"
@@ -717,98 +746,11 @@ async def _run_file_finder_job(
                     job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
                     print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
             else:
-                # Graceful limit handling - дать LLM последний шанс ответить
-                print(f"[FILE-FINDER] Limit exceeded ({tool_iterations} iterations), requesting final response", flush=True)
-                
-                # Добавить системное сообщение о лимите
-                messages.append({
-                    "role": "system", 
-                    "content": "Лимит использования инструментов превышен. Пора ответить пользователю. Вызови verify_completion с текущими результатами поиска."
-                })
-                
-                # NOTE: No need for reasoning_content normalization anymore
-                # build_tool_result_messages() correctly handles it for each message
-                
-                # Финальный вызов только с verify_completion
-                payload = client.build_tools_payload(
-                    model_name=model_name,
-                    provider=provider,
-                    messages=messages,
-                    tools=[VERIFY_COMPLETION_TOOL],
-                    max_tokens=2048,
-                    stream=False,
-                )
-                payload["temperature"] = 0
-                
-                try:
-                    timeout = httpx.Timeout(120.0)
-                    async with httpx.AsyncClient(timeout=timeout) as http_client:
-                        http_response = await http_client.post(endpoint, json=payload, headers=headers)
-                        
-                        if http_response.status_code == 400 and provider == "deepseek":
-                            # DeepSeek may fail if reasoning_content is missing - treat as limit exceeded
-                            print(f"[FILE-FINDER] DeepSeek 400 error in final call, treating as limit exceeded", flush=True)
-                            job.status = "failed"
-                            job.error_message = f"Агент не смог завершить поиск (использовано инструментов: {tool_iterations})"
-                            job.completed_at = datetime.now(timezone.utc)
-                            job.updated_at = datetime.now(timezone.utc)
-                            await db.commit()
-                            return
-                        
-                        if http_response.status_code == 200:
-                            response = http_response.json()
-                            # Парсим ответ
-                            tool_calls = []
-                            if provider == "openai":
-                                msg = response.get("choices", [{}])[0].get("message", {})
-                                tool_calls = msg.get("tool_calls", [])
-                            else:
-                                msg = response.get("choices", [{}])[0].get("message", {})
-                                tool_calls = msg.get("tool_calls", [])
-                            
-                            for tc in tool_calls:
-                                fn = tc.get("function", {})
-                                fn_name = fn.get("name", "")
-                                if fn_name == "verify_completion":
-                                    try:
-                                        fn_args = json.loads(fn.get("arguments", "{}"))
-                                        completion_result = {
-                                            "files_found": fn_args.get("files_found", []),
-                                            "reasoning": fn_args.get("reasoning", "Поиск завершён по достижении лимита итераций"),
-                                            "confidence": fn_args.get("confidence", 0),
-                                        }
-                                        print(f"[FILE-FINDER] Final call got result: {completion_result}", flush=True)
-                                    except json.JSONDecodeError:
-                                        pass
-                except Exception as e:
-                    print(f"[FILE-FINDER] Final call failed: {e}", flush=True)
-                
-                # Обработка результата финального вызова
-                if completion_result:
-                    confidence = completion_result.get("confidence", 0)
-                    files_found = completion_result.get("files_found", [])
-                    reasoning = completion_result.get("reasoning", "")
-                    
-                    if confidence >= CONFIDENCE_THRESHOLD and files_found:
-                        job.status = "completed"
-                        job.result = {
-                            "files_found": files_found,
-                            "reasoning": reasoning,
-                            "confidence": confidence,
-                            "passed": True,
-                        }
-                    else:
-                        job.status = "completed"
-                        job.result = {
-                            "files_found": files_found,
-                            "reasoning": reasoning,
-                            "confidence": confidence,
-                            "passed": False,
-                        }
-                        job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
-                else:
-                    job.status = "failed"
-                    job.error_message = f"Агент не смог завершить поиск (использовано инструментов: {tool_iterations})"
+                # No completion_result after loop exhaustion - should not happen with soft limit
+                # but handle as a fallback
+                print(f"[FILE-FINDER] Loop exhausted without completion result", flush=True)
+                job.status = "failed"
+                job.error_message = f"Агент не смог завершить поиск (использовано итераций: {iteration})"
 
             job.completed_at = now
             job.updated_at = now
