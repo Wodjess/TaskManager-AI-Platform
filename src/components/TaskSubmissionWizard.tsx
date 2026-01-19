@@ -626,11 +626,6 @@ const TaskSubmissionWizard = ({
                   </div>
                   
                   {/* Счётчик общего количества */}
-                  {toolLog.length > 5 && (
-                    <p className="text-center text-xs text-muted-foreground mt-2">
-                      Показано 5 из {toolLog.length} инструментов
-                    </p>
-                  )}
                 </div>
                 
                 <p className="text-sm text-muted-foreground">
