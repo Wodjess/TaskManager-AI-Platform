@@ -272,9 +272,9 @@ const TaskSubmissionWizard = ({
       try {
         const data = await api.post<any>('/edge/check-file-finder', { jobId });
 
-        // Update tool log
-        if (data.toolLog) {
-          setToolLog(data.toolLog);
+        // Update tool log (handle both camelCase and snake_case)
+        if (data.toolLog || data.tool_log) {
+          setToolLog(data.toolLog || data.tool_log);
         }
 
         if (data.status === 'completed') {
@@ -592,32 +592,42 @@ const TaskSubmissionWizard = ({
                 <Loader2 className="h-16 w-16 animate-spin text-primary" />
                 <h2 className="text-2xl font-bold">AI агент работает...</h2>
                 
-                {/* Tool Log */}
-                <div className="w-full max-w-md space-y-2 mt-6 max-h-64 overflow-y-auto">
-                  {toolLog.map((entry, i) => (
-                    <div 
-                      key={i} 
-                      className={cn(
-                        "flex items-center gap-3 p-3 rounded-lg border transition-all",
-                        entry.status === 'completed' && "bg-green-500/10 border-green-500/30",
-                        entry.status === 'running' && "bg-primary/10 border-primary/30 animate-pulse"
-                      )}
-                    >
-                      {entry.status === 'completed' ? (
-                        <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0" />
-                      ) : (
-                        <Loader2 className="w-5 h-5 animate-spin text-primary shrink-0" />
-                      )}
-                      <span className="font-mono text-sm">{entry.tool}</span>
-                      {entry.args && Object.keys(entry.args).length > 0 && (
-                        <span className="text-xs text-muted-foreground truncate">
-                          ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                  {toolLog.length === 0 && (
-                    <p className="text-center text-muted-foreground">Инициализация...</p>
+                {/* Tool Log - показываем 5 последних */}
+                <div className="w-full max-w-md mt-6 overflow-hidden">
+                  <div className="space-y-2 transition-all duration-300 ease-out">
+                    {toolLog.slice(-5).map((entry, i) => (
+                      <div 
+                        key={`${entry.tool}-${entry.timestamp}-${i}`}
+                        className={cn(
+                          "flex items-center gap-3 p-3 rounded-lg border transition-all duration-300",
+                          "animate-fade-in",
+                          entry.status === 'completed' && "bg-green-500/10 border-green-500/30",
+                          entry.status === 'running' && "bg-primary/10 border-primary/30 animate-pulse"
+                        )}
+                      >
+                        {entry.status === 'completed' ? (
+                          <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0" />
+                        ) : (
+                          <Loader2 className="w-5 h-5 animate-spin text-primary shrink-0" />
+                        )}
+                        <span className="font-mono text-sm">{entry.tool}</span>
+                        {entry.args && Object.keys(entry.args).length > 0 && (
+                          <span className="text-xs text-muted-foreground truncate max-w-[150px]">
+                            ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                    {toolLog.length === 0 && (
+                      <p className="text-center text-muted-foreground">Инициализация...</p>
+                    )}
+                  </div>
+                  
+                  {/* Счётчик общего количества */}
+                  {toolLog.length > 5 && (
+                    <p className="text-center text-xs text-muted-foreground mt-2">
+                      Показано 5 из {toolLog.length} инструментов
+                    </p>
                   )}
                 </div>
                 
