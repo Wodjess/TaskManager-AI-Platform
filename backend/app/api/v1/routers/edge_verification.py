@@ -33,6 +33,7 @@ ACTION_KEY_START = "code_verification"
 ACTION_KEY_CONTINUE = "continue_verification"
 MAX_TOKENS_START = settings.verification_start_max_tokens
 MAX_TOKENS_CONTINUE = settings.verification_continue_max_tokens
+MAX_HISTORY_CONTENT_LENGTH = 100_000  # Maximum characters for history entry
 
 
 async def _get_user_and_payload(
@@ -266,7 +267,34 @@ async def _run_verification_job(
                         "issues": issues,
                     },
                 }
-                updated_history = list(verification_history) + [new_entry]
+
+                # Determine whether to save this entry to history
+                files_context_length = len(files_context)
+                should_save_to_history = True
+
+                if not passed:  # Only apply restrictions for failed verifications
+                    if files_context_length > MAX_HISTORY_CONTENT_LENGTH:
+                        # Too large - don't save to avoid context overflow
+                        should_save_to_history = False
+                        print(
+                            f"[VERIFICATION] Skipping history save: content too large "
+                            f"({files_context_length} chars)",
+                            flush=True,
+                        )
+                    else:
+                        # Small enough to save, but limit to 1 entry only
+                        verification_history = []  # Clear previous history, keep only current
+                        print(
+                            f"[VERIFICATION] Limiting history to 1 entry "
+                            f"({files_context_length} chars)",
+                            flush=True,
+                        )
+
+                if should_save_to_history:
+                    updated_history = list(verification_history) + [new_entry]
+                else:
+                    updated_history = list(verification_history)  # Keep existing, don't add new
+
                 task.code_review_passed = passed
                 task.commit_sha = job.commit_sha
                 task.verification_history = updated_history
