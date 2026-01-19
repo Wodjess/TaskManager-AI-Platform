@@ -100,15 +100,17 @@ const TaskSubmissionWizard = ({
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Get step index for animation
+  // Get step index for animation - based on actual DOM order
   const getStepIndex = () => {
-    if (method === 'ai') {
-      const aiSteps: WizardStep[] = ['method-selection', 'ai-search', 'result'];
-      return aiSteps.indexOf(step);
-    } else {
-      const manualSteps: WizardStep[] = ['method-selection', 'repo-branch', 'commit-selection', 'manual-verification', 'result'];
-      return manualSteps.indexOf(step);
-    }
+    const domOrder: Record<WizardStep, number> = {
+      'method-selection': 0,
+      'ai-search': 1,
+      'repo-branch': 2,
+      'commit-selection': 3,
+      'manual-verification': 4,
+      'result': 5,
+    };
+    return domOrder[step] ?? 0;
   };
 
   // Reset when dialog closes
