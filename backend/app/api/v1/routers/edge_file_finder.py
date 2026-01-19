@@ -566,12 +566,15 @@ async def _run_file_finder_job(
                 # Extract tool calls
                 tool_calls = []
                 assistant_content = ""
+                reasoning_content = ""  # For DeepSeek Thinking Mode
 
                 if provider == "openai" or provider == "deepseek":
                     choice = response.get("choices", [{}])[0]
                     message = choice.get("message", {})
-                    assistant_content = message.get("content", "")
+                    assistant_content = message.get("content", "") or ""
                     tool_calls = message.get("tool_calls", [])
+                    # Extract reasoning_content for DeepSeek Thinking Mode
+                    reasoning_content = message.get("reasoning_content", "") or ""
                 elif provider == "anthropic":
                     content_blocks = response.get("content", [])
                     for block in content_blocks:
@@ -604,7 +607,15 @@ async def _run_file_finder_job(
                                 })
 
                 # Add assistant message
-                messages.append({"role": "assistant", "content": assistant_content, "tool_calls": tool_calls if tool_calls else None})
+                assistant_message = {
+                    "role": "assistant",
+                    "content": assistant_content,
+                    "tool_calls": tool_calls if tool_calls else None
+                }
+                # DeepSeek Thinking Mode requires reasoning_content in assistant message
+                if provider == "deepseek" and reasoning_content:
+                    assistant_message["reasoning_content"] = reasoning_content
+                messages.append(assistant_message)
 
                 if not tool_calls:
                     # No tool calls, agent finished without calling verify_completion
