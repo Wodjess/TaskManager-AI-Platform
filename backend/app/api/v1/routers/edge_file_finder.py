@@ -612,9 +612,10 @@ async def _run_file_finder_job(
                     "content": assistant_content,
                     "tool_calls": tool_calls if tool_calls else None
                 }
-                # DeepSeek Thinking Mode requires reasoning_content in assistant message
-                if provider == "deepseek" and reasoning_content:
-                    assistant_message["reasoning_content"] = reasoning_content
+                # DeepSeek Thinking Mode ALWAYS requires reasoning_content in assistant message
+                # Even if empty, the field must be present for all assistant messages
+                if provider == "deepseek":
+                    assistant_message["reasoning_content"] = reasoning_content  # даже если пустое
                 messages.append(assistant_message)
 
                 if not tool_calls:
@@ -719,6 +720,13 @@ async def _run_file_finder_job(
                     "role": "system", 
                     "content": "Лимит использования инструментов превышен. Пора ответить пользователю. Вызови verify_completion с текущими результатами поиска."
                 })
+                
+                # Нормализация всех assistant-сообщений для DeepSeek Reasoner
+                # DeepSeek API требует поле reasoning_content во ВСЕХ assistant-сообщениях
+                if provider == "deepseek":
+                    for msg in messages:
+                        if msg.get("role") == "assistant" and "reasoning_content" not in msg:
+                            msg["reasoning_content"] = ""  # Добавить пустое значение
                 
                 # Финальный вызов только с verify_completion
                 payload = client.build_tools_payload(
