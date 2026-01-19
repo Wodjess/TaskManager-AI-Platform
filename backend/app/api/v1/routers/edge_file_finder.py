@@ -23,6 +23,7 @@ from app.schemas.edge_file_finder import (
     EdgeStartFileFinderRequest,
     EdgeStartFileFinderResponse,
     FileFinderResult,
+    ToolLogEntry,
 )
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
@@ -501,6 +502,7 @@ async def _run_file_finder_job(
         now = datetime.now(timezone.utc)
         job.status = "processing"
         job.updated_at = now
+        job.tool_log = []
         await db.commit()
 
         try:
@@ -520,6 +522,7 @@ async def _run_file_finder_job(
             print(f"[FILE-FINDER] Starting job {job_id}, model={model_name}, assignee={job.assignee_git_username}", flush=True)
 
             completion_result = None
+            tool_log: list[dict] = []
 
             for iteration in range(MAX_TOOL_ITERATIONS):
                 print(f"[FILE-FINDER] Iteration {iteration + 1}/{MAX_TOOL_ITERATIONS}", flush=True)
@@ -595,8 +598,25 @@ async def _run_file_finder_job(
 
                     print(f"[FILE-FINDER] Executing tool: {tool_name}", flush=True)
 
-                    # Check for rate limit errors in previous responses
+                    # Add to log as "running"
+                    tool_log.append({
+                        "tool": tool_name,
+                        "args": tool_args,
+                        "status": "running",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    })
+                    job.tool_log = tool_log
+                    job.updated_at = datetime.now(timezone.utc)
+                    await db.commit()
+
+                    # Execute tool
                     result = await _execute_tool(db, workspace_id, tool_name, tool_args)
+
+                    # Update log to "completed"
+                    tool_log[-1]["status"] = "completed"
+                    job.tool_log = tool_log
+                    job.updated_at = datetime.now(timezone.utc)
+                    await db.commit()
 
                     # Handle verify_completion
                     if isinstance(result, dict) and result.get("type") == "completion":
@@ -809,8 +829,21 @@ async def check_file_finder(
             confidence=job.result.get("confidence", 0),
         )
 
+    tool_log_entries = None
+    if job.tool_log:
+        tool_log_entries = [
+            ToolLogEntry(
+                tool=entry.get("tool", ""),
+                args=entry.get("args"),
+                status=entry.get("status", ""),
+                timestamp=entry.get("timestamp", ""),
+            )
+            for entry in job.tool_log
+        ]
+
     return EdgeCheckFileFinderResponse(
         status=job.status,
         result=result,
         error_message=job.error_message,
+        tool_log=tool_log_entries,
     )

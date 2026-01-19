@@ -37,10 +37,21 @@ class FileFinderResult(BaseModel):
         populate_by_name = True
 
 
+class ToolLogEntry(BaseModel):
+    tool: str
+    args: dict | None = None
+    status: str
+    timestamp: str
+
+    class Config:
+        populate_by_name = True
+
+
 class EdgeCheckFileFinderResponse(BaseModel):
     status: str
     result: FileFinderResult | None = None
     error_message: str | None = Field(None, alias="errorMessage")
+    tool_log: list[ToolLogEntry] | None = Field(None, alias="toolLog")
 
     class Config:
         populate_by_name = True
