@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.deps import get_db
 from app.core.security import decode_token
@@ -625,6 +626,7 @@ async def _run_file_finder_job(
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                     })
                     job.tool_log = tool_log
+                    flag_modified(job, "tool_log")
                     job.updated_at = datetime.now(timezone.utc)
                     await db.commit()
 
@@ -634,6 +636,7 @@ async def _run_file_finder_job(
                     # Update log to "completed"
                     tool_log[-1]["status"] = "completed"
                     job.tool_log = tool_log
+                    flag_modified(job, "tool_log")
                     job.updated_at = datetime.now(timezone.utc)
                     await db.commit()
 
