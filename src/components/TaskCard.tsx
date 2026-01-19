@@ -5,7 +5,7 @@ import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays,
 import TaskDescription from './TaskDescription';
 import TaskCanvas from './TaskCanvas';
 import { useState } from 'react';
-import CommitSelector from './CommitSelector';
+import TaskSubmissionWizard from './TaskSubmissionWizard';
 import { TaskVerificationChat } from './TaskVerificationChat';
 import { api, parseAccessToken } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
@@ -176,7 +176,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
 
   return (
     <>
-      <CommitSelector
+      <TaskSubmissionWizard
         open={commitSelectorOpen}
         onOpenChange={setCommitSelectorOpen}
         taskId={task.id}
