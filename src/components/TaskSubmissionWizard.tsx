@@ -596,9 +596,9 @@ const TaskSubmissionWizard = ({
                     onClick={handleSelectAI}
                     className="p-12 border-2 rounded-2xl hover:border-primary hover:shadow-lg transition-all group text-left min-h-[280px]"
                   >
-                    <div className="flex flex-col items-center gap-6">
-                      <div className="w-24 h-24 rounded-full bg-primary/10 flex items-center justify-center group-hover:bg-primary/20 transition-colors">
-                        <Bot className="w-12 h-12 text-primary" />
+                      <div className="flex flex-col items-center gap-6">
+                        <div className="w-24 h-24 rounded-full bg-secondary/50 flex items-center justify-center group-hover:bg-secondary transition-colors">
+                          <Bot className="w-12 h-12" />
                       </div>
                       <h3 className="text-2xl font-semibold text-center">Пусть AI найдёт</h3>
                       <p className="text-muted-foreground text-center">
