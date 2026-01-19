@@ -240,16 +240,25 @@ const TaskSubmissionWizard = ({
   };
 
   // === AI File Finder ===
+  // === AI File Finder ===
   const startFileFinder = async () => {
-    // Check cooldown (20 minutes)
+    // Check cooldown (30 minutes)
     if (lastAiVerificationAt) {
       const lastVerification = new Date(lastAiVerificationAt);
       const now = new Date();
       const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
       
-      if (diffMinutes < 20) {
-        const remainingMinutes = Math.ceil(20 - diffMinutes);
-        toast({ variant: "destructive", title: "Ограничение на проверку", description: `Подождите еще ${remainingMinutes} минут` });
+      if (diffMinutes < 30) {
+        const remainingMinutes = Math.ceil(30 - diffMinutes);
+        setMethod('ai');
+        setResultPassed(false);
+        setResultData({
+          confidence: 0,
+          reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
+          filesFound: [],
+          type: 'cooldown'
+        });
+        setStep('result');
         return;
       }
     }
@@ -366,15 +375,23 @@ const TaskSubmissionWizard = ({
   const startManualVerification = async () => {
     if (!selectedCommit || !repo) return;
 
-    // Check cooldown (20 minutes)
+    // Check cooldown (30 minutes)
     if (lastAiVerificationAt) {
       const lastVerification = new Date(lastAiVerificationAt);
       const now = new Date();
       const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
       
-      if (diffMinutes < 20) {
-        const remainingMinutes = Math.ceil(20 - diffMinutes);
-        toast({ variant: "destructive", title: "Ограничение на проверку", description: `Подождите еще ${remainingMinutes} минут` });
+      if (diffMinutes < 30) {
+        const remainingMinutes = Math.ceil(30 - diffMinutes);
+        setMethod('manual');
+        setResultPassed(false);
+        setResultData({
+          confidence: 0,
+          feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
+          issues: [],
+          type: 'cooldown'
+        });
+        setStep('result');
         return;
       }
     }
@@ -798,74 +815,89 @@ const TaskSubmissionWizard = ({
             <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
               <div className="flex-1 flex flex-col items-center justify-center">
-                <div className={cn(
-                  "w-24 h-24 rounded-full flex items-center justify-center mb-6",
-                  resultPassed ? "bg-green-500/20" : "bg-red-500/20"
-                )}>
-                  {resultPassed ? (
-                    <CheckCircle2 className="w-12 h-12 text-green-500" />
-                  ) : (
-                    <XCircle className="w-12 h-12 text-red-500" />
-                  )}
-                </div>
-                
-                <h2 className="text-2xl font-bold mb-2">
-                  {resultPassed ? 'Проверка пройдена!' : 'Проверка не пройдена'}
-                </h2>
-                
-                {resultData?.confidence > 0 && (
-                  <p className="text-muted-foreground mb-4">
-                    Уверенность: {resultData.confidence}%
-                  </p>
-                )}
-                
-                {(resultData?.reasoning || resultData?.feedback) && (
-                  <div className="w-full flex-1 min-h-0 mb-4">
-                    <div className="w-full h-full max-h-48 overflow-y-auto bg-muted/30 rounded-lg p-4">
-                      <p className="text-sm whitespace-pre-wrap">
-                        {resultData.reasoning || resultData.feedback}
-                      </p>
-                    </div>
-                  </div>
-                )}
-                
-                {resultData?.filesFound?.length > 0 && (
-                  <div className="mt-4 max-w-md w-full">
-                    <h4 className="font-medium mb-2 text-center">Найденные файлы:</h4>
-                    <ul className="text-sm font-mono bg-muted/50 rounded-lg p-3 max-h-32 overflow-y-auto">
-                      {resultData.filesFound.map((f: string, i: number) => (
-                        <li key={i} className="truncate">{f}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {resultData?.issues?.length > 0 && (
-                  <div className="mt-4 max-w-md w-full">
-                    <h4 className="font-medium mb-2 text-center">Замечания:</h4>
-                    <ul className="text-sm bg-muted/50 rounded-lg p-3 space-y-1">
-                      {resultData.issues.map((issue: string, i: number) => (
-                        <li key={i}>{issue}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                
-                {resultPassed ? (
-                  <p className="text-sm text-muted-foreground mt-8">
-                    Окно закроется автоматически через {countdown} секунд...
-                  </p>
-                ) : (
-                  <div className="mt-8 flex gap-4">
+                {resultData?.type === 'cooldown' ? (
+                  <>
+                    <div className="text-6xl mb-6">😏</div>
+                    <h2 className="text-2xl font-bold mb-2">Слишком много раз</h2>
+                    <p className="text-muted-foreground text-center mb-6">
+                      {resultData.reasoning}
+                    </p>
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                       Закрыть
                     </Button>
-                    {resultData?.isRateLimit && (
-                      <Button onClick={handleSelectManual}>
-                        Попробовать вручную
-                      </Button>
+                  </>
+                ) : (
+                  <>
+                    <div className={cn(
+                      "w-24 h-24 rounded-full flex items-center justify-center mb-6",
+                      resultPassed ? "bg-green-500/20" : "bg-red-500/20"
+                    )}>
+                      {resultPassed ? (
+                        <CheckCircle2 className="w-12 h-12 text-green-500" />
+                      ) : (
+                        <XCircle className="w-12 h-12 text-red-500" />
+                      )}
+                    </div>
+                    
+                    <h2 className="text-2xl font-bold mb-2">
+                      {resultPassed ? 'Проверка пройдена!' : 'Проверка не пройдена'}
+                    </h2>
+                    
+                    {resultData?.confidence > 0 && (
+                      <p className="text-muted-foreground mb-4">
+                        Уверенность: {resultData.confidence}%
+                      </p>
                     )}
-                  </div>
+                    
+                    {(resultData?.reasoning || resultData?.feedback) && (
+                      <div className="w-full flex-1 min-h-0 mb-4">
+                        <div className="w-full h-full max-h-48 overflow-y-auto bg-muted/30 rounded-lg p-4">
+                          <p className="text-sm whitespace-pre-wrap">
+                            {resultData.reasoning || resultData.feedback}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                    
+                    {resultData?.filesFound?.length > 0 && (
+                      <div className="mt-4 max-w-md w-full">
+                        <h4 className="font-medium mb-2 text-center">Найденные файлы:</h4>
+                        <ul className="text-sm font-mono bg-muted/50 rounded-lg p-3 max-h-32 overflow-y-auto">
+                          {resultData.filesFound.map((f: string, i: number) => (
+                            <li key={i} className="truncate">{f}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {resultData?.issues?.length > 0 && (
+                      <div className="mt-4 max-w-md w-full">
+                        <h4 className="font-medium mb-2 text-center">Замечания:</h4>
+                        <ul className="text-sm bg-muted/50 rounded-lg p-3 space-y-1">
+                          {resultData.issues.map((issue: string, i: number) => (
+                            <li key={i}>{issue}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    
+                    {resultPassed ? (
+                      <p className="text-sm text-muted-foreground mt-8">
+                        Окно закроется автоматически через {countdown} секунд...
+                      </p>
+                    ) : (
+                      <div className="mt-8 flex gap-4">
+                        <Button variant="outline" onClick={() => onOpenChange(false)}>
+                          Закрыть
+                        </Button>
+                        {resultData?.isRateLimit && (
+                          <Button onClick={handleSelectManual}>
+                            Попробовать вручную
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
