@@ -241,6 +241,19 @@ const TaskSubmissionWizard = ({
 
   // === AI File Finder ===
   const startFileFinder = async () => {
+    // Check cooldown (20 minutes)
+    if (lastAiVerificationAt) {
+      const lastVerification = new Date(lastAiVerificationAt);
+      const now = new Date();
+      const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
+      
+      if (diffMinutes < 20) {
+        const remainingMinutes = Math.ceil(20 - diffMinutes);
+        toast({ variant: "destructive", title: "Ограничение на проверку", description: `Подождите еще ${remainingMinutes} минут` });
+        return;
+      }
+    }
+
     setMethod('ai');
     setStep('ai-search');
     setIsFindingFiles(true);
@@ -248,20 +261,23 @@ const TaskSubmissionWizard = ({
     setFileFinderResult(null);
 
     try {
-      const data = await api.post<{ jobId?: string; error?: string }>('/edge/start-file-finder', {
+      const data = await api.post<{ jobId?: string; error?: string; detail?: string }>('/edge/start-file-finder', {
         taskId,
         taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
       });
 
       if (data.error) throw new Error(data.error);
+      if (data.detail) throw new Error(data.detail);
 
       if (data.jobId) {
         pollFileFinderStatus(data.jobId);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error starting file finder:', error);
       setIsFindingFiles(false);
-      toast({ variant: "destructive", title: "Ошибка", description: error instanceof Error ? error.message : "Не удалось запустить поиск" });
+      setStep('method-selection');
+      const message = error?.response?.data?.detail || error?.message || "Не удалось запустить поиск";
+      toast({ variant: "destructive", title: "Ошибка", description: message });
     }
   };
 
@@ -350,14 +366,14 @@ const TaskSubmissionWizard = ({
   const startManualVerification = async () => {
     if (!selectedCommit || !repo) return;
 
-    // Check cooldown
+    // Check cooldown (20 minutes)
     if (lastAiVerificationAt) {
       const lastVerification = new Date(lastAiVerificationAt);
       const now = new Date();
       const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
       
-      if (diffMinutes < 30) {
-        const remainingMinutes = Math.ceil(30 - diffMinutes);
+      if (diffMinutes < 20) {
+        const remainingMinutes = Math.ceil(20 - diffMinutes);
         toast({ variant: "destructive", title: "Ограничение на проверку", description: `Подождите еще ${remainingMinutes} минут` });
         return;
       }
@@ -368,7 +384,7 @@ const TaskSubmissionWizard = ({
     setVerificationResult(null);
 
     try {
-      const data = await api.post<{ jobId?: string; error?: string }>('/edge/start-verification', {
+      const data = await api.post<{ jobId?: string; error?: string; detail?: string }>('/edge/start-verification', {
         repo,
         commitSha: selectedCommit,
         taskDescription: `${taskTitle}\n\n${taskDescription || 'Нет описания'}`,
@@ -376,14 +392,17 @@ const TaskSubmissionWizard = ({
       });
 
       if (data.error) throw new Error(data.error);
+      if (data.detail) throw new Error(data.detail);
 
       if (data.jobId) {
         pollVerificationStatus(data.jobId);
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error starting verification:', error);
       setIsVerifying(false);
-      toast({ variant: "destructive", title: "Ошибка", description: error instanceof Error ? error.message : "Не удалось запустить проверку" });
+      setStep('commit-selection');
+      const message = error?.response?.data?.detail || error?.message || "Не удалось запустить проверку";
+      toast({ variant: "destructive", title: "Ошибка", description: message });
     }
   };
 
