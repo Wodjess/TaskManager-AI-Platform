@@ -33,7 +33,7 @@ from app.services.git_providers import GitProviderService
 router = APIRouter(prefix="/edge", tags=["edge-file-finder"])
 
 ACTION_KEY = "file_finder"
-MAX_TOOL_ITERATIONS = 30
+MAX_TOOL_ITERATIONS = 50
 CONFIDENCE_THRESHOLD = 75
 
 # === TOOLS ===
@@ -525,9 +525,13 @@ async def _run_file_finder_job(
 
             completion_result = None
             tool_log: list[dict] = []
+            
+            iteration = 0
+            tool_iterations = 0  # Only counts non-verify_completion tool calls
 
-            for iteration in range(MAX_TOOL_ITERATIONS):
-                print(f"[FILE-FINDER] Iteration {iteration + 1}/{MAX_TOOL_ITERATIONS}", flush=True)
+            while tool_iterations < MAX_TOOL_ITERATIONS:
+                iteration += 1
+                print(f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{MAX_TOOL_ITERATIONS}", flush=True)
 
                 payload = client.build_tools_payload(
                     model_name=model_name,
@@ -640,7 +644,7 @@ async def _run_file_finder_job(
                     job.updated_at = datetime.now(timezone.utc)
                     await db.commit()
 
-                    # Handle verify_completion
+                    # Handle verify_completion - does NOT count towards tool_iterations
                     if isinstance(result, dict) and result.get("type") == "completion":
                         completion_result = result
                         print(f"[FILE-FINDER] verify_completion called, confidence={result.get('confidence')}", flush=True)
@@ -654,6 +658,9 @@ async def _run_file_finder_job(
                         job.updated_at = datetime.now(timezone.utc)
                         await db.commit()
                         return
+
+                    # Increment tool_iterations only for non-verify_completion tools
+                    tool_iterations += 1
 
                     # Add tool result to messages
                     messages.append({
