@@ -801,9 +801,13 @@ const TaskSubmissionWizard = ({
                 )}
                 
                 {(resultData?.reasoning || resultData?.feedback) && (
-                  <p className="text-center max-w-md mb-4 text-sm">
-                    {resultData.reasoning || resultData.feedback}
-                  </p>
+                  <div className="w-full flex-1 min-h-0 mb-4">
+                    <div className="w-full h-full max-h-48 overflow-y-auto bg-muted/30 rounded-lg p-4">
+                      <p className="text-sm whitespace-pre-wrap">
+                        {resultData.reasoning || resultData.feedback}
+                      </p>
+                    </div>
+                  </div>
                 )}
                 
                 {resultData?.filesFound?.length > 0 && (
