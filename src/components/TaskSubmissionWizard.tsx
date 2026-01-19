@@ -326,11 +326,14 @@ const TaskSubmissionWizard = ({
           setIsFindingFiles(false);
           const isRateLimit = data.errorMessage?.includes('rate limit');
           setResultPassed(false);
+          const errorReasoning = isRateLimit 
+            ? 'Мы превысили rate limit, попробуйте обычным способом' 
+            : (data.errorMessage?.includes('использовано инструментов')
+              ? `${data.errorMessage}. Попробуйте обычный способ сдачи или выберите другую модель AI.`
+              : (data.errorMessage || 'Не удалось выполнить поиск файлов'));
           setResultData({
             confidence: 0,
-            reasoning: isRateLimit 
-              ? 'Мы превысили rate limit, попробуй обычным способом' 
-              : (data.errorMessage || 'Не удалось выполнить поиск файлов'),
+            reasoning: errorReasoning,
             filesFound: [],
             type: 'file-finder',
             isRateLimit
@@ -345,7 +348,7 @@ const TaskSubmissionWizard = ({
           setResultPassed(false);
           setResultData({
             confidence: 0,
-            reasoning: 'Поиск файлов занял слишком много времени',
+            reasoning: 'Поиск файлов занял слишком много времени. Попробуйте обычный способ сдачи задачи или выберите другую модель AI.',
             filesFound: [],
             type: 'file-finder'
           });

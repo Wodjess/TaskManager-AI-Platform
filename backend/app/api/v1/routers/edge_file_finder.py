@@ -712,7 +712,7 @@ async def _run_file_finder_job(
                     print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
             else:
                 # Graceful limit handling - дать LLM последний шанс ответить
-                print(f"[FILE-FINDER] Limit exceeded, requesting final response", flush=True)
+                print(f"[FILE-FINDER] Limit exceeded ({tool_iterations} iterations), requesting final response", flush=True)
                 
                 # Добавить системное сообщение о лимите
                 messages.append({
@@ -735,6 +735,17 @@ async def _run_file_finder_job(
                     timeout = httpx.Timeout(120.0)
                     async with httpx.AsyncClient(timeout=timeout) as http_client:
                         http_response = await http_client.post(endpoint, json=payload, headers=headers)
+                        
+                        if http_response.status_code == 400 and provider == "deepseek":
+                            # DeepSeek may fail if reasoning_content is missing - treat as limit exceeded
+                            print(f"[FILE-FINDER] DeepSeek 400 error in final call, treating as limit exceeded", flush=True)
+                            job.status = "failed"
+                            job.error_message = f"Агент не смог завершить поиск (использовано инструментов: {tool_iterations})"
+                            job.completed_at = datetime.now(timezone.utc)
+                            job.updated_at = datetime.now(timezone.utc)
+                            await db.commit()
+                            return
+                        
                         if http_response.status_code == 200:
                             response = http_response.json()
                             # Парсим ответ
@@ -788,7 +799,7 @@ async def _run_file_finder_job(
                         job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
                 else:
                     job.status = "failed"
-                    job.error_message = "Агент не смог завершить поиск (превышено количество итераций)"
+                    job.error_message = f"Агент не смог завершить поиск (использовано инструментов: {tool_iterations})"
 
             job.completed_at = now
             job.updated_at = now
