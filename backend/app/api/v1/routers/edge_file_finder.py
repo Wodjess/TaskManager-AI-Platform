@@ -693,8 +693,84 @@ async def _run_file_finder_job(
                     job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
                     print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
             else:
-                job.status = "failed"
-                job.error_message = "Агент не смог завершить поиск (превышено количество итераций)"
+                # Graceful limit handling - дать LLM последний шанс ответить
+                print(f"[FILE-FINDER] Limit exceeded, requesting final response", flush=True)
+                
+                # Добавить системное сообщение о лимите
+                messages.append({
+                    "role": "system", 
+                    "content": "Лимит использования инструментов превышен. Пора ответить пользователю. Вызови verify_completion с текущими результатами поиска."
+                })
+                
+                # Финальный вызов только с verify_completion
+                payload = client.build_tools_payload(
+                    model_name=model_name,
+                    provider=provider,
+                    messages=messages,
+                    tools=[VERIFY_COMPLETION_TOOL],
+                    max_tokens=2048,
+                    stream=False,
+                )
+                payload["temperature"] = 0
+                
+                try:
+                    timeout = httpx.Timeout(120.0)
+                    async with httpx.AsyncClient(timeout=timeout) as http_client:
+                        http_response = await http_client.post(endpoint, json=payload, headers=headers)
+                        if http_response.status_code == 200:
+                            response = http_response.json()
+                            # Парсим ответ
+                            tool_calls = []
+                            if provider == "openai":
+                                msg = response.get("choices", [{}])[0].get("message", {})
+                                tool_calls = msg.get("tool_calls", [])
+                            else:
+                                msg = response.get("choices", [{}])[0].get("message", {})
+                                tool_calls = msg.get("tool_calls", [])
+                            
+                            for tc in tool_calls:
+                                fn = tc.get("function", {})
+                                fn_name = fn.get("name", "")
+                                if fn_name == "verify_completion":
+                                    try:
+                                        fn_args = json.loads(fn.get("arguments", "{}"))
+                                        completion_result = {
+                                            "files_found": fn_args.get("files_found", []),
+                                            "reasoning": fn_args.get("reasoning", "Поиск завершён по достижении лимита итераций"),
+                                            "confidence": fn_args.get("confidence", 0),
+                                        }
+                                        print(f"[FILE-FINDER] Final call got result: {completion_result}", flush=True)
+                                    except json.JSONDecodeError:
+                                        pass
+                except Exception as e:
+                    print(f"[FILE-FINDER] Final call failed: {e}", flush=True)
+                
+                # Обработка результата финального вызова
+                if completion_result:
+                    confidence = completion_result.get("confidence", 0)
+                    files_found = completion_result.get("files_found", [])
+                    reasoning = completion_result.get("reasoning", "")
+                    
+                    if confidence >= CONFIDENCE_THRESHOLD and files_found:
+                        job.status = "completed"
+                        job.result = {
+                            "files_found": files_found,
+                            "reasoning": reasoning,
+                            "confidence": confidence,
+                            "passed": True,
+                        }
+                    else:
+                        job.status = "completed"
+                        job.result = {
+                            "files_found": files_found,
+                            "reasoning": reasoning,
+                            "confidence": confidence,
+                            "passed": False,
+                        }
+                        job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
+                else:
+                    job.status = "failed"
+                    job.error_message = "Агент не смог завершить поиск (превышено количество итераций)"
 
             job.completed_at = now
             job.updated_at = now
