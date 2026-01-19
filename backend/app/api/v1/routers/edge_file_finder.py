@@ -872,8 +872,8 @@ async def start_file_finder(
             detail="A file finder job is already running for this task"
         )
 
-    # Check cooldown (20 minutes)
-    COOLDOWN_MINUTES = 20
+    # Check cooldown (30 minutes)
+    COOLDOWN_MINUTES = 30
     if task.last_ai_verification_at:
         last_verification = task.last_ai_verification_at
         if last_verification.tzinfo is None:
