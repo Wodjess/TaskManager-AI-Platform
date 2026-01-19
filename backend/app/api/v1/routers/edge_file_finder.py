@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -537,7 +538,25 @@ async def _run_file_finder_job(
                 )
                 payload["temperature"] = 0
 
-                response = await client.call_llm(endpoint, headers, payload)
+                timeout = httpx.Timeout(300.0)
+                async with httpx.AsyncClient(timeout=timeout) as http_client:
+                    http_response = await http_client.post(endpoint, json=payload, headers=headers)
+
+                    if http_response.status_code == 429:
+                        job.status = "failed"
+                        job.error_message = "Мы превысили rate limit, попробуй обычным способом"
+                        job.completed_at = datetime.now(timezone.utc)
+                        await db.commit()
+                        print(f"[FILE-FINDER] Rate limit exceeded", flush=True)
+                        return
+
+                    if http_response.status_code >= 400:
+                        raise HTTPException(
+                            status_code=status.HTTP_502_BAD_GATEWAY,
+                            detail=f"LLM provider error: {http_response.text[:500]}",
+                        )
+
+                    response = http_response.json()
 
                 # Extract tool calls
                 tool_calls = []
