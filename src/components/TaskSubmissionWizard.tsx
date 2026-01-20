@@ -92,13 +92,10 @@ const TaskSubmissionWizard = ({
   const [toolLog, setToolLog] = useState<ToolLogEntry[]>([]);
   
   // Result state
-  const [countdown, setCountdown] = useState(10);
   const [resultPassed, setResultPassed] = useState(false);
   const [resultData, setResultData] = useState<any>(null);
   
   const { toast } = useToast();
-  const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   // Get step index for animation - based on actual DOM order
   const getStepIndex = () => {
@@ -116,9 +113,6 @@ const TaskSubmissionWizard = ({
   // Reset when dialog closes
   useEffect(() => {
     if (!open) {
-      if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-      
       setTimeout(() => {
         setStep('method-selection');
         setMethod(null);
@@ -130,7 +124,6 @@ const TaskSubmissionWizard = ({
         setVerificationResult(null);
         setFileFinderResult(null);
         setToolLog([]);
-        setCountdown(10);
         setResultPassed(false);
         setResultData(null);
         setIsFindingFiles(false);
@@ -138,14 +131,6 @@ const TaskSubmissionWizard = ({
       }, 300);
     }
   }, [open]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (closeTimeoutRef.current) clearTimeout(closeTimeoutRef.current);
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    };
-  }, []);
 
   // Load repos when dialog opens
   useEffect(() => {
@@ -866,22 +851,16 @@ const TaskSubmissionWizard = ({
                       </div>
                     )}
                     
-                    {resultPassed ? (
-                      <p className="text-sm text-muted-foreground mt-8">
-                        Окно закроется автоматически через {countdown} секунд...
-                      </p>
-                    ) : (
-                      <div className="mt-8 flex gap-4">
-                        <Button variant="outline" onClick={() => onOpenChange(false)}>
-                          Закрыть
-                        </Button>
-                        {resultData?.isRateLimit && (
-                          <Button onClick={handleSelectManual}>
-                            Попробовать вручную
-                          </Button>
-                        )}
-                      </div>
+                  <div className="mt-8 flex gap-4">
+                    <Button variant="outline" onClick={() => onOpenChange(false)}>
+                      Закрыть
+                    </Button>
+                    {!resultPassed && resultData?.isRateLimit && (
+                      <Button onClick={handleSelectManual}>
+                        Попробовать вручную
+                      </Button>
                     )}
+                  </div>
                   </>
                 )}
               </div>
