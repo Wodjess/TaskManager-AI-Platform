@@ -190,7 +190,7 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
           {confirmation.preview.assigned_to_job_title && (
             <div>
               <Label className="text-muted-foreground text-xs">Должность</Label>
-              <Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge>
+              <p className="mt-1"><Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge></p>
             </div>
           )}
           {confirmation.preview.deadline && (
