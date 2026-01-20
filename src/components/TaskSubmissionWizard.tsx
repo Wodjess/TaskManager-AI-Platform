@@ -168,25 +168,7 @@ const TaskSubmissionWizard = ({
     }
   }, [branch, step]);
 
-  // Start countdown when result is shown
-  useEffect(() => {
-    if (step === 'result' && resultPassed) {
-      setCountdown(10);
-      countdownIntervalRef.current = setInterval(() => {
-        setCountdown(prev => {
-          if (prev <= 1) {
-            if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-            onOpenChange(false);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    }
-    return () => {
-      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    };
-  }, [step, resultPassed]);
+  // Result window never auto-closes - user must click Close button
 
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
