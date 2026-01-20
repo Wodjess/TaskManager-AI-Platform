@@ -104,6 +104,7 @@ const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownR
                     lineProps={{
                       style: { background: 'transparent' }
                     }}
+                    className="[&_span]:!bg-transparent"
                   >
                     {codeString}
                   </SyntaxHighlighter>
