@@ -108,11 +108,9 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
 
 const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
   const [expanded, setExpanded] = useState(false);
-  // Filter out save_to_memory tool calls from display
-  const filteredCalls = toolCalls.filter(tc => tc.name !== 'save_to_memory');
-  if (filteredCalls.length === 0) return null;
-  const visibleCalls = expanded ? filteredCalls : filteredCalls.slice(0, 2);
-  const hasMore = filteredCalls.length > 2;
+  if (toolCalls.length === 0) return null;
+  const visibleCalls = expanded ? toolCalls : toolCalls.slice(0, 2);
+  const hasMore = toolCalls.length > 2;
 
   return (
     <div className="mb-2 mr-12">
@@ -125,7 +123,7 @@ const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
           className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1"
         >
           {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          <span>{expanded ? 'Свернуть' : `Ещё ${filteredCalls.length - 2}`}</span>
+          <span>{expanded ? 'Свернуть' : `Ещё ${toolCalls.length - 2}`}</span>
         </button>
       )}
     </div>
