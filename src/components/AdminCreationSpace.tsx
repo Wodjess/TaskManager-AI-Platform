@@ -199,7 +199,7 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
         </div>
         <div>
           <Label className="text-muted-foreground text-xs">Описание</Label>
-          <div className={`mt-1 p-3 rounded-md max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10' : 'bg-muted/50'}`}>
+          <div className={`mt-1 p-3 rounded-md max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10' : ''}`}>
             <MarkdownRenderer content={confirmation.preview.description} />
           </div>
         </div>
