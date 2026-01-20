@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, Brain, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, AlertTriangle, RefreshCw } from 'lucide-react';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import { api } from '@/integrations/api/client';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
@@ -130,15 +130,6 @@ const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
   );
 };
 
-const MemoryIndicator = ({ memory }: { memory: MemoryItem[] }) => {
-  if (memory.length === 0) return null;
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground mb-4">
-      <Brain className="h-4 w-4" />
-      <span>В памяти: {memory.length} заметок</span>
-    </div>
-  );
-};
 
 interface TaskConfirmationCardProps {
   confirmation: TaskConfirmation;
@@ -423,14 +414,11 @@ const AdminCreationSpace = () => {
             <Sparkles className="h-5 w-5 text-primary" />
             <CardTitle>Creation Space</CardTitle>
           </div>
-          <div className="flex items-center gap-2">
-            <MemoryIndicator memory={memory} />
-            {chatMessages.length > 0 && (
-              <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
+          {chatMessages.length > 0 && (
+            <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent className="flex-1 flex flex-col min-h-0">
