@@ -129,6 +129,16 @@ const TaskDescription = ({
                         background: 'transparent',
                         fontSize: '0.875rem',
                       }}
+                      codeTagProps={{
+                        style: {
+                          background: 'transparent',
+                        }
+                      }}
+                      wrapLines={true}
+                      lineProps={{
+                        style: { background: 'transparent' }
+                      }}
+                      className="[&_span]:!bg-transparent"
                     >
                       {codeString}
                     </SyntaxHighlighter>
