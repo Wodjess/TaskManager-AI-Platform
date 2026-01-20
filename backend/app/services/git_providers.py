@@ -284,6 +284,7 @@ class GitProviderService:
                     project["id"],
                     branch,
                     per_page,
+                    author,
                 )
                 formatted = [
                     {
@@ -1154,15 +1155,20 @@ class GitProviderService:
         project_id: int,
         branch_name: str,
         per_page: int,
+        author: str | None = None,
     ) -> list[dict[str, Any]]:
         headers = {"PRIVATE-TOKEN": token}
+        params: dict[str, Any] = {
+            "per_page": per_page,
+            "ref_name": branch_name,
+        }
+        if author:
+            # GitLab expects username without @ prefix
+            params["author"] = author.lstrip("@") if author.startswith("@") else author
         response = await client.get(
             f"{base_url}/projects/{project_id}/repository/commits",
             headers=headers,
-            params={
-                "per_page": per_page,
-                "ref_name": branch_name,
-            },
+            params=params,
         )
         if response.status_code >= 400:
             raise HTTPException(
