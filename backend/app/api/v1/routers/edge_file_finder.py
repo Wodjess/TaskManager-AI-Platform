@@ -53,13 +53,18 @@ SEARCH_CODE_TOOL = {
     "type": "function",
     "function": {
         "name": "search_code",
-        "description": "Поиск по коду в репозитории",
+        "description": "Поиск по коду в репозитории с поддержкой фильтрации по языку и пагинации",
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Поисковый запрос"},
                 "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
                 "branch": {"type": "string", "default": "main"},
+                "language": {
+                    "type": "string",
+                    "description": "Фильтр по языку программирования (python, typescript, javascript, go, java, rust, cpp, csharp, ruby, php, sql, html, css, yaml, json, shell)"
+                },
+                "page": {"type": "integer", "default": 1, "description": "Страница результатов (для пагинации)"},
             },
             "required": ["query", "repo"],
         },
@@ -87,13 +92,15 @@ LIST_REPO_FILES_TOOL = {
     "type": "function",
     "function": {
         "name": "list_repo_files",
-        "description": "Получить структуру файлов репозитория",
+        "description": "Получить структуру файлов репозитория с опциональным рекурсивным обходом",
         "parameters": {
             "type": "object",
             "properties": {
                 "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
                 "branch": {"type": "string", "default": "main"},
                 "path": {"type": "string", "default": "", "description": "Путь к директории"},
+                "recursive": {"type": "boolean", "default": False, "description": "Рекурсивный обход всех поддиректорий"},
+                "max_depth": {"type": "integer", "default": 3, "description": "Максимальная глубина рекурсии (1-5)"},
             },
             "required": ["repo"],
         },
@@ -104,12 +111,18 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_commits",
-        "description": "Получить коммиты сотрудника по всем репозиториям. Используй чтобы понять какие файлы изменял исполнитель.",
+        "description": "Получить коммиты сотрудника с измененными файлами. Используй чтобы понять какие файлы изменял исполнитель.",
         "parameters": {
             "type": "object",
             "properties": {
                 "git_username": {"type": "string", "description": "Git username сотрудника"},
                 "days": {"type": "integer", "default": 60, "description": "За сколько дней искать коммиты"},
+                "repos": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Фильтр по репозиториям (опционально). Если не указано - поиск по всем репо"
+                },
+                "include_files": {"type": "boolean", "default": True, "description": "Включить список измененных файлов в каждом коммите"}
             },
             "required": ["git_username"],
         },
@@ -127,6 +140,40 @@ GET_FILE_BLAME_TOOL = {
                 "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
                 "file_path": {"type": "string"},
                 "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
+GET_COMMIT_DETAILS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_commit_details",
+        "description": "Получить детали коммита: автор, сообщение, изменённые файлы, статистика добавлений/удалений",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "commit_sha": {"type": "string", "description": "SHA коммита (полный или короткий)"},
+            },
+            "required": ["repo", "commit_sha"],
+        },
+    },
+}
+
+GET_FILE_HISTORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_file_history",
+        "description": "Получить историю изменений файла - кто и когда вносил изменения",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "file_path": {"type": "string", "description": "Путь к файлу"},
+                "branch": {"type": "string", "default": "main"},
+                "limit": {"type": "integer", "default": 10, "description": "Количество записей истории"},
             },
             "required": ["repo", "file_path"],
         },
@@ -169,6 +216,8 @@ ALL_TOOLS = [
     LIST_REPO_FILES_TOOL,
     GET_EMPLOYEE_COMMITS_TOOL,
     GET_FILE_BLAME_TOOL,
+    GET_COMMIT_DETAILS_TOOL,
+    GET_FILE_HISTORY_TOOL,
     VERIFY_COMPLETION_TOOL,
 ]
 
@@ -185,30 +234,34 @@ def _build_system_prompt(assignee_username: str) -> str:
 ОГРАНИЧЕНИЯ:
 - Ищи только код, написанный исполнителем: {assignee_username}
 - Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
-- Используй get_employee_commits чтобы узнать какие файлы изменял исполнитель
-- Используй get_file_blame чтобы проверить авторство конкретного файла
+- Используй get_employee_commits чтобы узнать какие файлы изменял исполнитель (возвращает список файлов в каждом коммите)
+- Используй get_file_blame или get_file_history чтобы проверить авторство конкретного файла
 - Confidence должен быть > 75% для успешного закрытия
 
 ПОСЛЕДОВАТЕЛЬНОСТЬ ДЕЙСТВИЙ:
 1. list_repos - получить список репозиториев
-2. get_employee_commits - узнать где работал исполнитель
-3. search_code / list_repo_files - найти файлы по ключевым словам из ТЗ
+2. get_employee_commits - узнать где работал исполнитель (покажет коммиты с файлами)
+3. search_code / list_repo_files - найти файлы по ключевым словам из ТЗ (можно фильтровать по языку)
 4. get_file_content - изучить содержимое потенциальных файлов
-5. get_file_blame - подтвердить авторство файла
-6. verify_completion - завершить поиск когда найдены соответствующие файлы с кодом, которые соответствуют ТЗ
+5. get_commit_details - если нужны подробности конкретного коммита
+6. get_file_blame / get_file_history - подтвердить авторство файла
+7. verify_completion - завершить поиск когда найдены соответствующие файлы с кодом, которые соответствуют ТЗ
 
 ИНСТРУМЕНТЫ:
 - list_repos: Список доступных репозиториев
-- search_code: Поиск по коду
+- search_code: Поиск по коду (можно фильтровать по языку: python, typescript, javascript, go, java и др.)
 - get_file_content: Содержимое файла с авторами
-- list_repo_files: Структура репозитория
-- get_employee_commits: Коммиты сотрудника (понять где он работал)
+- list_repo_files: Структура репозитория (поддерживает рекурсивный обход с max_depth)
+- get_employee_commits: Коммиты сотрудника с изменёнными файлами (можно фильтровать по репозиториям)
+- get_commit_details: Детали коммита (автор, сообщение, все изменённые файлы, статистика)
+- get_file_history: История изменений файла
 - get_file_blame: Авторы файла (проверить владение)
 - verify_completion: ФИНАЛЬНЫЙ ШАГ когда нашёл файлы
 
 ВАЖНО:
 - Если не можешь найти файлы или не уверен - вызови verify_completion с confidence < 75
 - Не выдумывай файлы - используй только реально найденные
+- get_employee_commits теперь показывает изменённые файлы в каждом коммите - это ключевой инструмент!
 """
 
 
@@ -300,14 +353,20 @@ async def _execute_list_repos(db: AsyncSession, workspace_id: str) -> str:
 
 
 async def _execute_search_code(
-    db: AsyncSession, workspace_id: str, query: str, repo: str, branch: str
+    db: AsyncSession, workspace_id: str, query: str, repo: str, branch: str,
+    language: str | None = None, page: int = 1
 ) -> str:
     git_service = GitProviderService(db)
     try:
-        results = await git_service.search_code(workspace_id, repo, query, branch)
+        results = await git_service.search_code(
+            workspace_id, repo, query, branch, per_page=10, page=page, language=language
+        )
         if not results:
             return f"Код по запросу '{query}' не найден в {repo}."
-        result_text = f"Результаты поиска '{query}':\n\n"
+        result_text = f"Результаты поиска '{query}'"
+        if language:
+            result_text += f" (язык: {language})"
+        result_text += f" (страница {page}):\n\n"
         for item in results[:10]:
             result_text += f"📄 {item['file_path']}\n"
             if item.get("author"):
@@ -316,6 +375,8 @@ async def _execute_search_code(
                 snippet = item["snippet"][:300] + "..." if len(item["snippet"]) > 300 else item["snippet"]
                 result_text += f"   Сниппет: {snippet}\n"
             result_text += "\n"
+        if results and results[0].get("total_count"):
+            result_text += f"Всего найдено: {results[0]['total_count']} результатов\n"
         return result_text
     except HTTPException as e:
         if e.status_code in (403, 429):
@@ -349,19 +410,42 @@ async def _execute_get_file_content(
 
 
 async def _execute_list_repo_files(
-    db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str
+    db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str,
+    recursive: bool = False, max_depth: int = 3
 ) -> str:
     git_service = GitProviderService(db)
     try:
         _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
         if not tree:
             return f"Файлы в {repo}/{path} не найдены."
-        result_text = f"Структура {repo}/{path or '(root)'}:\n\n"
-        for item in tree[:50]:
+        
+        # Filter by depth if recursive
+        if recursive and max_depth > 0:
+            base_depth = path.count("/") if path else 0
+            max_allowed_depth = base_depth + min(max_depth, 5)
+            tree = [
+                item for item in tree
+                if item.get("path", "").count("/") <= max_allowed_depth
+            ]
+        elif not recursive:
+            # Only show items at current level
+            base_depth = path.count("/") + 1 if path else 1
+            tree = [
+                item for item in tree
+                if item.get("path", "").count("/") == base_depth - 1 or
+                (item.get("path", "").count("/") == base_depth and item.get("type") == "blob")
+            ]
+        
+        result_text = f"Структура {repo}/{path or '(root)'}"
+        if recursive:
+            result_text += f" (рекурсивно, глубина: {max_depth})"
+        result_text += ":\n\n"
+        
+        for item in tree[:100]:
             icon = "📁" if item.get("type") == "tree" else "📄"
             result_text += f"{icon} {item.get('path', item.get('name', ''))}\n"
-        if len(tree) > 50:
-            result_text += f"\n... и ещё {len(tree) - 50} файлов"
+        if len(tree) > 100:
+            result_text += f"\n... и ещё {len(tree) - 100} файлов"
         return result_text
     except HTTPException as e:
         if e.status_code in (403, 429):
@@ -370,26 +454,38 @@ async def _execute_list_repo_files(
 
 
 async def _execute_get_employee_commits(
-    db: AsyncSession, workspace_id: str, git_username: str, days: int = 60
+    db: AsyncSession, workspace_id: str, git_username: str, days: int = 60,
+    repos: list[str] | None = None, include_files: bool = True
 ) -> str:
     if not git_username:
         return "Ошибка: git_username обязателен."
     git_service = GitProviderService(db)
     try:
-        provider, repos = await git_service.list_repos_edge(workspace_id)
+        provider, all_repos = await git_service.list_repos_edge(workspace_id)
     except HTTPException as e:
         if e.status_code in (403, 429):
             return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
         return f"Ошибка: {e.detail}"
 
-    if not repos:
+    if not all_repos:
         return "Репозитории не найдены."
+
+    # Filter repos if specified
+    if repos:
+        repos_lower = [r.lower() for r in repos]
+        all_repos = [
+            r for r in all_repos
+            if r["full_name"].lower() in repos_lower or
+            any(repo_filter in r["full_name"].lower() for repo_filter in repos_lower)
+        ]
+        if not all_repos:
+            return f"Указанные репозитории не найдены: {', '.join(repos)}"
 
     since = datetime.utcnow() - timedelta(days=days)
     results = []
     git_username_lower = git_username.lower().lstrip("@")
 
-    for repo in repos[:10]:
+    for repo in all_repos[:10]:
         try:
             _, commits = await git_service.list_commits_since_edge(
                 workspace_id,
@@ -403,7 +499,24 @@ async def _execute_get_employee_commits(
                 or git_username_lower in c.get("committer", "").lower()
             ]
             if user_commits:
-                results.append({"repo": repo["full_name"], "commits": user_commits[:5]})
+                # Get files for each commit if include_files is True
+                commits_with_files = []
+                for commit in user_commits[:5]:
+                    commit_data = {
+                        "sha": commit.get("sha", ""),
+                        "message": commit.get("message", ""),
+                        "date": commit.get("date", ""),
+                    }
+                    if include_files:
+                        try:
+                            files = await git_service.list_commit_files_basic(
+                                workspace_id, repo["full_name"], commit.get("sha", "")
+                            )
+                            commit_data["files_changed"] = [f["filename"] for f in files[:10]]
+                        except Exception:
+                            commit_data["files_changed"] = []
+                    commits_with_files.append(commit_data)
+                results.append({"repo": repo["full_name"], "commits": commits_with_files})
         except HTTPException:
             continue
 
@@ -419,7 +532,10 @@ async def _execute_get_employee_commits(
             files_changed = commit.get("files_changed", [])
             text += f"  • {commit_msg} ({commit_date})\n"
             if files_changed:
-                text += f"    Файлы: {', '.join(files_changed[:3])}\n"
+                text += f"    Файлы: {', '.join(files_changed[:5])}"
+                if len(files_changed) > 5:
+                    text += f" и ещё {len(files_changed) - 5}"
+                text += "\n"
         text += "\n"
     return text
 
@@ -442,6 +558,97 @@ async def _execute_get_file_blame(
         return f"Ошибка: {e.detail}"
 
 
+async def _execute_get_commit_details(
+    db: AsyncSession, workspace_id: str, repo: str, commit_sha: str
+) -> str:
+    git_service = GitProviderService(db)
+    try:
+        files = await git_service.list_commit_files_basic(workspace_id, repo, commit_sha)
+        # Get commit info from first commit lookup
+        provider_config = await git_service.get_provider_config(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        
+        commit_info = {"sha": commit_sha, "files": files}
+        
+        if provider_config.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                headers = {
+                    "Authorization": f"Bearer {provider_config.token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": "2022-11-28",
+                }
+                url = f"https://api.github.com/repos/{repo}/commits/{commit_sha}"
+                response = await client.get(url, headers=headers)
+                if response.status_code == 200:
+                    data = response.json()
+                    commit_info["author"] = data.get("commit", {}).get("author", {}).get("name", "")
+                    commit_info["date"] = data.get("commit", {}).get("author", {}).get("date", "")
+                    commit_info["message"] = data.get("commit", {}).get("message", "")
+                    stats = data.get("stats", {})
+                    commit_info["additions"] = stats.get("additions", 0)
+                    commit_info["deletions"] = stats.get("deletions", 0)
+        elif provider_config.provider == "gitlab":
+            # Find project first
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                api_base = provider_config.base_url or "https://gitlab.com/api/v4"
+                headers = {"PRIVATE-TOKEN": provider_config.token}
+                # Lookup project
+                from urllib.parse import quote
+                encoded = quote(repo, safe="")
+                url = f"{api_base}/projects/{encoded}/repository/commits/{commit_sha}"
+                response = await client.get(url, headers=headers)
+                if response.status_code == 200:
+                    data = response.json()
+                    commit_info["author"] = data.get("author_name", "")
+                    commit_info["date"] = data.get("authored_date", "")
+                    commit_info["message"] = data.get("message", "")
+                    stats = data.get("stats", {})
+                    commit_info["additions"] = stats.get("additions", 0)
+                    commit_info["deletions"] = stats.get("deletions", 0)
+        
+        result_text = f"Детали коммита {commit_sha[:8]}:\n\n"
+        result_text += f"Автор: {commit_info.get('author', 'N/A')}\n"
+        result_text += f"Дата: {commit_info.get('date', 'N/A')[:10]}\n"
+        result_text += f"Сообщение: {commit_info.get('message', 'N/A')[:200]}\n"
+        result_text += f"Добавлено: +{commit_info.get('additions', 0)} строк\n"
+        result_text += f"Удалено: -{commit_info.get('deletions', 0)} строк\n\n"
+        
+        if files:
+            result_text += "Изменённые файлы:\n"
+            for f in files[:20]:
+                status_icon = "🆕" if f.get("status") == "added" else "🗑️" if f.get("status") == "removed" else "📝"
+                result_text += f"  {status_icon} {f.get('filename', '')}\n"
+            if len(files) > 20:
+                result_text += f"  ... и ещё {len(files) - 20} файлов\n"
+        
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_get_file_history(
+    db: AsyncSession, workspace_id: str, repo: str, file_path: str, branch: str, limit: int = 10
+) -> str:
+    git_service = GitProviderService(db)
+    try:
+        # Use get_file_contributors but with more details
+        contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch, limit=limit)
+        if not contributors:
+            return f"История изменений файла {file_path} не найдена."
+        
+        result_text = f"История изменений файла {file_path}:\n\n"
+        for i, contrib in enumerate(contributors, 1):
+            result_text += f"{i}. {contrib['author']} ({contrib['date']})\n"
+            result_text += f"   {contrib['message'][:80]}\n"
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
 async def _execute_tool(
     db: AsyncSession, workspace_id: str, tool_name: str, tool_args: dict
 ) -> str | dict:
@@ -454,6 +661,8 @@ async def _execute_tool(
             tool_args.get("query", ""),
             tool_args.get("repo", ""),
             tool_args.get("branch", "main"),
+            tool_args.get("language"),
+            tool_args.get("page", 1),
         )
     if tool_name == "get_file_content":
         return await _execute_get_file_content(
@@ -468,12 +677,16 @@ async def _execute_tool(
             tool_args.get("repo", ""),
             tool_args.get("branch", "main"),
             tool_args.get("path", ""),
+            tool_args.get("recursive", False),
+            tool_args.get("max_depth", 3),
         )
     if tool_name == "get_employee_commits":
         return await _execute_get_employee_commits(
             db, workspace_id,
             tool_args.get("git_username", ""),
             tool_args.get("days", 60),
+            tool_args.get("repos"),
+            tool_args.get("include_files", True),
         )
     if tool_name == "get_file_blame":
         return await _execute_get_file_blame(
@@ -481,6 +694,20 @@ async def _execute_tool(
             tool_args.get("repo", ""),
             tool_args.get("file_path", ""),
             tool_args.get("branch", "main"),
+        )
+    if tool_name == "get_commit_details":
+        return await _execute_get_commit_details(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("commit_sha", ""),
+        )
+    if tool_name == "get_file_history":
+        return await _execute_get_file_history(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
+            tool_args.get("limit", 10),
         )
     if tool_name == "verify_completion":
         # Return the completion result for processing
