@@ -56,10 +56,3 @@ class EdgeCheckFileFinderResponse(BaseModel):
 
     class Config:
         populate_by_name = True
-
-
-class EdgeStreamFileFinderRequest(BaseModel):
-    job_id: str = Field(..., alias="jobId")
-
-    class Config:
-        populate_by_name = True
