@@ -1,113 +1,83 @@
 
-
-# План: Автоматическая очистка зависших File Finder jobs при запуске
+# План: Корректная обработка ошибки 429 Too Many Requests
 
 ## Проблема
 
-При перезапуске бэкенда (сборка, рестарт контейнера) все фоновые процессы File Finder прерываются, но записи в базе остаются со статусом `pending` или `processing`. При следующем нажатии "Завершить" UI находит эти "зависшие" jobs и пытается восстановить сессию, хотя LLM уже не работает.
+После неудачной проверки задачи, если пользователь пытается запустить проверку снова без перезагрузки страницы:
+
+1. Клиентская проверка cooldown не срабатывает (prop `lastAiVerificationAt` содержит старое значение)
+2. Запрос уходит на сервер
+3. Сервер возвращает `429 Too Many Requests`
+4. Catch блок в `startFileFinder` делает `setStep('method-selection')` вместо показа экрана cooldown
+5. Диалог просто закрывается, показывая только toast с ошибкой
+
+При перезагрузке страницы данные задачи обновляются из базы, поэтому клиентская проверка cooldown срабатывает корректно.
 
 ## Решение
 
-Добавить автоматическую очистку зависших jobs в lifespan функцию FastAPI - при каждом запуске сервера все jobs в статусе `pending` или `processing` будут помечены как `failed`.
+Обработать ошибку 429 специальным образом в catch блоке `startFileFinder` - вместо возврата на `method-selection` показывать экран результата с сообщением о cooldown.
 
 ## Изменения
 
-### 1. Модели: Экспортировать FileFinderJob
+### Файл: `src/components/TaskSubmissionWizard.tsx`
 
-**Файл:** `backend/app/db/models/__init__.py`
+**Изменить catch блок в функции `startFileFinder` (строки 281-287):**
 
-Добавить импорт и экспорт модели `FileFinderJob`:
-
-```python
-from app.db.models.file_finder_job import FileFinderJob
-
-__all__ = [
-    # ... существующие модели
-    "FileFinderJob",
-]
-```
-
-### 2. Main: Добавить очистку в lifespan
-
-**Файл:** `backend/app/main.py`
-
-Добавить функцию очистки и вызвать её при старте:
-
-```python
-from datetime import datetime, timezone
-
-from sqlalchemy import or_, update
-
-from app.db.models import FileFinderJob
-from app.db.session import SessionLocal
-
-
-async def cleanup_stale_file_finder_jobs():
-    """Mark any pending/processing file finder jobs as failed on startup.
+```typescript
+} catch (error: any) {
+  console.error('Error starting file finder:', error);
+  setIsFindingFiles(false);
+  
+  // Check if this is a 429 Too Many Requests (cooldown) error
+  if (error?.status === 429) {
+    // Extract remaining time from error message if available
+    const message = error?.message || '';
+    const minutesMatch = message.match(/wait (\d+) minutes/);
+    const remainingMinutes = minutesMatch ? parseInt(minutesMatch[1]) : 30;
     
-    These jobs were interrupted by server restart and will never complete.
-    """
-    async with SessionLocal() as session:
-        result = await session.execute(
-            update(FileFinderJob)
-            .where(
-                or_(
-                    FileFinderJob.status == "pending",
-                    FileFinderJob.status == "processing"
-                )
-            )
-            .values(
-                status="failed",
-                error_message="Job interrupted by server restart",
-                updated_at=datetime.now(timezone.utc),
-            )
-        )
-        await session.commit()
-        
-        if result.rowcount > 0:
-            logger.info(f"Cleaned up {result.rowcount} stale file finder job(s)")
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Manage application lifespan - startup and shutdown events."""
-    # Startup
-    logger.info("Starting application...")
-    await cleanup_stale_file_finder_jobs()  # Добавить вызов
-    start_scheduler()
-    yield
-    # Shutdown
-    logger.info("Shutting down application...")
-    stop_scheduler()
+    setResultPassed(false);
+    setResultData({
+      confidence: 0,
+      reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
+      filesFound: [],
+      type: 'cooldown'
+    });
+    setStep('result');
+    return;
+  }
+  
+  // For other errors, return to method selection and show toast
+  setStep('method-selection');
+  const message = error?.response?.data?.detail || error?.message || "Не удалось запустить поиск";
+  toast({ variant: "destructive", title: "Ошибка", description: message });
+}
 ```
 
-## Логика работы
+## Логика работы после исправления
 
 ```text
-Запуск сервера:
-1. FastAPI вызывает lifespan()
-2. cleanup_stale_file_finder_jobs() выполняет UPDATE
-3. Все jobs со статусом pending/processing → failed
-4. Логируется количество очищенных jobs
-5. Продолжается обычный запуск
+Сценарий: Повторная попытка проверки без перезагрузки страницы
 
-При нажатии "Завершить":
-1. check-active-file-finder не находит активных jobs
-2. Wizard открывается на шаге выбора метода
-3. Пользователь может начать новый поиск
+1. Первая проверка завершилась (успешно или нет)
+2. Бэкенд обновил task.last_ai_verification_at
+3. Пользователь нажимает "Завершить" → "Пусть AI найдет"
+4. Клиентская проверка cooldown НЕ срабатывает (старый prop)
+5. Запрос уходит на /edge/start-file-finder
+6. Сервер проверяет cooldown в базе
+7. Сервер возвращает 429 Too Many Requests
+8. Catch блок проверяет error.status === 429
+9. Показывается экран результата с сообщением о cooldown ✅
 ```
 
 ## Затронутые файлы
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/db/models/__init__.py` | Добавить экспорт FileFinderJob |
-| `backend/app/main.py` | Добавить cleanup_stale_file_finder_jobs() и вызов в lifespan |
+| `src/components/TaskSubmissionWizard.tsx` | Обработка ошибки 429 в catch блоке startFileFinder |
 
-## Преимущества
+## Преимущества решения
 
-1. **Автоматическая очистка** - не нужно вручную выполнять SQL
-2. **Логирование** - видно сколько jobs было очищено
-3. **Корректный error_message** - понятно почему job failed
-4. **Минимальные изменения** - всего 2 файла
-
+1. **Корректное UX** - пользователь видит экран cooldown вместо закрытия диалога
+2. **Минимальные изменения** - только catch блок одной функции
+3. **Консистентность** - то же самое поведение что и при клиентской проверке cooldown
+4. **Сохранение информации** - пользователь видит сколько минут осталось ждать
