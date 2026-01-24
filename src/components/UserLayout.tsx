@@ -54,7 +54,7 @@ const UserLayout = ({ children, username, activeTab, onTabChange }: UserLayoutPr
         </div>
       </header>
 
-      <main className="container mx-auto px-4 py-8">
+      <main className="container mx-auto py-8">
         {children}
       </main>
     </div>
