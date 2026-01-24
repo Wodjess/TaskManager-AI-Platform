@@ -268,10 +268,10 @@ const TaskSubmissionWizard = ({
   // SSE-based streaming for file finder status
   const streamFileFinderStatus = async (jobId: string) => {
     const token = localStorage.getItem('access_token');
-    const baseUrl = import.meta.env.VITE_API_URL || '';
+    const API_URL = (import.meta.env.VITE_API_URL || 'https://dev.swifttask.ru/api/v1').replace(/^['"]+|['"]+$/g, '');
 
     try {
-      const response = await fetch(`${baseUrl}/api/v1/edge/stream-file-finder-status`, {
+      const response = await fetch(`${API_URL}/edge/stream-file-finder-status`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
