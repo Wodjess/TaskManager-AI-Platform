@@ -1,154 +1,267 @@
 
-# План: Восстановление сессии File Finder
+# План: Проверка активного File Finder при нажатии "Завершить"
 
-## Проблема
+## Цель
 
-Когда пользователь случайно закрывает окно "Пусть AI найдёт", фоновый job продолжает работать. При повторном открытии wizard появляется ошибка "Too many requests" вместо восстановления прогресса.
+При нажатии на кнопку "Завершить" делать один запрос на проверку активного File Finder job. Если активный job найден - сразу открывать wizard на шаге `ai-search` с продолжением polling. Это позволит:
+- Сократить количество лишних запросов
+- Мгновенно восстанавливать сессию без дополнительных действий пользователя
+- Убрать необходимость в вызове `start-file-finder` при восстановлении
 
-## Решение
+## Архитектура решения
 
-Добавить механизм восстановления активных job'ов:
-1. Бэкенд проверяет наличие активного job (`pending` или `processing`)
-2. Если активный job найден — возвращает его ID для продолжения polling
-3. Фронтенд продолжает polling вместо показа ошибки
+```text
++-------------------+    1. Click "Завершить"    +--------------------+
+|    TaskCard       | -------------------------> | check-active-job   |
++-------------------+                            +--------------------+
+                                                          |
+                    +-------------------------------------+
+                    |                                     |
+           v-- No active job                   v-- Active job found
+   +-------------------+                      +------------------------+
+   | Open wizard at    |                      | Open wizard at         |
+   | method-selection  |                      | ai-search + start poll |
+   +-------------------+                      +------------------------+
+```
 
 ## Изменения
 
-### 1. Backend: `backend/app/api/v1/routers/edge_file_finder.py`
+### 1. Backend: Новый endpoint `check-active-file-finder`
 
-**Изменить endpoint `/start-file-finder` (строки 832-844):**
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
 
-```text
-Было:
-- Проверка только на status="pending"
-- Возврат 429 ошибки при активном job
-
-Станет:
-- Проверка на status IN ("pending", "processing")
-- Возврат успешного ответа с существующим jobId
-- Добавить флаг "resumed: true" в ответ
-```
-
-**Изменить схему ответа:**
-
-Добавить поле `resumed` в `EdgeStartFileFinderResponse` для индикации восстановленной сессии.
-
-### 2. Schema: `backend/app/schemas/edge_file_finder.py`
-
-Добавить опциональное поле:
-```python
-class EdgeStartFileFinderResponse(BaseModel):
-    job_id: str
-    status: str
-    message: str
-    resumed: bool = False  # Новое поле
-```
-
-### 3. Frontend: `src/components/TaskSubmissionWizard.tsx`
-
-**Изменить функцию `startFileFinder` (строки 239-258):**
-
-```text
-Было:
-- При получении jobId запускается polling
-
-Станет:
-- Обработка флага "resumed" для показа уведомления
-- Логика не меняется — продолжаем polling с полученным jobId
-```
-
-**Убрать client-side cooldown проверку для resumed jobs:**
-
-Cooldown проверка на фронтенде (строки 212-231) останется как есть, но бэкенд будет возвращать активный job вместо ошибки, что позволит восстановить сессию.
-
-## Логика работы после изменений
-
-```text
-Сценарий: Пользователь закрыл окно и открыл снова
-
-1. Пользователь нажимает "Завершить" → "Пусть AI найдёт"
-2. Frontend проверяет cooldown по lastAiVerificationAt
-   - Если cooldown активен и job завершён → показываем результат cooldown
-   - Если cooldown НЕ активен → отправляем запрос на бэкенд
-3. Backend проверяет активные jobs для этой задачи:
-   - Если найден job со статусом "pending" или "processing":
-     - Возвращаем 202 с job_id и resumed=true
-   - Если нет активного job:
-     - Проверяем cooldown по last_ai_verification_at
-     - Если cooldown активен → 429 ошибка
-     - Если нет → создаём новый job
-4. Frontend получает ответ:
-   - Если resumed=true → показываем toast "Восстановлена предыдущая сессия"
-   - Запускаем polling с полученным job_id
-```
-
-## Условия показа "Too many requests"
-
-429 ошибка будет показываться только когда:
-1. Нет активного job (`pending`/`processing`) для задачи
-2. Прошло менее 30 минут с момента последней AI верификации (`last_ai_verification_at`)
-
----
-
-## Технические детали
-
-### Изменение проверки активного job (edge_file_finder.py)
+**Добавить новый endpoint после `check-file-finder` (~строка 971):**
 
 ```python
-# Строки 832-844: заменить проверку
-from sqlalchemy import or_
+@router.post(
+    "/check-active-file-finder",
+    response_model=EdgeCheckActiveFileFinderResponse,
+)
+async def check_active_file_finder(
+    payload: EdgeCheckActiveFileFinderRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> EdgeCheckActiveFileFinderResponse:
+    """Check if there is an active file finder job for a task."""
+    # Authentication
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    token = auth_header.removeprefix("Bearer ").strip()
+    user, _ = await _get_user_and_payload(db, token)
 
-# Check for active file finder jobs for this task
-active_job_result = await db.execute(
-    select(FileFinderJob).where(
-        FileFinderJob.task_id == task_uuid,
-        or_(
-            FileFinderJob.status == "pending",
-            FileFinderJob.status == "processing"
+    try:
+        task_uuid = uuid.UUID(payload.task_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid task ID") from exc
+
+    # Find active job
+    active_job_result = await db.execute(
+        select(FileFinderJob).where(
+            FileFinderJob.task_id == task_uuid,
+            or_(
+                FileFinderJob.status == "pending",
+                FileFinderJob.status == "processing"
+            )
         )
     )
-)
-active_job = active_job_result.scalars().first()
-if active_job:
-    # Return existing job for resume instead of error
-    return EdgeStartFileFinderResponse(
-        job_id=str(active_job.id),
-        status=active_job.status,
-        message="Resuming existing file finder job",
-        resumed=True,
+    active_job = active_job_result.scalars().first()
+
+    if active_job:
+        tool_log_entries = None
+        if active_job.tool_log:
+            tool_log_entries = [
+                ToolLogEntry(
+                    tool=entry.get("tool", ""),
+                    args=entry.get("args"),
+                    status=entry.get("status", ""),
+                    timestamp=entry.get("timestamp", ""),
+                )
+                for entry in active_job.tool_log
+            ]
+        
+        return EdgeCheckActiveFileFinderResponse(
+            has_active_job=True,
+            job_id=str(active_job.id),
+            status=active_job.status,
+            tool_log=tool_log_entries,
+        )
+
+    return EdgeCheckActiveFileFinderResponse(
+        has_active_job=False,
+        job_id=None,
+        status=None,
+        tool_log=None,
     )
 ```
 
-### Добавление поля в схему (edge_file_finder.py)
+### 2. Backend: Новые схемы для endpoint
+
+**Файл:** `backend/app/schemas/edge_file_finder.py`
+
+**Добавить новые Pydantic модели:**
 
 ```python
-class EdgeStartFileFinderResponse(BaseModel):
-    job_id: str = Field(..., alias="jobId")
-    status: str
-    message: str
-    resumed: bool = False  # Индикатор восстановленной сессии
+class EdgeCheckActiveFileFinderRequest(BaseModel):
+    task_id: str = Field(..., alias="taskId")
+
+    class Config:
+        populate_by_name = True
+
+
+class EdgeCheckActiveFileFinderResponse(BaseModel):
+    has_active_job: bool = Field(..., alias="hasActiveJob")
+    job_id: str | None = Field(None, alias="jobId")
+    status: str | None = None
+    tool_log: list[ToolLogEntry] | None = Field(None, alias="toolLog")
 
     class Config:
         populate_by_name = True
 ```
 
-### Обработка на фронтенде (TaskSubmissionWizard.tsx)
+### 3. Frontend: TaskCard - проверка при нажатии "Завершить"
+
+**Файл:** `src/components/TaskCard.tsx`
+
+**Изменить `handleCompleteClick` (строка 119-121):**
 
 ```typescript
-// В startFileFinder(), после получения data.jobId:
-if (data.resumed) {
-  toast({
-    title: "Сессия восстановлена",
-    description: "Продолжаем отслеживать прогресс поиска",
-  });
+const [isCheckingActiveJob, setIsCheckingActiveJob] = useState(false);
+const [activeJobData, setActiveJobData] = useState<{
+  jobId: string;
+  status: string;
+  toolLog?: any[];
+} | null>(null);
+
+const handleCompleteClick = async () => {
+  setIsCheckingActiveJob(true);
+  try {
+    const data = await api.post<{
+      hasActiveJob: boolean;
+      jobId?: string;
+      status?: string;
+      toolLog?: any[];
+    }>('/edge/check-active-file-finder', { taskId: task.id });
+    
+    if (data.hasActiveJob && data.jobId) {
+      setActiveJobData({
+        jobId: data.jobId,
+        status: data.status || 'processing',
+        toolLog: data.toolLog,
+      });
+    } else {
+      setActiveJobData(null);
+    }
+  } catch (error) {
+    console.error('Error checking active job:', error);
+    setActiveJobData(null);
+  } finally {
+    setIsCheckingActiveJob(false);
+    setCommitSelectorOpen(true);
+  }
+};
+```
+
+**Передать данные в TaskSubmissionWizard (строки 179-190):**
+
+```tsx
+<TaskSubmissionWizard
+  open={commitSelectorOpen}
+  onOpenChange={(open) => {
+    setCommitSelectorOpen(open);
+    if (!open) setActiveJobData(null);
+  }}
+  taskId={task.id}
+  taskTitle={task.title}
+  taskDescription={task.description || ''}
+  username={currentUsername}
+  onSuccess={handleCommitVerificationSuccess}
+  lastAiVerificationAt={task.last_ai_verification_at}
+  lastAiVerificationBy={task.last_ai_verification_by}
+  currentUserId={currentUserId}
+  activeJobData={activeJobData}  // Новый prop
+/>
+```
+
+### 4. Frontend: TaskSubmissionWizard - принять и использовать activeJobData
+
+**Файл:** `src/components/TaskSubmissionWizard.tsx`
+
+**Расширить props интерфейс (строки 37-48):**
+
+```typescript
+interface TaskSubmissionWizardProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  taskId: string;
+  taskTitle: string;
+  taskDescription: string;
+  username: string;
+  onSuccess: () => void;
+  lastAiVerificationAt?: string | null;
+  lastAiVerificationBy?: string | null;
+  currentUserId: string;
+  activeJobData?: {  // Новый prop
+    jobId: string;
+    status: string;
+    toolLog?: any[];
+  } | null;
 }
-pollFileFinderStatus(data.jobId);
+```
+
+**Добавить useEffect для восстановления сессии:**
+
+```typescript
+// Restore active session when dialog opens with activeJobData
+useEffect(() => {
+  if (open && activeJobData?.jobId) {
+    setMethod('ai');
+    setStep('ai-search');
+    setIsFindingFiles(true);
+    if (activeJobData.toolLog) {
+      setToolLog(activeJobData.toolLog);
+    }
+    toast({
+      title: "Сессия восстановлена",
+      description: "Продолжаем отслеживать прогресс поиска",
+    });
+    pollFileFinderStatus(activeJobData.jobId);
+  }
+}, [open, activeJobData]);
+```
+
+## Логика работы после изменений
+
+```text
+Сценарий A: Нет активного job
+1. Пользователь нажимает "Завершить"
+2. TaskCard запрашивает /edge/check-active-file-finder
+3. Получает hasActiveJob: false
+4. Открывает wizard на шаге method-selection
+5. Пользователь выбирает способ сдачи
+
+Сценарий B: Есть активный job
+1. Пользователь нажимает "Завершить"
+2. TaskCard запрашивает /edge/check-active-file-finder
+3. Получает hasActiveJob: true, jobId: "xxx", toolLog: [...]
+4. Передает activeJobData в TaskSubmissionWizard
+5. Wizard открывается сразу на ai-search с toolLog
+6. useEffect запускает pollFileFinderStatus с существующим jobId
+7. Показывается toast "Сессия восстановлена"
 ```
 
 ## Затронутые файлы
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/schemas/edge_file_finder.py` | Добавить поле `resumed: bool` |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Изменить логику проверки активных job |
-| `src/components/TaskSubmissionWizard.tsx` | Добавить toast при восстановлении сессии |
+| `backend/app/schemas/edge_file_finder.py` | Добавить схемы EdgeCheckActiveFileFinderRequest/Response |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Добавить endpoint /check-active-file-finder |
+| `src/components/TaskCard.tsx` | Добавить проверку активного job при клике на "Завершить" |
+| `src/components/TaskSubmissionWizard.tsx` | Добавить prop activeJobData и useEffect для восстановления |
+
+## Преимущества решения
+
+1. **1 запрос вместо многих** - проверка при клике вместо повторного start-file-finder
+2. **Мгновенное восстановление** - wizard сразу открывается на нужном шаге с логом инструментов
+3. **Сохранение текущего функционала** - если нет активного job, всё работает как раньше
+4. **Нет дублирования логики** - используем существующий pollFileFinderStatus
