@@ -16,6 +16,7 @@ class EdgeStartFileFinderResponse(BaseModel):
     job_id: str = Field(..., alias="jobId")
     status: str
     message: str
+    resumed: bool = False
 
     class Config:
         populate_by_name = True

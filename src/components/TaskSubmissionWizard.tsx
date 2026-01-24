@@ -246,6 +246,13 @@ const TaskSubmissionWizard = ({
       if (data.detail) throw new Error(data.detail);
 
       if (data.jobId) {
+        // Show toast if resuming existing session
+        if ((data as any).resumed) {
+          toast({
+            title: "Сессия восстановлена",
+            description: "Продолжаем отслеживать прогресс поиска",
+          });
+        }
         pollFileFinderStatus(data.jobId);
       }
     } catch (error: any) {

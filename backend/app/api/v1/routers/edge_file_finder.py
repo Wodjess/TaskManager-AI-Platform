@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -829,18 +829,24 @@ async def start_file_finder(
             detail="Task does not belong to workspace",
         )
 
-    # Check for active file finder jobs for this task
+    # Check for active file finder jobs for this task (pending or processing)
     active_job_result = await db.execute(
         select(FileFinderJob).where(
             FileFinderJob.task_id == task_uuid,
-            FileFinderJob.status == "pending"
+            or_(
+                FileFinderJob.status == "pending",
+                FileFinderJob.status == "processing"
+            )
         )
     )
     active_job = active_job_result.scalars().first()
     if active_job:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="A file finder job is already running for this task"
+        # Return existing job for resume instead of error
+        return EdgeStartFileFinderResponse(
+            job_id=str(active_job.id),
+            status=active_job.status,
+            message="Resuming existing file finder job",
+            resumed=True,
         )
 
     # Check cooldown (30 minutes)
