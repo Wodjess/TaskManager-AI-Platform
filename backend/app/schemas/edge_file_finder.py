@@ -56,3 +56,20 @@ class EdgeCheckFileFinderResponse(BaseModel):
 
     class Config:
         populate_by_name = True
+
+
+class EdgeCheckActiveFileFinderRequest(BaseModel):
+    task_id: str = Field(..., alias="taskId")
+
+    class Config:
+        populate_by_name = True
+
+
+class EdgeCheckActiveFileFinderResponse(BaseModel):
+    has_active_job: bool = Field(..., alias="hasActiveJob")
+    job_id: str | None = Field(None, alias="jobId")
+    status: str | None = None
+    tool_log: list[ToolLogEntry] | None = Field(None, alias="toolLog")
+
+    class Config:
+        populate_by_name = True
