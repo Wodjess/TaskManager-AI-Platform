@@ -281,6 +281,26 @@ const TaskSubmissionWizard = ({
     } catch (error: any) {
       console.error('Error starting file finder:', error);
       setIsFindingFiles(false);
+      
+      // Check if this is a 429 Too Many Requests (cooldown) error
+      if (error?.status === 429) {
+        // Extract remaining time from error message if available
+        const message = error?.message || '';
+        const minutesMatch = message.match(/wait (\d+) minutes/);
+        const remainingMinutes = minutesMatch ? parseInt(minutesMatch[1]) : 30;
+        
+        setResultPassed(false);
+        setResultData({
+          confidence: 0,
+          reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
+          filesFound: [],
+          type: 'cooldown'
+        });
+        setStep('result');
+        return;
+      }
+      
+      // For other errors, return to method selection and show toast
       setStep('method-selection');
       const message = error?.response?.data?.detail || error?.message || "Не удалось запустить поиск";
       toast({ variant: "destructive", title: "Ошибка", description: message });
