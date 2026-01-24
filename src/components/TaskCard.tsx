@@ -51,6 +51,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     status: string;
     toolLog?: any[];
   } | null>(null);
+  const [shouldRefreshTaskOnClose, setShouldRefreshTaskOnClose] = useState(false);
   const { toast } = useToast();
   
   const getStatusIcon = (status: string) => {
@@ -182,36 +183,54 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     }
   };
 
-  const handleCommitVerificationSuccess = async () => {
-    // Reload task from database to get updated verification_history
-    const workspaceId = parseAccessToken()?.workspace_id;
-    if (!workspaceId) {
-      return;
-    }
-    const updatedTask = await api.post<Task>('/tasks/get', {
-      workspace_uuid: workspaceId,
-      task_id: task.id,
-    });
+  const handleCommitVerificationSuccess = () => {
+    // Don't update task list immediately - this would cause TaskCard to unmount
+    // and close the dialog before user can read the result.
+    // Instead, set a flag to refresh the task when dialog closes.
+    setShouldRefreshTaskOnClose(true);
+  };
 
-    if (updatedTask && onStatusChange) {
-      // If verification passed, task status will be 'completed'
-      // If failed, status stays the same but verification_history is updated
-      const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
-      onStatusChange(task.id, newStatus);
-    }
+  const handleDialogClose = async (open: boolean) => {
+    setCommitSelectorOpen(open);
     
-    // Don't close dialog - let user read the result and close manually
-    // Dialog will be closed when user clicks "Закрыть" button
+    if (!open) {
+      // Dialog is closing - clean up active job data
+      setActiveJobData(null);
+      
+      // If verification succeeded, refresh task data now
+      if (shouldRefreshTaskOnClose) {
+        setShouldRefreshTaskOnClose(false);
+        
+        const workspaceId = parseAccessToken()?.workspace_id;
+        if (!workspaceId) return;
+        
+        try {
+          const updatedTask = await api.post<Task>('/tasks/get', {
+            workspace_uuid: workspaceId,
+            task_id: task.id,
+          });
+
+          if (updatedTask) {
+            // Prefer onTaskUpdated if available (cleaner, no extra DB calls)
+            if (onTaskUpdated) {
+              onTaskUpdated(updatedTask);
+            } else if (onStatusChange) {
+              const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+              onStatusChange(task.id, newStatus);
+            }
+          }
+        } catch (error) {
+          console.error('Failed to refresh task after verification:', error);
+        }
+      }
+    }
   };
 
   return (
     <>
       <TaskSubmissionWizard
         open={commitSelectorOpen}
-        onOpenChange={(open) => {
-          setCommitSelectorOpen(open);
-          if (!open) setActiveJobData(null);
-        }}
+        onOpenChange={handleDialogClose}
         taskId={task.id}
         taskTitle={task.title}
         taskDescription={task.description || ''}
