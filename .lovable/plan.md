@@ -1,176 +1,163 @@
 
 
-# План: Улучшение File Finder - расширение инструментов поиска кода
+# План: Исправления по отчету File Finder AI агента
 
-## Обзор
+## Выявленные проблемы
 
-File Finder - AI агент для верификации задач без выбора конкретного коммита. Сейчас у него 6 инструментов для поиска кода. Предлагаемые улучшения значительно расширят его возможности.
+AI агент протестировал все инструменты и нашёл следующие недостатки:
 
-## Текущее состояние инструментов
+| Инструмент | Проблема |
+|------------|----------|
+| `get_employee_commits` | SHA коммитов собирается, но **не выводится** в текстовом ответе |
+| `get_file_history` | SHA коммитов **не запрашивается** из API и не выводится |
+| `get_commit_details` | Требует SHA, но его сложно получить из других инструментов |
 
-| Инструмент | Возможности | Ограничения |
-|------------|-------------|-------------|
-| `search_code` | Поиск по тексту в репо | Нет regex, нет фильтрации по языку, до 10 результатов |
-| `get_file_content` | Содержимое + 5 авторов | Нет истории изменений файла |
-| `get_employee_commits` | Коммиты за N дней | Нет фильтрации по репо, нет изменённых файлов в ответе |
-| `list_repo_files` | Структура папки | Один уровень вложенности |
-| `get_file_blame` | 10 последних авторов | Нет детализации по строкам |
+## Критические исправления
 
-## Предлагаемые изменения
+### 1. Добавить SHA в вывод `get_employee_commits`
 
-### 1. Улучшение `search_code` - Regex, фильтрация, пагинация
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+**Строки:** 526-540
 
-**Изменения в файле:** `backend/app/services/git_providers.py`
-
-Расширить метод `search_code`:
-```python
-async def search_code(
-    self,
-    workspace_id: str,
-    repo: str,
-    query: str,
-    branch: str = "main",
-    per_page: int = 10,
-    page: int = 1,              # NEW: пагинация
-    language: str | None = None, # NEW: фильтр по языку (python, typescript, etc)
-    use_regex: bool = False,     # NEW: regex поиск
-) -> dict[str, Any]:
+Текущий вывод:
+```
+  • commit message (2024-01-15)
+    Файлы: file1.py, file2.py
 ```
 
-**Изменения в файле:** `backend/app/api/v1/routers/edge_file_finder.py`
+Исправленный вывод:
+```
+  • [abc123f] commit message (2024-01-15)
+    Файлы: file1.py, file2.py
+```
 
-Обновить определение инструмента:
+Изменение: добавить `commit.get("sha", "")[:7]` в формат строки.
+
+---
+
+### 2. Добавить SHA в `get_file_history`
+
+**Файл:** `backend/app/services/git_providers.py`
+**Метод:** `get_file_contributors` (строки 1879-1940)
+
+Текущий возврат:
 ```python
-SEARCH_CODE_TOOL = {
+{
+    "author": "...",
+    "date": "...",
+    "message": "..."
+}
+```
+
+Исправленный возврат:
+```python
+{
+    "sha": commit.get("sha", "") or commit.get("id", ""),  # GitHub: sha, GitLab: id
+    "author": "...",
+    "date": "...",
+    "message": "..."
+}
+```
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+**Функция:** `_execute_get_file_history` (строки 631-649)
+
+Текущий вывод:
+```
+1. Author Name (2024-01-15)
+   Commit message here
+```
+
+Исправленный вывод:
+```
+1. [abc123f] Author Name (2024-01-15)
+   Commit message here
+```
+
+---
+
+### 3. Добавить SHA в вывод `get_file_blame`
+
+**Файл:** `backend/app/services/git_providers.py`
+**Метод:** `get_file_contributors` (строки 1879-1940)
+
+Добавить `sha` в возвращаемый словарь (см. пункт 2).
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+**Функция:** `_execute_get_file_blame` (строки 543-558)
+
+Текущий вывод:
+```
+• Author Name (2024-01-15): Commit message
+```
+
+Исправленный вывод:
+```
+• [abc123f] Author Name (2024-01-15): Commit message
+```
+
+---
+
+## Дополнительные улучшения (из предложений AI)
+
+### 4. Добавить фильтрацию по типу файлов в `list_repo_files`
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+
+Добавить параметр `extensions` в `LIST_REPO_FILES_TOOL`:
+```python
+"extensions": {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Фильтр по расширениям файлов (например: ['.py', '.ts'])"
+}
+```
+
+Обновить `_execute_list_repo_files` для фильтрации результатов.
+
+---
+
+### 5. Добавить инструмент `search_files_by_name` (glob-поиск)
+
+Новый инструмент для поиска файлов по имени/паттерну:
+
+```python
+SEARCH_FILES_BY_NAME_TOOL = {
     "type": "function",
     "function": {
-        "name": "search_code",
-        "description": "Поиск по коду в репозитории с поддержкой regex и фильтрации по языку",
+        "name": "search_files_by_name",
+        "description": "Поиск файлов по имени или glob-паттерну (например: '*.test.ts', 'auth*.py')",
         "parameters": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Поисковый запрос или regex паттерн"},
-                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "repo": {"type": "string", "description": "Полное имя репозитория"},
+                "pattern": {"type": "string", "description": "Glob-паттерн для поиска"},
                 "branch": {"type": "string", "default": "main"},
-                "language": {"type": "string", "description": "Язык программирования (python, typescript, javascript, go, java и т.д.)"},
-                "use_regex": {"type": "boolean", "default": False, "description": "Использовать regex для поиска"},
-                "page": {"type": "integer", "default": 1, "description": "Страница результатов"},
             },
-            "required": ["query", "repo"],
+            "required": ["repo", "pattern"],
         },
     },
 }
 ```
 
-**Примечание:** GitHub Code Search API не поддерживает regex напрямую. Для regex-поиска потребуется:
-- Для GitHub: использовать Content API + локальная фильтрация
-- Для GitLab: использовать Advanced Search с `scope=blobs`
-
-Фильтрация по языку:
-- GitHub: добавить `language:python` в query
-- GitLab: добавить расширения файлов в фильтр
+Реализация через `list_repo_files` с recursive=True и фильтрацией по fnmatch.
 
 ---
 
-### 2. Улучшение `get_file_content` - История изменений
+### 6. Добавить инструмент `list_branches`
 
-**Изменения в файле:** `backend/app/services/git_providers.py`
+Новый инструмент для получения веток репозитория:
 
-Добавить новый метод:
 ```python
-async def get_file_history(
-    self,
-    workspace_id: str,
-    repo: str,
-    file_path: str,
-    branch: str = "main",
-    limit: int = 10,
-) -> list[dict[str, Any]]:
-    """
-    Get file change history.
-    Returns: [{"sha", "author", "date", "message", "additions", "deletions"}]
-    """
-```
-
-**Изменения в файле:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-Добавить новый инструмент:
-```python
-GET_FILE_HISTORY_TOOL = {
+LIST_BRANCHES_TOOL = {
     "type": "function",
     "function": {
-        "name": "get_file_history",
-        "description": "Получить историю изменений файла с подробностями коммитов",
+        "name": "list_branches",
+        "description": "Получить список веток репозитория",
         "parameters": {
             "type": "object",
             "properties": {
-                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
-                "file_path": {"type": "string", "description": "Путь к файлу"},
-                "branch": {"type": "string", "default": "main"},
-                "limit": {"type": "integer", "default": 10, "description": "Количество записей"},
-            },
-            "required": ["repo", "file_path"],
-        },
-    },
-}
-```
-
----
-
-### 3. Улучшение `get_employee_commits` - Фильтрация и файлы
-
-**Изменения в файле:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-Обновить определение инструмента:
-```python
-GET_EMPLOYEE_COMMITS_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "get_employee_commits",
-        "description": "Получить коммиты сотрудника с измененными файлами",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "git_username": {"type": "string", "description": "Git username сотрудника"},
-                "days": {"type": "integer", "default": 60},
-                "repos": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Фильтр по репозиториям (опционально). Если не указано - все репо"
-                },
-                "include_files": {"type": "boolean", "default": True, "description": "Включить список измененных файлов"}
-            },
-            "required": ["git_username"],
-        },
-    },
-}
-```
-
-Обновить executor `_execute_get_employee_commits`:
-- Добавить параметр `repos` для фильтрации
-- Добавить вызов `list_commit_files_basic` для получения изменённых файлов
-
----
-
-### 4. Улучшение `list_repo_files` - Рекурсивный обход
-
-**Изменения в файле:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-Обновить определение:
-```python
-LIST_REPO_FILES_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "list_repo_files",
-        "description": "Получить структуру файлов репозитория с опциональным рекурсивным обходом",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
-                "branch": {"type": "string", "default": "main"},
-                "path": {"type": "string", "default": "", "description": "Путь к директории"},
-                "recursive": {"type": "boolean", "default": False, "description": "Рекурсивный обход"},
-                "max_depth": {"type": "integer", "default": 3, "description": "Максимальная глубина (1-5)"},
+                "repo": {"type": "string", "description": "Полное имя репозитория"},
             },
             "required": ["repo"],
         },
@@ -178,206 +165,33 @@ LIST_REPO_FILES_TOOL = {
 }
 ```
 
-**Примечание:** `get_repo_tree` уже поддерживает `recursive=True` для GitLab. Для GitHub тоже (params: `recursive: 1`). Нужно добавить:
-- Параметр `max_depth` для ограничения глубины
-- Фильтрацию результатов по глубине
+Использовать существующий метод `list_branches_edge` из `GitProviderService`.
 
 ---
 
-### 5. Улучшение `get_file_blame` - Детализация по строкам
+## Итоговый список изменений
 
-**Изменения в файле:** `backend/app/services/git_providers.py`
-
-Добавить метод:
-```python
-async def get_file_blame_detailed(
-    self,
-    workspace_id: str,
-    repo: str,
-    file_path: str,
-    branch: str = "main",
-    start_line: int | None = None,
-    end_line: int | None = None,
-) -> list[dict[str, Any]]:
-    """
-    Get detailed blame information for file.
-    Returns: [{"lines": "1-15", "author", "date", "commit_sha", "content_preview"}]
-    """
-```
-
-API endpoints:
-- GitHub: `GET /repos/{owner}/{repo}/blame/{commit_sha}/{path}` (не официальный, но работает)
-- GitLab: `GET /projects/{id}/repository/files/{file_path}/blame?ref={branch}`
-
----
-
-### 6. Новые инструменты
-
-#### 6.1 `get_commit_details`
-
-**Файл:** `backend/app/services/git_providers.py`
-```python
-async def get_commit_details(
-    self,
-    workspace_id: str,
-    repo: str,
-    commit_sha: str,
-) -> dict[str, Any]:
-    """
-    Get detailed commit information.
-    Returns: {sha, message, author, date, files_changed, additions, deletions, parent_shas}
-    """
-```
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-```python
-GET_COMMIT_DETAILS_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "get_commit_details",
-        "description": "Получить детали коммита: автор, сообщение, изменённые файлы, статистика",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string"},
-                "commit_sha": {"type": "string", "description": "SHA коммита"},
-            },
-            "required": ["repo", "commit_sha"],
-        },
-    },
-}
-```
-
-#### 6.2 `find_dependencies`
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-```python
-FIND_DEPENDENCIES_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "find_dependencies",
-        "description": "Найти файлы, которые импортируют или используют указанный файл/модуль",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string"},
-                "file_path": {"type": "string", "description": "Путь к файлу или имя модуля"},
-                "branch": {"type": "string", "default": "main"},
-            },
-            "required": ["repo", "file_path"],
-        },
-    },
-}
-```
-
-Реализация через `search_code` с паттернами импорта:
-- Python: `import module_name`, `from module_name import`
-- TypeScript/JS: `import ... from 'path'`, `require('path')`
-
-#### 6.3 `compare_commits` (опционально)
-
-Сравнение двух коммитов для понимания изменений между ними.
-
----
-
-## Изменения по файлам
-
-### `backend/app/services/git_providers.py`
-
-| Изменение | Строки |
-|-----------|--------|
-| Расширить `search_code` - добавить `page`, `language`, `use_regex` | ~1674-1818 |
-| Добавить `get_file_history` | Новый метод |
-| Добавить `get_file_blame_detailed` | Новый метод |
-| Добавить `get_commit_details` | Новый метод |
-
-### `backend/app/api/v1/routers/edge_file_finder.py`
-
-| Изменение | Строки |
-|-----------|--------|
-| Обновить `SEARCH_CODE_TOOL` | ~52-67 |
-| Обновить `GET_EMPLOYEE_COMMITS_TOOL` | ~103-117 |
-| Обновить `LIST_REPO_FILES_TOOL` | ~86-101 |
-| Добавить `GET_FILE_HISTORY_TOOL` | Новый |
-| Добавить `GET_COMMIT_DETAILS_TOOL` | Новый |
-| Добавить `FIND_DEPENDENCIES_TOOL` | Новый |
-| Обновить `ALL_TOOLS` список | ~165-173 |
-| Добавить executor'ы для новых инструментов | ~445-493 |
-| Обновить system prompt | ~176-212 |
-
----
-
-## Приоритизация
-
-### Высокий приоритет (критично для поиска):
-1. **`get_employee_commits` + файлы** - Агенту нужно знать какие файлы изменил исполнитель
-2. **`get_commit_details`** - Детальная информация о конкретном коммите
-3. **`list_repo_files` + recursive** - Полная структура репозитория
-
-### Средний приоритет (улучшение качества):
-4. **`search_code` + language filter** - Фильтрация по языку снизит шум
-5. **`get_file_history`** - История изменений файла
-6. **`get_file_blame_detailed`** - Детализация по строкам
-
-### Низкий приоритет (дополнительные возможности):
-7. **`find_dependencies`** - Поиск зависимостей
-8. **`search_code` + regex** - Сложная реализация, ограниченная польза
-
----
-
-## Технические детали
-
-### Ограничения API
-
-**GitHub:**
-- Code Search API: 10 запросов/мин для неаутентифицированных, 30/мин для аутентифицированных
-- Нет нативной поддержки regex в search
-- Blame API неофициальный
-
-**GitLab:**
-- Лимиты зависят от инстанса
-- Advanced Search требует Elasticsearch (не на всех инстансах)
-- Blame API официальный: `/files/{path}/blame`
-
-### Обработка ошибок
-
-Все новые методы должны следовать паттерну существующих:
-```python
-try:
-    # API call
-except HTTPException as e:
-    if e.status_code in (403, 429):
-        return json.dumps({"error": "rate_limited", "message": "..."})
-    return f"Ошибка: {e.detail}"
-```
-
-### Обновление System Prompt
-
-Добавить описание новых инструментов в `_build_system_prompt`:
-```python
-ИНСТРУМЕНТЫ:
-- list_repos: Список доступных репозиториев
-- search_code: Поиск по коду (поддержка фильтрации по языку)
-- get_file_content: Содержимое файла с авторами
-- get_file_history: История изменений файла (NEW)
-- list_repo_files: Структура репозитория (рекурсивный обход)
-- get_employee_commits: Коммиты сотрудника с измененными файлами
-- get_commit_details: Детали конкретного коммита (NEW)
-- get_file_blame: Авторы файла с детализацией по строкам
-- find_dependencies: Поиск файлов, использующих модуль (NEW)
-- verify_completion: ФИНАЛЬНЫЙ ШАГ
-```
+| Файл | Изменение | Приоритет |
+|------|-----------|-----------|
+| `backend/app/services/git_providers.py` | Добавить `sha` в возврат `get_file_contributors` | Высокий |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_employee_commits` | Высокий |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_file_history` | Высокий |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_file_blame` | Высокий |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Добавить `extensions` в `list_repo_files` | Средний |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Новый инструмент `search_files_by_name` | Средний |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Новый инструмент `list_branches` | Низкий |
 
 ---
 
 ## Ожидаемый результат
 
-После внедрения всех улучшений File Finder сможет:
+После исправлений AI агент сможет:
 
-1. **Быстрее находить релевантные файлы** - фильтрация по языку, recursive tree
-2. **Точнее определять авторство** - детальный blame, история изменений
-3. **Понимать контекст изменений** - детали коммитов, список файлов в коммите
-4. **Находить связанный код** - поиск зависимостей
+1. **Получать SHA коммитов** из `get_employee_commits`, `get_file_history`, `get_file_blame`
+2. **Использовать SHA** для вызова `get_commit_details` и получения подробной информации
+3. **Фильтровать файлы** по расширениям при анализе структуры репозитория
+4. **Искать файлы по имени** с использованием glob-паттернов
+5. **Видеть ветки** репозитория для работы с feature-branches
 
-Это повысит confidence score агента и снизит количество false-negative результатов.
+Это устранит главную проблему: сейчас агенту сложно связать изменения файлов с конкретными коммитами, потому что SHA не передаётся между инструментами.
 
