@@ -1,99 +1,62 @@
 
-# План: Исправление автозакрытия диалога при успешной проверке
+## Цель
+Исправить ситуацию, когда после успешной проверки задачи (экран “Проверка пройдена!”) модальное окно закрывается сразу же и пользователь не успевает прочитать отчёт агента.
 
-## Проблема
+## Диагностика (почему закрывается)
+Мы уже убрали прямое закрытие `setCommitSelectorOpen(false)`, но окно всё равно закрывается по другой причине:
 
-При успешной проверке задачи экран результата сразу закрывается, не давая пользователю прочитать отчёт агента.
+1. При успехе File Finder бэкенд **сам** ставит задаче `status = "completed"` (это видно в `backend/app/api/v1/routers/edge_file_finder.py`, блок “If passed, also update task status”).
+2. Во фронтенде, после успеха, `TaskSubmissionWizard` вызывает `onSuccess()`.
+3. В `TaskCard` `onSuccess` сейчас делает:
+   - `/tasks/get`
+   - затем вызывает `onStatusChange(...)`, а родитель (`src/pages/Tasks.tsx` и `AdminPanel.tsx`) делает `fetchUserTasks()/fetchTasks()`.
+4. После обновления списка задач задача исчезает из “активных” и уезжает в “completed” секцию, поэтому `TaskCard` **размонтируется**.
+5. Вместе с `TaskCard` размонтируется и `TaskSubmissionWizard` → модальное окно “как бы само” закрывается.
 
-Причина:
-1. В `pollFileFinderStatus` после успешной проверки вызывается `setStep('result')`, затем сразу `onSuccess()`
-2. `onSuccess` -> `handleCommitVerificationSuccess` в TaskCard.tsx
-3. `handleCommitVerificationSuccess` вызывает `setCommitSelectorOpen(false)` на строке 204
-4. Диалог закрывается мгновенно
+То есть проблема не в Radix Dialog, а в том, что мы обновляем список задач до того, как пользователь успел прочитать результат.
 
-## Решение
+## Решение (что меняем в логике)
+Переносим обновление задачи/списка задач **на момент закрытия окна пользователем**, а не на момент успешной проверки.
 
-Убрать закрытие диалога из `handleCommitVerificationSuccess`. Пользователь должен сам закрыть диалог кнопкой "Закрыть" после просмотра результата.
+### Идея
+- Когда проверка завершилась (и `TaskSubmissionWizard` вызвал `onSuccess()`), мы **только ставим флаг** “нужно обновить задачу позже”.
+- Когда пользователь нажимает “Закрыть” (или окно закрывается любым способом), в обработчике `onOpenChange(false)` мы:
+  - делаем `/tasks/get`,
+  - прокидываем обновлённую задачу наружу через `onTaskUpdated(updatedTask)` (предпочтительно),
+  - если `onTaskUpdated` не передан — используем fallback через `onStatusChange(...)`.
 
-Это соответствует комментарию в коде (строка 179):
-```typescript
-// Result window never auto-closes - user must click Close button
-```
+Так окно остаётся открытым, пользователь читает отчёт, а обновление списка задач происходит уже после закрытия.
 
-## Изменения
+## План изменений (код)
+### 1) `src/components/TaskCard.tsx`
+**Добавить state-флаг:**
+- `shouldRefreshTaskOnClose` (boolean)
 
-### Файл: `src/components/TaskCard.tsx`
+**Изменить `handleCommitVerificationSuccess`:**
+- убрать немедленный вызов `onStatusChange(...)`
+- вместо этого: `setShouldRefreshTaskOnClose(true)`
 
-**Изменить функцию `handleCommitVerificationSuccess` (строки 185-205):**
+**Расширить обработчик `onOpenChange` у `TaskSubmissionWizard`:**
+- при `open === false`:
+  - если `shouldRefreshTaskOnClose === true`:
+    - запросить обновлённую задачу через `/tasks/get`
+    - если есть `onTaskUpdated` → вызвать `onTaskUpdated(updatedTask)` (лучший вариант, без лишних “Статус обновлён” toast и без лишнего PATCH в БД)
+    - иначе если есть `onStatusChange` → вызвать `onStatusChange(task.id, updatedTask.status)`
+  - сбросить `shouldRefreshTaskOnClose` в `false`
+  - как и раньше, очистить `activeJobData`
 
-До:
-```typescript
-const handleCommitVerificationSuccess = async () => {
-  // Reload task from database to get updated verification_history
-  const workspaceId = parseAccessToken()?.workspace_id;
-  if (!workspaceId) {
-    return;
-  }
-  const updatedTask = await api.post<Task>('/tasks/get', {
-    workspace_uuid: workspaceId,
-    task_id: task.id,
-  });
+### 2) (Опционально, если захотим дополнительно усилить UX)
+Ничего больше не трогаем, чтобы минимально вмешаться. Если после фикса окажется, что в некоторых сценариях всё ещё бывают закрытия — тогда будет смысл вынести модалку на уровень выше списка задач, но это уже более крупный рефакторинг и не обязателен для текущей проблемы.
 
-  if (updatedTask && onStatusChange) {
-    const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
-    onStatusChange(task.id, newStatus);
-  }
-  
-  // Force re-render by closing and reopening if needed
-  setCommitSelectorOpen(false);  // ← ЭТО ЗАКРЫВАЕТ ДИАЛОГ
-};
-```
-
-После:
-```typescript
-const handleCommitVerificationSuccess = async () => {
-  // Reload task from database to get updated verification_history
-  const workspaceId = parseAccessToken()?.workspace_id;
-  if (!workspaceId) {
-    return;
-  }
-  const updatedTask = await api.post<Task>('/tasks/get', {
-    workspace_uuid: workspaceId,
-    task_id: task.id,
-  });
-
-  if (updatedTask && onStatusChange) {
-    const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
-    onStatusChange(task.id, newStatus);
-  }
-  
-  // Don't close dialog - let user read the result and close manually
-  // Dialog will be closed when user clicks "Закрыть" button
-};
-```
-
-## Логика работы после исправления
-
-```text
-Успешная проверка:
-1. File Finder завершает работу с confidence >= 75
-2. setStep('result') - показывает экран результата
-3. onSuccess() вызывается
-4. handleCommitVerificationSuccess обновляет данные задачи
-5. Диалог остаётся открытым ✅
-6. Пользователь читает отчёт агента
-7. Пользователь нажимает "Закрыть"
-8. Диалог закрывается
-```
+## Как проверить после внедрения
+1. Взять задачу в статусе `in_progress`.
+2. Запустить AI проверку и добиться успеха (экран “Проверка пройдена!” + отчёт).
+3. Убедиться:
+   - окно **не закрывается само**
+   - пользователь может читать отчёт сколько угодно
+4. Нажать “Закрыть”:
+   - задача пропадает из активных и появляется в выполненных (ожидаемо)
+   - нет внезапных “прыжков”/закрытий до нажатия “Закрыть”.
 
 ## Затронутые файлы
-
-| Файл | Изменение |
-|------|-----------|
-| `src/components/TaskCard.tsx` | Убрать `setCommitSelectorOpen(false)` из `handleCommitVerificationSuccess` |
-
-## Преимущества
-
-1. **Пользователь видит результат** - может прочитать отчёт агента полностью
-2. **Консистентность** - соответствует поведению для неуспешных проверок
-3. **Минимальное изменение** - удаление одной строки кода
+- `src/components/TaskCard.tsx` (основной и, вероятно, единственный файл для фикса)
