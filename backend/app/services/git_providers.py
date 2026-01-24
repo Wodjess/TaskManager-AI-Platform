@@ -1678,13 +1678,49 @@ class GitProviderService:
         query: str,
         branch: str = "main",
         per_page: int = 10,
+        page: int = 1,
+        language: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search code in repository using GitHub/GitLab Search API.
         Returns: [{"file_path", "snippet", "url", "author"}]
+        
+        Args:
+            workspace_id: Workspace ID
+            repo: Full repository name (owner/repo)
+            query: Search query
+            branch: Branch name (default: main)
+            per_page: Results per page (default: 10, max: 30)
+            page: Page number for pagination (default: 1)
+            language: Optional language filter (python, typescript, javascript, go, java, etc.)
         """
         provider = await self._resolve_provider(workspace_id)
         timeout = httpx.Timeout(30.0)
+
+        # Language extension mapping for GitLab filtering
+        LANGUAGE_EXTENSIONS: dict[str, list[str]] = {
+            "python": [".py"],
+            "typescript": [".ts", ".tsx"],
+            "javascript": [".js", ".jsx"],
+            "go": [".go"],
+            "java": [".java"],
+            "rust": [".rs"],
+            "c": [".c", ".h"],
+            "cpp": [".cpp", ".hpp", ".cc", ".cxx"],
+            "csharp": [".cs"],
+            "ruby": [".rb"],
+            "php": [".php"],
+            "swift": [".swift"],
+            "kotlin": [".kt", ".kts"],
+            "scala": [".scala"],
+            "sql": [".sql"],
+            "html": [".html", ".htm"],
+            "css": [".css", ".scss", ".sass", ".less"],
+            "yaml": [".yaml", ".yml"],
+            "json": [".json"],
+            "markdown": [".md"],
+            "shell": [".sh", ".bash"],
+        }
 
         if provider.provider == "github":
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -1694,10 +1730,18 @@ class GitProviderService:
                     "Accept": "application/vnd.github+json",
                     "X-GitHub-Api-Version": "2022-11-28",
                 }
+                
+                # Build query with language filter
+                search_query = f"{query} repo:{repo}"
+                if language:
+                    lang_lower = language.lower()
+                    search_query += f" language:{lang_lower}"
+                
                 search_url = f"{GITHUB_API_BASE}/search/code"
                 params = {
-                    "q": f"{query} repo:{repo}",
-                    "per_page": per_page,
+                    "q": search_query,
+                    "per_page": min(per_page, 30),  # GitHub max is 100, but we limit to 30
+                    "page": page,
                 }
                 response = await client.get(search_url, headers=headers, params=params)
                 if response.status_code == 403 or response.status_code == 429:
@@ -1722,6 +1766,7 @@ class GitProviderService:
                     )
                 data = response.json()
                 items = data.get("items", [])
+                total_count = data.get("total_count", 0)
 
                 results = []
                 for item in items[:per_page]:
@@ -1753,6 +1798,8 @@ class GitProviderService:
                         else "",
                         "url": item.get("html_url", ""),
                         "author": author,
+                        "total_count": total_count,
+                        "page": page,
                     })
                 return results
 
@@ -1765,10 +1812,11 @@ class GitProviderService:
                 web_base = _gitlab_web_base(api_base)
                 headers = {"PRIVATE-TOKEN": provider.token}
                 search_url = f"{api_base}/projects/{project['id']}/search"
-                params = {
+                params: dict[str, Any] = {
                     "scope": "blobs",
                     "search": query,
-                    "per_page": per_page,
+                    "per_page": min(per_page, 30),
+                    "page": page,
                 }
                 response = await client.get(search_url, headers=headers, params=params)
                 if response.status_code == 403 or response.status_code == 429:
@@ -1787,6 +1835,16 @@ class GitProviderService:
                         detail=f"GitLab Search API error: {response.text[:200]}"
                     )
                 items = response.json()
+
+                # Filter by language extensions if specified
+                if language:
+                    lang_lower = language.lower()
+                    extensions = LANGUAGE_EXTENSIONS.get(lang_lower, [])
+                    if extensions:
+                        items = [
+                            item for item in items
+                            if any(item.get("path", "").endswith(ext) for ext in extensions)
+                        ]
 
                 results = []
                 for item in items[:per_page]:
@@ -1812,6 +1870,7 @@ class GitProviderService:
                         "snippet": item.get("data", "")[:300],
                         "url": f"{web_base}/{repo}/-/blob/{branch}/{file_path}",
                         "author": author,
+                        "page": page,
                     })
                 return results
 
