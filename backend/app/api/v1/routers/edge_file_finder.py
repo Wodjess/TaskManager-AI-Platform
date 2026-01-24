@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import AsyncGenerator
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
@@ -24,6 +27,7 @@ from app.schemas.edge_file_finder import (
     EdgeCheckFileFinderResponse,
     EdgeStartFileFinderRequest,
     EdgeStartFileFinderResponse,
+    EdgeStreamFileFinderRequest,
     FileFinderResult,
     ToolLogEntry,
 )
@@ -968,4 +972,114 @@ async def check_file_finder(
         result=result,
         error_message=job.error_message,
         tool_log=tool_log_entries,
+    )
+
+
+# === SSE Streaming Endpoint ===
+
+
+async def _stream_job_status(
+    job_id: uuid.UUID,
+) -> AsyncGenerator[str, None]:
+    """Stream job status updates via SSE with database polling."""
+    last_tool_log_len = 0
+    last_status = ""
+    max_iterations = 1500  # 25 minutes with 1s interval
+    iteration = 0
+
+    while iteration < max_iterations:
+        iteration += 1
+
+        async with SessionLocal() as db:
+            job = await db.get(FileFinderJob, job_id)
+
+            if not job:
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Job not found'})}\n\n"
+                return
+
+            # Send status update if changed
+            if job.status != last_status:
+                last_status = job.status
+                yield f"data: {json.dumps({'type': 'status', 'status': job.status})}\n\n"
+
+            # Send new tool_log entries
+            if job.tool_log and len(job.tool_log) > last_tool_log_len:
+                new_entries = job.tool_log[last_tool_log_len:]
+                for entry in new_entries:
+                    yield f"data: {json.dumps({'type': 'tool_log', 'entry': entry})}\n\n"
+                last_tool_log_len = len(job.tool_log)
+
+            # Check completion
+            if job.status == "completed":
+                result_data = {
+                    "type": "completed",
+                    "result": {
+                        "filesFound": job.result.get("files_found", []) if job.result else [],
+                        "reasoning": job.result.get("reasoning", "") if job.result else "",
+                        "confidence": job.result.get("confidence", 0) if job.result else 0,
+                    },
+                }
+                yield f"data: {json.dumps(result_data)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+            if job.status == "failed":
+                yield f"data: {json.dumps({'type': 'failed', 'errorMessage': job.error_message or 'Unknown error'})}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+        # Wait before next check
+        await asyncio.sleep(1)
+
+    # Timeout
+    yield f"data: {json.dumps({'type': 'timeout', 'message': 'Job monitoring timed out'})}\n\n"
+    yield "data: [DONE]\n\n"
+
+
+@router.post("/stream-file-finder-status")
+async def stream_file_finder_status(
+    payload: EdgeStreamFileFinderRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Stream file finder job status updates via SSE."""
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized",
+        )
+    token = auth_header.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized",
+        )
+
+    user, _ = await _get_user_and_payload(db, token)
+
+    try:
+        job_uuid = uuid.UUID(payload.job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID",
+        ) from exc
+
+    # Verify job exists
+    job = await db.get(FileFinderJob, job_uuid)
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="File finder job not found",
+        )
+
+    return StreamingResponse(
+        _stream_job_status(job_uuid),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )

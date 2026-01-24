@@ -6,6 +6,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { api, parseAccessToken } from '@/integrations/api/client';
+import { readSSEStream, SSEEvent } from '@/utils/sse';
 import { 
   Loader2, 
   CheckCircle2, 
@@ -207,7 +208,6 @@ const TaskSubmissionWizard = ({
   };
 
   // === AI File Finder ===
-  // === AI File Finder ===
   const startFileFinder = async () => {
     // Check cooldown (30 minutes)
     if (lastAiVerificationAt) {
@@ -253,7 +253,8 @@ const TaskSubmissionWizard = ({
             description: "Продолжаем отслеживать прогресс поиска",
           });
         }
-        pollFileFinderStatus(data.jobId);
+        // Use SSE streaming instead of polling
+        streamFileFinderStatus(data.jobId);
       }
     } catch (error: any) {
       console.error('Error starting file finder:', error);
@@ -264,88 +265,112 @@ const TaskSubmissionWizard = ({
     }
   };
 
-  const pollFileFinderStatus = async (jobId: string) => {
-    const maxAttempts = 1500; // 25 minutes
-    let attempts = 0;
-    const workspaceId = parseAccessToken()?.workspace_id;
+  // SSE-based streaming for file finder status
+  const streamFileFinderStatus = async (jobId: string) => {
+    const token = localStorage.getItem('access_token');
+    const baseUrl = import.meta.env.VITE_API_URL || '';
 
-    const poll = async (): Promise<void> => {
-      try {
-        const data = await api.post<any>('/edge/check-file-finder', { jobId });
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/edge/stream-file-finder-status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ jobId }),
+      });
 
-        // Update tool log (handle both camelCase and snake_case)
-        if (data.toolLog || data.tool_log) {
-          setToolLog(data.toolLog || data.tool_log);
-        }
-
-        if (data.status === 'completed') {
-          setIsFindingFiles(false);
-          const passed = data.result?.confidence >= 75 && data.result?.filesFound?.length > 0;
-          setResultPassed(passed);
-          setResultData({
-            confidence: data.result?.confidence || 0,
-            reasoning: data.result?.reasoning || '',
-            filesFound: data.result?.filesFound || [],
-            type: 'file-finder'
-          });
-          setStep('result');
-          
-          if (passed) {
-            onSuccess();
-          }
-          return;
-        }
-
-        if (data.status === 'failed') {
-          setIsFindingFiles(false);
-          const isRateLimit = data.errorMessage?.includes('rate limit');
-          setResultPassed(false);
-          const errorReasoning = isRateLimit 
-            ? 'Мы превысили rate limit, попробуйте обычным способом' 
-            : (data.errorMessage?.includes('использовано инструментов')
-              ? `${data.errorMessage}. Попробуйте обычный способ сдачи или выберите другую модель AI.`
-              : (data.errorMessage || 'Не удалось выполнить поиск файлов'));
-          setResultData({
-            confidence: 0,
-            reasoning: errorReasoning,
-            filesFound: [],
-            type: 'file-finder',
-            isRateLimit
-          });
-          setStep('result');
-          return;
-        }
-
-        attempts++;
-        if (attempts >= maxAttempts) {
-          setIsFindingFiles(false);
-          setResultPassed(false);
-          setResultData({
-            confidence: 0,
-            reasoning: 'Поиск файлов занял слишком много времени. Попробуйте обычный способ сдачи задачи или выберите другую модель AI.',
-            filesFound: [],
-            type: 'file-finder'
-          });
-          setStep('result');
-          return;
-        }
-
-        setTimeout(poll, 1000);
-      } catch (error) {
-        console.error('File finder polling error:', error);
-        setIsFindingFiles(false);
-        setResultPassed(false);
-        setResultData({
-          confidence: 0,
-          reasoning: error instanceof Error ? error.message : 'Ошибка при получении результата',
-          filesFound: [],
-          type: 'file-finder'
-        });
-        setStep('result');
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Failed to connect to stream: ${errorText}`);
       }
-    };
 
-    poll();
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('No response body');
+
+      await readSSEStream(reader, {
+        onEvent: (event: SSEEvent) => {
+          console.log('[SSE] Event:', event.type);
+          
+          if (event.type === 'tool_log') {
+            // Append new tool log entry
+            const entry = event.entry as ToolLogEntry;
+            setToolLog(prev => [...prev, entry]);
+          } else if (event.type === 'status') {
+            // Status changed (e.g., pending -> processing)
+            console.log('[SSE] Status:', event.status);
+          } else if (event.type === 'completed') {
+            const result = event.result as { filesFound: string[]; reasoning: string; confidence: number };
+            const passed = result.confidence >= 75 && result.filesFound?.length > 0;
+            setIsFindingFiles(false);
+            setResultPassed(passed);
+            setResultData({
+              confidence: result.confidence || 0,
+              reasoning: result.reasoning || '',
+              filesFound: result.filesFound || [],
+              type: 'file-finder'
+            });
+            setStep('result');
+            if (passed) onSuccess();
+          } else if (event.type === 'failed') {
+            const errorMessage = event.errorMessage as string;
+            const isRateLimit = errorMessage?.includes('rate limit');
+            setIsFindingFiles(false);
+            setResultPassed(false);
+            const errorReasoning = isRateLimit 
+              ? 'Мы превысили rate limit, попробуйте обычным способом' 
+              : (errorMessage?.includes('использовано инструментов')
+                ? `${errorMessage}. Попробуйте обычный способ сдачи или выберите другую модель AI.`
+                : (errorMessage || 'Не удалось выполнить поиск файлов'));
+            setResultData({
+              confidence: 0,
+              reasoning: errorReasoning,
+              filesFound: [],
+              type: 'file-finder',
+              isRateLimit
+            });
+            setStep('result');
+          } else if (event.type === 'timeout') {
+            setIsFindingFiles(false);
+            setResultPassed(false);
+            setResultData({
+              confidence: 0,
+              reasoning: 'Поиск файлов занял слишком много времени. Попробуйте обычный способ сдачи задачи или выберите другую модель AI.',
+              filesFound: [],
+              type: 'file-finder'
+            });
+            setStep('result');
+          } else if (event.type === 'error') {
+            setIsFindingFiles(false);
+            setResultPassed(false);
+            setResultData({
+              confidence: 0,
+              reasoning: (event.message as string) || 'Ошибка при поиске',
+              filesFound: [],
+              type: 'file-finder'
+            });
+            setStep('result');
+          }
+        },
+        onError: (error) => {
+          console.error('[SSE] Parse error:', error);
+        },
+        onDone: () => {
+          console.log('[SSE] Stream completed');
+        },
+      });
+    } catch (error) {
+      console.error('SSE connection error:', error);
+      setIsFindingFiles(false);
+      setResultPassed(false);
+      setResultData({
+        confidence: 0,
+        reasoning: error instanceof Error ? error.message : 'Ошибка подключения к серверу',
+        filesFound: [],
+        type: 'file-finder'
+      });
+      setStep('result');
+    }
   };
 
   // === Manual Verification ===
