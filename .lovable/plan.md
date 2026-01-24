@@ -1,62 +1,138 @@
 
-## Цель
-Исправить ситуацию, когда после успешной проверки задачи (экран “Проверка пройдена!”) модальное окно закрывается сразу же и пользователь не успевает прочитать отчёт агента.
 
-## Диагностика (почему закрывается)
-Мы уже убрали прямое закрытие `setCommitSelectorOpen(false)`, но окно всё равно закрывается по другой причине:
+# План: 5-минутный таймер для обновления задачи после успешной проверки
 
-1. При успехе File Finder бэкенд **сам** ставит задаче `status = "completed"` (это видно в `backend/app/api/v1/routers/edge_file_finder.py`, блок “If passed, also update task status”).
-2. Во фронтенде, после успеха, `TaskSubmissionWizard` вызывает `onSuccess()`.
-3. В `TaskCard` `onSuccess` сейчас делает:
-   - `/tasks/get`
-   - затем вызывает `onStatusChange(...)`, а родитель (`src/pages/Tasks.tsx` и `AdminPanel.tsx`) делает `fetchUserTasks()/fetchTasks()`.
-4. После обновления списка задач задача исчезает из “активных” и уезжает в “completed” секцию, поэтому `TaskCard` **размонтируется**.
-5. Вместе с `TaskCard` размонтируется и `TaskSubmissionWizard` → модальное окно “как бы само” закрывается.
+## Проблема
 
-То есть проблема не в Radix Dialog, а в том, что мы обновляем список задач до того, как пользователь успел прочитать результат.
+Если пользователь после успешной проверки не нажмёт "Закрыть", а:
+- Закроет вкладку браузера
+- Оставит диалог открытым и уйдёт
 
-## Решение (что меняем в логике)
-Переносим обновление задачи/списка задач **на момент закрытия окна пользователем**, а не на момент успешной проверки.
+...то список задач во фронтенде не обновится (хотя в базе данных статус уже `completed`).
 
-### Идея
-- Когда проверка завершилась (и `TaskSubmissionWizard` вызвал `onSuccess()`), мы **только ставим флаг** “нужно обновить задачу позже”.
-- Когда пользователь нажимает “Закрыть” (или окно закрывается любым способом), в обработчике `onOpenChange(false)` мы:
-  - делаем `/tasks/get`,
-  - прокидываем обновлённую задачу наружу через `onTaskUpdated(updatedTask)` (предпочтительно),
-  - если `onTaskUpdated` не передан — используем fallback через `onStatusChange(...)`.
+## Решение
 
-Так окно остаётся открытым, пользователь читает отчёт, а обновление списка задач происходит уже после закрытия.
+Добавить 5-минутный таймер как fallback:
+1. При успешной проверке - запускаем таймер на 5 минут
+2. При закрытии диалога - очищаем таймер и обновляем сразу
+3. Когда таймер срабатывает - обновляем задачу автоматически (даже если диалог открыт)
 
-## План изменений (код)
-### 1) `src/components/TaskCard.tsx`
-**Добавить state-флаг:**
-- `shouldRefreshTaskOnClose` (boolean)
+**Важно:** Если пользователь закроет вкладку - это не проблема, потому что бэкенд уже обновил статус в базе. При следующем открытии страницы задача будет в правильном статусе.
 
-**Изменить `handleCommitVerificationSuccess`:**
-- убрать немедленный вызов `onStatusChange(...)`
-- вместо этого: `setShouldRefreshTaskOnClose(true)`
+## Изменения
 
-**Расширить обработчик `onOpenChange` у `TaskSubmissionWizard`:**
-- при `open === false`:
-  - если `shouldRefreshTaskOnClose === true`:
-    - запросить обновлённую задачу через `/tasks/get`
-    - если есть `onTaskUpdated` → вызвать `onTaskUpdated(updatedTask)` (лучший вариант, без лишних “Статус обновлён” toast и без лишнего PATCH в БД)
-    - иначе если есть `onStatusChange` → вызвать `onStatusChange(task.id, updatedTask.status)`
-  - сбросить `shouldRefreshTaskOnClose` в `false`
-  - как и раньше, очистить `activeJobData`
+### Файл: `src/components/TaskCard.tsx`
 
-### 2) (Опционально, если захотим дополнительно усилить UX)
-Ничего больше не трогаем, чтобы минимально вмешаться. Если после фикса окажется, что в некоторых сценариях всё ещё бывают закрытия — тогда будет смысл вынести модалку на уровень выше списка задач, но это уже более крупный рефакторинг и не обязателен для текущей проблемы.
+**1. Добавить импорт `useEffect` и `useRef`:**
+```typescript
+import { useState, useEffect, useRef } from 'react';
+```
 
-## Как проверить после внедрения
-1. Взять задачу в статусе `in_progress`.
-2. Запустить AI проверку и добиться успеха (экран “Проверка пройдена!” + отчёт).
-3. Убедиться:
-   - окно **не закрывается само**
-   - пользователь может читать отчёт сколько угодно
-4. Нажать “Закрыть”:
-   - задача пропадает из активных и появляется в выполненных (ожидаемо)
-   - нет внезапных “прыжков”/закрытий до нажатия “Закрыть”.
+**2. Добавить ref для таймера:**
+```typescript
+const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
+```
+
+**3. Добавить функцию для обновления задачи (вынести общую логику):**
+```typescript
+const refreshTaskData = async () => {
+  const workspaceId = parseAccessToken()?.workspace_id;
+  if (!workspaceId) return;
+  
+  try {
+    const updatedTask = await api.post<Task>('/tasks/get', {
+      workspace_uuid: workspaceId,
+      task_id: task.id,
+    });
+
+    if (updatedTask) {
+      if (onTaskUpdated) {
+        onTaskUpdated(updatedTask);
+      } else if (onStatusChange) {
+        const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+        onStatusChange(task.id, newStatus);
+      }
+    }
+  } catch (error) {
+    console.error('Failed to refresh task:', error);
+  }
+};
+```
+
+**4. Изменить `handleCommitVerificationSuccess`:**
+```typescript
+const handleCommitVerificationSuccess = () => {
+  setShouldRefreshTaskOnClose(true);
+  
+  // Start 5-minute fallback timer to update task even if dialog stays open
+  if (refreshTimerRef.current) {
+    clearTimeout(refreshTimerRef.current);
+  }
+  refreshTimerRef.current = setTimeout(() => {
+    setShouldRefreshTaskOnClose(false);
+    refreshTaskData();
+  }, 5 * 60 * 1000); // 5 minutes
+};
+```
+
+**5. Изменить `handleDialogClose`:**
+```typescript
+const handleDialogClose = async (open: boolean) => {
+  setCommitSelectorOpen(open);
+  
+  if (!open) {
+    setActiveJobData(null);
+    
+    // Clear fallback timer since user closed dialog manually
+    if (refreshTimerRef.current) {
+      clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = null;
+    }
+    
+    if (shouldRefreshTaskOnClose) {
+      setShouldRefreshTaskOnClose(false);
+      await refreshTaskData();
+    }
+  }
+};
+```
+
+**6. Добавить cleanup при размонтировании:**
+```typescript
+useEffect(() => {
+  return () => {
+    if (refreshTimerRef.current) {
+      clearTimeout(refreshTimerRef.current);
+    }
+  };
+}, []);
+```
+
+## Логика работы
+
+```text
+Сценарий 1: Пользователь нажимает "Закрыть"
+1. Успешная проверка → таймер запущен на 5 мин
+2. Пользователь читает отчёт
+3. Нажимает "Закрыть"
+4. handleDialogClose: очищает таймер, сразу обновляет задачу
+5. Задача перемещается в "Выполненные" ✅
+
+Сценарий 2: Пользователь оставил диалог открытым
+1. Успешная проверка → таймер запущен на 5 мин
+2. Пользователь ушёл делать другие дела
+3. Через 5 минут: таймер срабатывает, задача обновляется
+4. Задача перемещается в "Выполненные" (диалог закроется т.к. TaskCard размонтируется)
+
+Сценарий 3: Пользователь закрыл вкладку
+1. Успешная проверка → бэкенд уже обновил статус в БД
+2. Пользователь закрыл вкладку
+3. При следующем открытии: задача уже в статусе "completed" ✅
+```
 
 ## Затронутые файлы
-- `src/components/TaskCard.tsx` (основной и, вероятно, единственный файл для фикса)
+
+| Файл | Изменение |
+|------|-----------|
+| `src/components/TaskCard.tsx` | Добавить 5-минутный таймер и cleanup |
+
