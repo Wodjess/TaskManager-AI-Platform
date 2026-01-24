@@ -20,6 +20,8 @@ from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.session import SessionLocal
 from app.schemas.edge_file_finder import (
+    EdgeCheckActiveFileFinderRequest,
+    EdgeCheckActiveFileFinderResponse,
     EdgeCheckFileFinderRequest,
     EdgeCheckFileFinderResponse,
     EdgeStartFileFinderRequest,
@@ -968,4 +970,66 @@ async def check_file_finder(
         result=result,
         error_message=job.error_message,
         tool_log=tool_log_entries,
+    )
+
+
+@router.post(
+    "/check-active-file-finder",
+    response_model=EdgeCheckActiveFileFinderResponse,
+)
+async def check_active_file_finder(
+    payload: EdgeCheckActiveFileFinderRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> EdgeCheckActiveFileFinderResponse:
+    """Check if there is an active file finder job for a task."""
+    # Authentication
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    token = auth_header.removeprefix("Bearer ").strip()
+    user, _ = await _get_user_and_payload(db, token)
+
+    try:
+        task_uuid = uuid.UUID(payload.task_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid task ID") from exc
+
+    # Find active job
+    active_job_result = await db.execute(
+        select(FileFinderJob).where(
+            FileFinderJob.task_id == task_uuid,
+            or_(
+                FileFinderJob.status == "pending",
+                FileFinderJob.status == "processing"
+            )
+        )
+    )
+    active_job = active_job_result.scalars().first()
+
+    if active_job:
+        tool_log_entries = None
+        if active_job.tool_log:
+            tool_log_entries = [
+                ToolLogEntry(
+                    tool=entry.get("tool", ""),
+                    args=entry.get("args"),
+                    status=entry.get("status", ""),
+                    timestamp=entry.get("timestamp", ""),
+                )
+                for entry in active_job.tool_log
+            ]
+        
+        return EdgeCheckActiveFileFinderResponse(
+            has_active_job=True,
+            job_id=str(active_job.id),
+            status=active_job.status,
+            tool_log=tool_log_entries,
+        )
+
+    return EdgeCheckActiveFileFinderResponse(
+        has_active_job=False,
+        job_id=None,
+        status=None,
+        tool_log=None,
     )

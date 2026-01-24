@@ -45,6 +45,11 @@ interface TaskSubmissionWizardProps {
   lastAiVerificationAt?: string | null;
   lastAiVerificationBy?: string | null;
   currentUserId: string;
+  activeJobData?: {
+    jobId: string;
+    status: string;
+    toolLog?: any[];
+  } | null;
 }
 
 type WizardStep = 
@@ -65,7 +70,8 @@ const TaskSubmissionWizard = ({
   onSuccess,
   lastAiVerificationAt,
   lastAiVerificationBy,
-  currentUserId
+  currentUserId,
+  activeJobData
 }: TaskSubmissionWizardProps) => {
   // Wizard state
   const [step, setStep] = useState<WizardStep>('method-selection');
@@ -131,6 +137,23 @@ const TaskSubmissionWizard = ({
       }, 300);
     }
   }, [open]);
+
+  // Restore active session when dialog opens with activeJobData
+  useEffect(() => {
+    if (open && activeJobData?.jobId) {
+      setMethod('ai');
+      setStep('ai-search');
+      setIsFindingFiles(true);
+      if (activeJobData.toolLog) {
+        setToolLog(activeJobData.toolLog);
+      }
+      toast({
+        title: "Сессия восстановлена",
+        description: "Продолжаем отслеживать прогресс поиска",
+      });
+      pollFileFinderStatus(activeJobData.jobId);
+    }
+  }, [open, activeJobData]);
 
   // Load repos when dialog opens
   useEffect(() => {

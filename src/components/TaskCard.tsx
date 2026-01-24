@@ -45,6 +45,12 @@ interface TaskCardProps {
 
 const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdated, showAssignee = false, isAdmin = false, currentUsername = 'user', currentUserId = '' }: TaskCardProps) => {
   const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
+  const [isCheckingActiveJob, setIsCheckingActiveJob] = useState(false);
+  const [activeJobData, setActiveJobData] = useState<{
+    jobId: string;
+    status: string;
+    toolLog?: any[];
+  } | null>(null);
   const { toast } = useToast();
   
   const getStatusIcon = (status: string) => {
@@ -116,8 +122,32 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
   const canUpdateStatus = !isAdmin && task.status !== 'completed';
   const canInteractWithCheckboxes = task.assigned_to === currentUserId || isAdmin;
 
-  const handleCompleteClick = () => {
-    setCommitSelectorOpen(true);
+  const handleCompleteClick = async () => {
+    setIsCheckingActiveJob(true);
+    try {
+      const data = await api.post<{
+        hasActiveJob: boolean;
+        jobId?: string;
+        status?: string;
+        toolLog?: any[];
+      }>('/edge/check-active-file-finder', { taskId: task.id });
+      
+      if (data.hasActiveJob && data.jobId) {
+        setActiveJobData({
+          jobId: data.jobId,
+          status: data.status || 'processing',
+          toolLog: data.toolLog,
+        });
+      } else {
+        setActiveJobData(null);
+      }
+    } catch (error) {
+      console.error('Error checking active job:', error);
+      setActiveJobData(null);
+    } finally {
+      setIsCheckingActiveJob(false);
+      setCommitSelectorOpen(true);
+    }
   };
 
   const handleCheckboxChange = async (checkboxIndex: number, checked: boolean) => {
@@ -178,7 +208,10 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     <>
       <TaskSubmissionWizard
         open={commitSelectorOpen}
-        onOpenChange={setCommitSelectorOpen}
+        onOpenChange={(open) => {
+          setCommitSelectorOpen(open);
+          if (!open) setActiveJobData(null);
+        }}
         taskId={task.id}
         taskTitle={task.title}
         taskDescription={task.description || ''}
@@ -187,6 +220,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
         lastAiVerificationAt={task.last_ai_verification_at}
         lastAiVerificationBy={task.last_ai_verification_by}
         currentUserId={currentUserId}
+        activeJobData={activeJobData}
       />
       <Card className="w-full">
       <CardHeader className="pb-3">
