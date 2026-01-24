@@ -554,7 +554,7 @@ async def _run_file_finder_job(
                     provider=provider,
                     messages=messages,
                     tools=ALL_TOOLS,
-                    max_tokens=4096,
+                    max_tokens=6096,
                     stream=False,
                 )
                 payload["temperature"] = 0
