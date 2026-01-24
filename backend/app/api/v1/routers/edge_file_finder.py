@@ -36,6 +36,7 @@ router = APIRouter(prefix="/edge", tags=["edge-file-finder"])
 
 ACTION_KEY = "file_finder"
 MAX_TOOL_ITERATIONS = 60
+MAX_TOOL_LOG_SIZE = 100
 CONFIDENCE_THRESHOLD = 75
 
 # === TOOLS ===
@@ -101,6 +102,43 @@ LIST_REPO_FILES_TOOL = {
                 "path": {"type": "string", "default": "", "description": "Путь к директории"},
                 "recursive": {"type": "boolean", "default": False, "description": "Рекурсивный обход всех поддиректорий"},
                 "max_depth": {"type": "integer", "default": 3, "description": "Максимальная глубина рекурсии (1-5)"},
+                "extensions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Фильтр по расширениям файлов (например: ['.py', '.ts'])"
+                },
+            },
+            "required": ["repo"],
+        },
+    },
+}
+
+SEARCH_FILES_BY_NAME_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_files_by_name",
+        "description": "Поиск файлов по имени или glob-паттерну (например: '*.test.ts', 'auth*.py')",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "pattern": {"type": "string", "description": "Glob-паттерн для поиска (например: '*.py', 'auth*', '*.test.ts')"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "pattern"],
+        },
+    },
+}
+
+LIST_BRANCHES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_branches",
+        "description": "Получить список веток репозитория",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
             },
             "required": ["repo"],
         },
@@ -214,6 +252,8 @@ ALL_TOOLS = [
     SEARCH_CODE_TOOL,
     GET_FILE_CONTENT_TOOL,
     LIST_REPO_FILES_TOOL,
+    SEARCH_FILES_BY_NAME_TOOL,
+    LIST_BRANCHES_TOOL,
     GET_EMPLOYEE_COMMITS_TOOL,
     GET_FILE_BLAME_TOOL,
     GET_COMMIT_DETAILS_TOOL,
@@ -411,8 +451,11 @@ async def _execute_get_file_content(
 
 async def _execute_list_repo_files(
     db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str,
-    recursive: bool = False, max_depth: int = 3
+    recursive: bool = False, max_depth: int = 3, extensions: list[str] | None = None
 ) -> str:
+    # Clamp max_depth to valid range [1, 5]
+    max_depth = max(1, min(max_depth, 5))
+    
     git_service = GitProviderService(db)
     try:
         _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
@@ -422,7 +465,7 @@ async def _execute_list_repo_files(
         # Filter by depth if recursive
         if recursive and max_depth > 0:
             base_depth = path.count("/") if path else 0
-            max_allowed_depth = base_depth + min(max_depth, 5)
+            max_allowed_depth = base_depth + max_depth
             tree = [
                 item for item in tree
                 if item.get("path", "").count("/") <= max_allowed_depth
@@ -436,9 +479,21 @@ async def _execute_list_repo_files(
                 (item.get("path", "").count("/") == base_depth and item.get("type") == "blob")
             ]
         
+        # Filter by extensions if specified
+        if extensions:
+            # Normalize extensions to start with dot
+            normalized_exts = [ext if ext.startswith('.') else f'.{ext}' for ext in extensions]
+            tree = [
+                item for item in tree
+                if item.get("type") == "tree" or  # Keep directories
+                any(item.get("path", "").endswith(ext) for ext in normalized_exts)
+            ]
+        
         result_text = f"Структура {repo}/{path or '(root)'}"
         if recursive:
             result_text += f" (рекурсивно, глубина: {max_depth})"
+        if extensions:
+            result_text += f" [фильтр: {', '.join(extensions)}]"
         result_text += ":\n\n"
         
         for item in tree[:100]:
@@ -446,6 +501,70 @@ async def _execute_list_repo_files(
             result_text += f"{icon} {item.get('path', item.get('name', ''))}\n"
         if len(tree) > 100:
             result_text += f"\n... и ещё {len(tree) - 100} файлов"
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_search_files_by_name(
+    db: AsyncSession, workspace_id: str, repo: str, pattern: str, branch: str
+) -> str:
+    """Search files by glob pattern."""
+    import fnmatch
+    
+    git_service = GitProviderService(db)
+    try:
+        _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, "")
+        if not tree:
+            return f"Файлы в {repo} не найдены."
+        
+        # Filter only blobs (files, not directories)
+        files = [item for item in tree if item.get("type") == "blob"]
+        
+        # Apply glob pattern matching
+        matched = []
+        for item in files:
+            file_path = item.get("path", item.get("name", ""))
+            file_name = file_path.split("/")[-1] if "/" in file_path else file_path
+            # Match against both full path and filename
+            if fnmatch.fnmatch(file_name.lower(), pattern.lower()) or fnmatch.fnmatch(file_path.lower(), pattern.lower()):
+                matched.append(file_path)
+        
+        if not matched:
+            return f"Файлы по паттерну '{pattern}' в {repo} не найдены."
+        
+        result_text = f"Найдено файлов по паттерну '{pattern}' в {repo}: {len(matched)}\n\n"
+        for file_path in matched[:50]:
+            result_text += f"📄 {file_path}\n"
+        if len(matched) > 50:
+            result_text += f"\n... и ещё {len(matched) - 50} файлов"
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_list_branches(
+    db: AsyncSession, workspace_id: str, repo: str
+) -> str:
+    """List repository branches."""
+    git_service = GitProviderService(db)
+    try:
+        _, branches = await git_service.list_branches_edge(workspace_id, repo)
+        if not branches:
+            return f"Ветки в {repo} не найдены."
+        
+        result_text = f"Ветки репозитория {repo}:\n\n"
+        for branch in branches[:30]:
+            branch_name = branch.get("name", "")
+            is_default = branch.get("default", False)
+            marker = " ⭐ (default)" if is_default else ""
+            result_text += f"• {branch_name}{marker}\n"
+        if len(branches) > 30:
+            result_text += f"\n... и ещё {len(branches) - 30} веток"
         return result_text
     except HTTPException as e:
         if e.status_code in (403, 429):
@@ -527,10 +646,11 @@ async def _execute_get_employee_commits(
     for item in results:
         text += f"📁 {item['repo']}:\n"
         for commit in item["commits"]:
+            commit_sha = commit.get("sha", "")[:7]
             commit_date = commit.get("date", "")[:10] if commit.get("date") else ""
             commit_msg = commit.get("message", "")[:80]
             files_changed = commit.get("files_changed", [])
-            text += f"  • {commit_msg} ({commit_date})\n"
+            text += f"  • [{commit_sha}] {commit_msg} ({commit_date})\n"
             if files_changed:
                 text += f"    Файлы: {', '.join(files_changed[:5])}"
                 if len(files_changed) > 5:
@@ -550,7 +670,8 @@ async def _execute_get_file_blame(
             return f"Авторы файла {file_path} не найдены."
         result_text = f"Авторы файла {file_path}:\n\n"
         for contrib in contributors[:10]:
-            result_text += f"• {contrib['author']} ({contrib['date']}): {contrib['message'][:50]}\n"
+            sha_short = contrib.get('sha', '')[:7]
+            result_text += f"• [{sha_short}] {contrib['author']} ({contrib['date']}): {contrib['message'][:50]}\n"
         return result_text
     except HTTPException as e:
         if e.status_code in (403, 429):
@@ -640,7 +761,8 @@ async def _execute_get_file_history(
         
         result_text = f"История изменений файла {file_path}:\n\n"
         for i, contrib in enumerate(contributors, 1):
-            result_text += f"{i}. {contrib['author']} ({contrib['date']})\n"
+            sha_short = contrib.get('sha', '')[:7]
+            result_text += f"{i}. [{sha_short}] {contrib['author']} ({contrib['date']})\n"
             result_text += f"   {contrib['message'][:80]}\n"
         return result_text
     except HTTPException as e:
@@ -679,6 +801,19 @@ async def _execute_tool(
             tool_args.get("path", ""),
             tool_args.get("recursive", False),
             tool_args.get("max_depth", 3),
+            tool_args.get("extensions"),
+        )
+    if tool_name == "search_files_by_name":
+        return await _execute_search_files_by_name(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("pattern", ""),
+            tool_args.get("branch", "main"),
+        )
+    if tool_name == "list_branches":
+        return await _execute_list_branches(
+            db, workspace_id,
+            tool_args.get("repo", ""),
         )
     if tool_name == "get_employee_commits":
         return await _execute_get_employee_commits(
@@ -893,6 +1028,9 @@ async def _run_file_finder_job(
                         "status": "running",
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                     })
+                    # Keep only last MAX_TOOL_LOG_SIZE entries to prevent unbounded growth
+                    if len(tool_log) > MAX_TOOL_LOG_SIZE:
+                        tool_log = tool_log[-MAX_TOOL_LOG_SIZE:]
                     job.tool_log = tool_log
                     flag_modified(job, "tool_log")
                     job.updated_at = datetime.now(timezone.utc)

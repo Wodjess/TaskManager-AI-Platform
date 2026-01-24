@@ -1727,7 +1727,7 @@ class GitProviderService:
                 # GitHub code search
                 headers = {
                     "Authorization": f"Bearer {provider.token}",
-                    "Accept": "application/vnd.github+json",
+                    "Accept": "application/vnd.github.text-match+json",
                     "X-GitHub-Api-Version": "2022-11-28",
                 }
                 
@@ -1907,6 +1907,7 @@ class GitProviderService:
 
                 return [
                     {
+                        "sha": commit.get("sha", ""),
                         "author": commit.get("commit", {}).get("author", {}).get("name", ""),
                         "date": commit.get("commit", {}).get("author", {}).get("date", "")[:10],
                         "message": commit.get("commit", {}).get("message", "").split("\n")[0],
@@ -1930,6 +1931,7 @@ class GitProviderService:
 
                 return [
                     {
+                        "sha": commit.get("id", ""),
                         "author": commit.get("author_name", ""),
                         "date": (commit.get("authored_date") or "")[:10],
                         "message": commit.get("message", "").split("\n")[0],
