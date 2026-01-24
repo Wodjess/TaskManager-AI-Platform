@@ -200,8 +200,8 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
       onStatusChange(task.id, newStatus);
     }
     
-    // Force re-render by closing and reopening if needed
-    setCommitSelectorOpen(false);
+    // Don't close dialog - let user read the result and close manually
+    // Dialog will be closed when user clicks "Закрыть" button
   };
 
   return (
