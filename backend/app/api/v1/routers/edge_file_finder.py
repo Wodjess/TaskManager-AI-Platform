@@ -35,7 +35,7 @@ from app.services.git_providers import GitProviderService
 router = APIRouter(prefix="/edge", tags=["edge-file-finder"])
 
 ACTION_KEY = "file_finder"
-MAX_TOOL_ITERATIONS = 50
+MAX_TOOL_ITERATIONS = 60
 CONFIDENCE_THRESHOLD = 75
 
 # === TOOLS ===
@@ -174,7 +174,7 @@ ALL_TOOLS = [
 
 
 def _build_system_prompt(assignee_username: str) -> str:
-    return f"""Ты - AI агент для проверки задачи. Тебе нужно выяснить сделал ли исполнитель задачу в соответствии с ТЗ, для этого ты можешь искать файлы и проверять в них код. 
+    return f"""Ты - AI агент для проверки задачи. Тебе нужно выяснить сделал ли исполнитель задачу в соответствии с ТЗ, для этого ты можешь искать файлы и проверять в них содержание на соответствие тз. 
 
 ТВОЯ ЗАДАЧА:
 1. Изучи описание задачи
