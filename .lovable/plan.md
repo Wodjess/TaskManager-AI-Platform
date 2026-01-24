@@ -1,267 +1,113 @@
 
-# План: Проверка активного File Finder при нажатии "Завершить"
 
-## Цель
+# План: Автоматическая очистка зависших File Finder jobs при запуске
 
-При нажатии на кнопку "Завершить" делать один запрос на проверку активного File Finder job. Если активный job найден - сразу открывать wizard на шаге `ai-search` с продолжением polling. Это позволит:
-- Сократить количество лишних запросов
-- Мгновенно восстанавливать сессию без дополнительных действий пользователя
-- Убрать необходимость в вызове `start-file-finder` при восстановлении
+## Проблема
 
-## Архитектура решения
+При перезапуске бэкенда (сборка, рестарт контейнера) все фоновые процессы File Finder прерываются, но записи в базе остаются со статусом `pending` или `processing`. При следующем нажатии "Завершить" UI находит эти "зависшие" jobs и пытается восстановить сессию, хотя LLM уже не работает.
 
-```text
-+-------------------+    1. Click "Завершить"    +--------------------+
-|    TaskCard       | -------------------------> | check-active-job   |
-+-------------------+                            +--------------------+
-                                                          |
-                    +-------------------------------------+
-                    |                                     |
-           v-- No active job                   v-- Active job found
-   +-------------------+                      +------------------------+
-   | Open wizard at    |                      | Open wizard at         |
-   | method-selection  |                      | ai-search + start poll |
-   +-------------------+                      +------------------------+
-```
+## Решение
+
+Добавить автоматическую очистку зависших jobs в lifespan функцию FastAPI - при каждом запуске сервера все jobs в статусе `pending` или `processing` будут помечены как `failed`.
 
 ## Изменения
 
-### 1. Backend: Новый endpoint `check-active-file-finder`
+### 1. Модели: Экспортировать FileFinderJob
 
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+**Файл:** `backend/app/db/models/__init__.py`
 
-**Добавить новый endpoint после `check-file-finder` (~строка 971):**
+Добавить импорт и экспорт модели `FileFinderJob`:
 
 ```python
-@router.post(
-    "/check-active-file-finder",
-    response_model=EdgeCheckActiveFileFinderResponse,
-)
-async def check_active_file_finder(
-    payload: EdgeCheckActiveFileFinderRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> EdgeCheckActiveFileFinderResponse:
-    """Check if there is an active file finder job for a task."""
-    # Authentication
-    auth_header = request.headers.get("Authorization") or ""
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    token = auth_header.removeprefix("Bearer ").strip()
-    user, _ = await _get_user_and_payload(db, token)
+from app.db.models.file_finder_job import FileFinderJob
 
-    try:
-        task_uuid = uuid.UUID(payload.task_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid task ID") from exc
+__all__ = [
+    # ... существующие модели
+    "FileFinderJob",
+]
+```
 
-    # Find active job
-    active_job_result = await db.execute(
-        select(FileFinderJob).where(
-            FileFinderJob.task_id == task_uuid,
-            or_(
-                FileFinderJob.status == "pending",
-                FileFinderJob.status == "processing"
+### 2. Main: Добавить очистку в lifespan
+
+**Файл:** `backend/app/main.py`
+
+Добавить функцию очистки и вызвать её при старте:
+
+```python
+from datetime import datetime, timezone
+
+from sqlalchemy import or_, update
+
+from app.db.models import FileFinderJob
+from app.db.session import SessionLocal
+
+
+async def cleanup_stale_file_finder_jobs():
+    """Mark any pending/processing file finder jobs as failed on startup.
+    
+    These jobs were interrupted by server restart and will never complete.
+    """
+    async with SessionLocal() as session:
+        result = await session.execute(
+            update(FileFinderJob)
+            .where(
+                or_(
+                    FileFinderJob.status == "pending",
+                    FileFinderJob.status == "processing"
+                )
+            )
+            .values(
+                status="failed",
+                error_message="Job interrupted by server restart",
+                updated_at=datetime.now(timezone.utc),
             )
         )
-    )
-    active_job = active_job_result.scalars().first()
-
-    if active_job:
-        tool_log_entries = None
-        if active_job.tool_log:
-            tool_log_entries = [
-                ToolLogEntry(
-                    tool=entry.get("tool", ""),
-                    args=entry.get("args"),
-                    status=entry.get("status", ""),
-                    timestamp=entry.get("timestamp", ""),
-                )
-                for entry in active_job.tool_log
-            ]
+        await session.commit()
         
-        return EdgeCheckActiveFileFinderResponse(
-            has_active_job=True,
-            job_id=str(active_job.id),
-            status=active_job.status,
-            tool_log=tool_log_entries,
-        )
+        if result.rowcount > 0:
+            logger.info(f"Cleaned up {result.rowcount} stale file finder job(s)")
 
-    return EdgeCheckActiveFileFinderResponse(
-        has_active_job=False,
-        job_id=None,
-        status=None,
-        tool_log=None,
-    )
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Manage application lifespan - startup and shutdown events."""
+    # Startup
+    logger.info("Starting application...")
+    await cleanup_stale_file_finder_jobs()  # Добавить вызов
+    start_scheduler()
+    yield
+    # Shutdown
+    logger.info("Shutting down application...")
+    stop_scheduler()
 ```
 
-### 2. Backend: Новые схемы для endpoint
-
-**Файл:** `backend/app/schemas/edge_file_finder.py`
-
-**Добавить новые Pydantic модели:**
-
-```python
-class EdgeCheckActiveFileFinderRequest(BaseModel):
-    task_id: str = Field(..., alias="taskId")
-
-    class Config:
-        populate_by_name = True
-
-
-class EdgeCheckActiveFileFinderResponse(BaseModel):
-    has_active_job: bool = Field(..., alias="hasActiveJob")
-    job_id: str | None = Field(None, alias="jobId")
-    status: str | None = None
-    tool_log: list[ToolLogEntry] | None = Field(None, alias="toolLog")
-
-    class Config:
-        populate_by_name = True
-```
-
-### 3. Frontend: TaskCard - проверка при нажатии "Завершить"
-
-**Файл:** `src/components/TaskCard.tsx`
-
-**Изменить `handleCompleteClick` (строка 119-121):**
-
-```typescript
-const [isCheckingActiveJob, setIsCheckingActiveJob] = useState(false);
-const [activeJobData, setActiveJobData] = useState<{
-  jobId: string;
-  status: string;
-  toolLog?: any[];
-} | null>(null);
-
-const handleCompleteClick = async () => {
-  setIsCheckingActiveJob(true);
-  try {
-    const data = await api.post<{
-      hasActiveJob: boolean;
-      jobId?: string;
-      status?: string;
-      toolLog?: any[];
-    }>('/edge/check-active-file-finder', { taskId: task.id });
-    
-    if (data.hasActiveJob && data.jobId) {
-      setActiveJobData({
-        jobId: data.jobId,
-        status: data.status || 'processing',
-        toolLog: data.toolLog,
-      });
-    } else {
-      setActiveJobData(null);
-    }
-  } catch (error) {
-    console.error('Error checking active job:', error);
-    setActiveJobData(null);
-  } finally {
-    setIsCheckingActiveJob(false);
-    setCommitSelectorOpen(true);
-  }
-};
-```
-
-**Передать данные в TaskSubmissionWizard (строки 179-190):**
-
-```tsx
-<TaskSubmissionWizard
-  open={commitSelectorOpen}
-  onOpenChange={(open) => {
-    setCommitSelectorOpen(open);
-    if (!open) setActiveJobData(null);
-  }}
-  taskId={task.id}
-  taskTitle={task.title}
-  taskDescription={task.description || ''}
-  username={currentUsername}
-  onSuccess={handleCommitVerificationSuccess}
-  lastAiVerificationAt={task.last_ai_verification_at}
-  lastAiVerificationBy={task.last_ai_verification_by}
-  currentUserId={currentUserId}
-  activeJobData={activeJobData}  // Новый prop
-/>
-```
-
-### 4. Frontend: TaskSubmissionWizard - принять и использовать activeJobData
-
-**Файл:** `src/components/TaskSubmissionWizard.tsx`
-
-**Расширить props интерфейс (строки 37-48):**
-
-```typescript
-interface TaskSubmissionWizardProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  taskId: string;
-  taskTitle: string;
-  taskDescription: string;
-  username: string;
-  onSuccess: () => void;
-  lastAiVerificationAt?: string | null;
-  lastAiVerificationBy?: string | null;
-  currentUserId: string;
-  activeJobData?: {  // Новый prop
-    jobId: string;
-    status: string;
-    toolLog?: any[];
-  } | null;
-}
-```
-
-**Добавить useEffect для восстановления сессии:**
-
-```typescript
-// Restore active session when dialog opens with activeJobData
-useEffect(() => {
-  if (open && activeJobData?.jobId) {
-    setMethod('ai');
-    setStep('ai-search');
-    setIsFindingFiles(true);
-    if (activeJobData.toolLog) {
-      setToolLog(activeJobData.toolLog);
-    }
-    toast({
-      title: "Сессия восстановлена",
-      description: "Продолжаем отслеживать прогресс поиска",
-    });
-    pollFileFinderStatus(activeJobData.jobId);
-  }
-}, [open, activeJobData]);
-```
-
-## Логика работы после изменений
+## Логика работы
 
 ```text
-Сценарий A: Нет активного job
-1. Пользователь нажимает "Завершить"
-2. TaskCard запрашивает /edge/check-active-file-finder
-3. Получает hasActiveJob: false
-4. Открывает wizard на шаге method-selection
-5. Пользователь выбирает способ сдачи
+Запуск сервера:
+1. FastAPI вызывает lifespan()
+2. cleanup_stale_file_finder_jobs() выполняет UPDATE
+3. Все jobs со статусом pending/processing → failed
+4. Логируется количество очищенных jobs
+5. Продолжается обычный запуск
 
-Сценарий B: Есть активный job
-1. Пользователь нажимает "Завершить"
-2. TaskCard запрашивает /edge/check-active-file-finder
-3. Получает hasActiveJob: true, jobId: "xxx", toolLog: [...]
-4. Передает activeJobData в TaskSubmissionWizard
-5. Wizard открывается сразу на ai-search с toolLog
-6. useEffect запускает pollFileFinderStatus с существующим jobId
-7. Показывается toast "Сессия восстановлена"
+При нажатии "Завершить":
+1. check-active-file-finder не находит активных jobs
+2. Wizard открывается на шаге выбора метода
+3. Пользователь может начать новый поиск
 ```
 
 ## Затронутые файлы
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/schemas/edge_file_finder.py` | Добавить схемы EdgeCheckActiveFileFinderRequest/Response |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Добавить endpoint /check-active-file-finder |
-| `src/components/TaskCard.tsx` | Добавить проверку активного job при клике на "Завершить" |
-| `src/components/TaskSubmissionWizard.tsx` | Добавить prop activeJobData и useEffect для восстановления |
+| `backend/app/db/models/__init__.py` | Добавить экспорт FileFinderJob |
+| `backend/app/main.py` | Добавить cleanup_stale_file_finder_jobs() и вызов в lifespan |
 
-## Преимущества решения
+## Преимущества
 
-1. **1 запрос вместо многих** - проверка при клике вместо повторного start-file-finder
-2. **Мгновенное восстановление** - wizard сразу открывается на нужном шаге с логом инструментов
-3. **Сохранение текущего функционала** - если нет активного job, всё работает как раньше
-4. **Нет дублирования логики** - используем существующий pollFileFinderStatus
+1. **Автоматическая очистка** - не нужно вручную выполнять SQL
+2. **Логирование** - видно сколько jobs было очищено
+3. **Корректный error_message** - понятно почему job failed
+4. **Минимальные изменения** - всего 2 файла
+
