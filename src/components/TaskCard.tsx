@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2 } from 'lucide-react';
 import TaskDescription from './TaskDescription';
 import TaskCanvas from './TaskCanvas';
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import TaskSubmissionWizard from './TaskSubmissionWizard';
 import { TaskVerificationChat } from './TaskVerificationChat';
 import { api, parseAccessToken } from '@/integrations/api/client';
@@ -52,7 +52,41 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     toolLog?: any[];
   } | null>(null);
   const [shouldRefreshTaskOnClose, setShouldRefreshTaskOnClose] = useState(false);
+  const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
   const { toast } = useToast();
+
+  // Cleanup timer on unmount
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Reusable function to refresh task data
+  const refreshTaskData = async () => {
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) return;
+
+    try {
+      const updatedTask = await api.post<Task>('/tasks/get', {
+        workspace_uuid: workspaceId,
+        task_id: task.id,
+      });
+
+      if (updatedTask) {
+        if (onTaskUpdated) {
+          onTaskUpdated(updatedTask);
+        } else if (onStatusChange) {
+          const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+          onStatusChange(task.id, newStatus);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to refresh task:', error);
+    }
+  };
   
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -188,40 +222,34 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     // and close the dialog before user can read the result.
     // Instead, set a flag to refresh the task when dialog closes.
     setShouldRefreshTaskOnClose(true);
+
+    // Start 5-minute fallback timer to update task even if dialog stays open
+    if (refreshTimerRef.current) {
+      clearTimeout(refreshTimerRef.current);
+    }
+    refreshTimerRef.current = setTimeout(() => {
+      setShouldRefreshTaskOnClose(false);
+      refreshTaskData();
+    }, 5 * 60 * 1000); // 5 minutes
   };
 
   const handleDialogClose = async (open: boolean) => {
     setCommitSelectorOpen(open);
-    
+
     if (!open) {
       // Dialog is closing - clean up active job data
       setActiveJobData(null);
-      
+
+      // Clear fallback timer since user closed dialog manually
+      if (refreshTimerRef.current) {
+        clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+
       // If verification succeeded, refresh task data now
       if (shouldRefreshTaskOnClose) {
         setShouldRefreshTaskOnClose(false);
-        
-        const workspaceId = parseAccessToken()?.workspace_id;
-        if (!workspaceId) return;
-        
-        try {
-          const updatedTask = await api.post<Task>('/tasks/get', {
-            workspace_uuid: workspaceId,
-            task_id: task.id,
-          });
-
-          if (updatedTask) {
-            // Prefer onTaskUpdated if available (cleaner, no extra DB calls)
-            if (onTaskUpdated) {
-              onTaskUpdated(updatedTask);
-            } else if (onStatusChange) {
-              const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
-              onStatusChange(task.id, newStatus);
-            }
-          }
-        } catch (error) {
-          console.error('Failed to refresh task after verification:', error);
-        }
+        await refreshTaskData();
       }
     }
   };
