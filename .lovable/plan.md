@@ -1,83 +1,99 @@
 
-# План: Корректная обработка ошибки 429 Too Many Requests
+# План: Исправление автозакрытия диалога при успешной проверке
 
 ## Проблема
 
-После неудачной проверки задачи, если пользователь пытается запустить проверку снова без перезагрузки страницы:
+При успешной проверке задачи экран результата сразу закрывается, не давая пользователю прочитать отчёт агента.
 
-1. Клиентская проверка cooldown не срабатывает (prop `lastAiVerificationAt` содержит старое значение)
-2. Запрос уходит на сервер
-3. Сервер возвращает `429 Too Many Requests`
-4. Catch блок в `startFileFinder` делает `setStep('method-selection')` вместо показа экрана cooldown
-5. Диалог просто закрывается, показывая только toast с ошибкой
-
-При перезагрузке страницы данные задачи обновляются из базы, поэтому клиентская проверка cooldown срабатывает корректно.
+Причина:
+1. В `pollFileFinderStatus` после успешной проверки вызывается `setStep('result')`, затем сразу `onSuccess()`
+2. `onSuccess` -> `handleCommitVerificationSuccess` в TaskCard.tsx
+3. `handleCommitVerificationSuccess` вызывает `setCommitSelectorOpen(false)` на строке 204
+4. Диалог закрывается мгновенно
 
 ## Решение
 
-Обработать ошибку 429 специальным образом в catch блоке `startFileFinder` - вместо возврата на `method-selection` показывать экран результата с сообщением о cooldown.
+Убрать закрытие диалога из `handleCommitVerificationSuccess`. Пользователь должен сам закрыть диалог кнопкой "Закрыть" после просмотра результата.
+
+Это соответствует комментарию в коде (строка 179):
+```typescript
+// Result window never auto-closes - user must click Close button
+```
 
 ## Изменения
 
-### Файл: `src/components/TaskSubmissionWizard.tsx`
+### Файл: `src/components/TaskCard.tsx`
 
-**Изменить catch блок в функции `startFileFinder` (строки 281-287):**
+**Изменить функцию `handleCommitVerificationSuccess` (строки 185-205):**
 
+До:
 ```typescript
-} catch (error: any) {
-  console.error('Error starting file finder:', error);
-  setIsFindingFiles(false);
-  
-  // Check if this is a 429 Too Many Requests (cooldown) error
-  if (error?.status === 429) {
-    // Extract remaining time from error message if available
-    const message = error?.message || '';
-    const minutesMatch = message.match(/wait (\d+) minutes/);
-    const remainingMinutes = minutesMatch ? parseInt(minutesMatch[1]) : 30;
-    
-    setResultPassed(false);
-    setResultData({
-      confidence: 0,
-      reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
-      filesFound: [],
-      type: 'cooldown'
-    });
-    setStep('result');
+const handleCommitVerificationSuccess = async () => {
+  // Reload task from database to get updated verification_history
+  const workspaceId = parseAccessToken()?.workspace_id;
+  if (!workspaceId) {
     return;
   }
+  const updatedTask = await api.post<Task>('/tasks/get', {
+    workspace_uuid: workspaceId,
+    task_id: task.id,
+  });
+
+  if (updatedTask && onStatusChange) {
+    const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+    onStatusChange(task.id, newStatus);
+  }
   
-  // For other errors, return to method selection and show toast
-  setStep('method-selection');
-  const message = error?.response?.data?.detail || error?.message || "Не удалось запустить поиск";
-  toast({ variant: "destructive", title: "Ошибка", description: message });
-}
+  // Force re-render by closing and reopening if needed
+  setCommitSelectorOpen(false);  // ← ЭТО ЗАКРЫВАЕТ ДИАЛОГ
+};
+```
+
+После:
+```typescript
+const handleCommitVerificationSuccess = async () => {
+  // Reload task from database to get updated verification_history
+  const workspaceId = parseAccessToken()?.workspace_id;
+  if (!workspaceId) {
+    return;
+  }
+  const updatedTask = await api.post<Task>('/tasks/get', {
+    workspace_uuid: workspaceId,
+    task_id: task.id,
+  });
+
+  if (updatedTask && onStatusChange) {
+    const newStatus = updatedTask.status as 'pending' | 'in_progress' | 'completed';
+    onStatusChange(task.id, newStatus);
+  }
+  
+  // Don't close dialog - let user read the result and close manually
+  // Dialog will be closed when user clicks "Закрыть" button
+};
 ```
 
 ## Логика работы после исправления
 
 ```text
-Сценарий: Повторная попытка проверки без перезагрузки страницы
-
-1. Первая проверка завершилась (успешно или нет)
-2. Бэкенд обновил task.last_ai_verification_at
-3. Пользователь нажимает "Завершить" → "Пусть AI найдет"
-4. Клиентская проверка cooldown НЕ срабатывает (старый prop)
-5. Запрос уходит на /edge/start-file-finder
-6. Сервер проверяет cooldown в базе
-7. Сервер возвращает 429 Too Many Requests
-8. Catch блок проверяет error.status === 429
-9. Показывается экран результата с сообщением о cooldown ✅
+Успешная проверка:
+1. File Finder завершает работу с confidence >= 75
+2. setStep('result') - показывает экран результата
+3. onSuccess() вызывается
+4. handleCommitVerificationSuccess обновляет данные задачи
+5. Диалог остаётся открытым ✅
+6. Пользователь читает отчёт агента
+7. Пользователь нажимает "Закрыть"
+8. Диалог закрывается
 ```
 
 ## Затронутые файлы
 
 | Файл | Изменение |
 |------|-----------|
-| `src/components/TaskSubmissionWizard.tsx` | Обработка ошибки 429 в catch блоке startFileFinder |
+| `src/components/TaskCard.tsx` | Убрать `setCommitSelectorOpen(false)` из `handleCommitVerificationSuccess` |
 
-## Преимущества решения
+## Преимущества
 
-1. **Корректное UX** - пользователь видит экран cooldown вместо закрытия диалога
-2. **Минимальные изменения** - только catch блок одной функции
-3. **Консистентность** - то же самое поведение что и при клиентской проверке cooldown
-4. **Сохранение информации** - пользователь видит сколько минут осталось ждать
+1. **Пользователь видит результат** - может прочитать отчёт агента полностью
+2. **Консистентность** - соответствует поведению для неуспешных проверок
+3. **Минимальное изменение** - удаление одной строки кода
