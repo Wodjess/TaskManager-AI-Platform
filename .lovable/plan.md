@@ -1,197 +1,66 @@
 
 
-# План: Исправления по отчету File Finder AI агента
+# План: Поиск коммитов во всех ветках по умолчанию
 
-## Выявленные проблемы
+## Изменение подхода
 
-AI агент протестировал все инструменты и нашёл следующие недостатки:
+Вместо опционального параметра `all_branches` — **всегда** искать во всех ветках.
 
-| Инструмент | Проблема |
-|------------|----------|
-| `get_employee_commits` | SHA коммитов собирается, но **не выводится** в текстовом ответе |
-| `get_file_history` | SHA коммитов **не запрашивается** из API и не выводится |
-| `get_commit_details` | Требует SHA, но его сложно получить из других инструментов |
+| Было | Стало |
+|------|-------|
+| `all_branches: bool = False` | Убрать параметр |
+| Поиск только в default branch | Поиск во всех ветках (до 15) |
 
-## Критические исправления
+## Изменения в файлах
 
-### 1. Добавить SHA в вывод `get_employee_commits`
+### 1. Обновить `_execute_get_employee_commits`
 
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-**Строки:** 526-540
+Файл: `backend/app/api/v1/routers/edge_file_finder.py`
 
-Текущий вывод:
+Логика:
+1. Для каждого репозитория получить список веток
+2. Ограничить до 15 веток (защита от rate limit)
+3. Искать коммиты в каждой ветке
+4. Дедуплицировать коммиты по SHA (один коммит может быть в нескольких ветках)
+5. Группировать вывод по репозиторию и ветке
+
+### 2. Формат вывода
+
 ```
-  • commit message (2024-01-15)
-    Файлы: file1.py, file2.py
-```
+Коммиты от username за последние 60 дней:
 
-Исправленный вывод:
-```
-  • [abc123f] commit message (2024-01-15)
-    Файлы: file1.py, file2.py
-```
-
-Изменение: добавить `commit.get("sha", "")[:7]` в формат строки.
-
----
-
-### 2. Добавить SHA в `get_file_history`
-
-**Файл:** `backend/app/services/git_providers.py`
-**Метод:** `get_file_contributors` (строки 1879-1940)
-
-Текущий возврат:
-```python
-{
-    "author": "...",
-    "date": "...",
-    "message": "..."
-}
+📁 owner/repo-name:
+  🌿 main:
+    • [abc123f] fix auth bug (2024-01-15)
+      Файлы: src/auth/login.py
+  🌿 feature/new-login:
+    • [def456a] add login form (2024-01-14)
+      Файлы: src/components/LoginForm.tsx
 ```
 
-Исправленный возврат:
-```python
-{
-    "sha": commit.get("sha", "") or commit.get("id", ""),  # GitHub: sha, GitLab: id
-    "author": "...",
-    "date": "...",
-    "message": "..."
-}
-```
+### 3. Оптимизации
 
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-**Функция:** `_execute_get_file_history` (строки 631-649)
+- Лимит 15 веток на репозиторий
+- Лимит 10 репозиториев
+- Дедупликация коммитов по SHA
+- Сначала проверяем ветки с недавней активностью
 
-Текущий вывод:
-```
-1. Author Name (2024-01-15)
-   Commit message here
-```
+## Итоговые изменения
 
-Исправленный вывод:
-```
-1. [abc123f] Author Name (2024-01-15)
-   Commit message here
-```
-
----
-
-### 3. Добавить SHA в вывод `get_file_blame`
-
-**Файл:** `backend/app/services/git_providers.py`
-**Метод:** `get_file_contributors` (строки 1879-1940)
-
-Добавить `sha` в возвращаемый словарь (см. пункт 2).
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-**Функция:** `_execute_get_file_blame` (строки 543-558)
-
-Текущий вывод:
-```
-• Author Name (2024-01-15): Commit message
-```
-
-Исправленный вывод:
-```
-• [abc123f] Author Name (2024-01-15): Commit message
-```
-
----
-
-## Дополнительные улучшения (из предложений AI)
-
-### 4. Добавить фильтрацию по типу файлов в `list_repo_files`
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-Добавить параметр `extensions` в `LIST_REPO_FILES_TOOL`:
-```python
-"extensions": {
-    "type": "array",
-    "items": {"type": "string"},
-    "description": "Фильтр по расширениям файлов (например: ['.py', '.ts'])"
-}
-```
-
-Обновить `_execute_list_repo_files` для фильтрации результатов.
-
----
-
-### 5. Добавить инструмент `search_files_by_name` (glob-поиск)
-
-Новый инструмент для поиска файлов по имени/паттерну:
-
-```python
-SEARCH_FILES_BY_NAME_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "search_files_by_name",
-        "description": "Поиск файлов по имени или glob-паттерну (например: '*.test.ts', 'auth*.py')",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string", "description": "Полное имя репозитория"},
-                "pattern": {"type": "string", "description": "Glob-паттерн для поиска"},
-                "branch": {"type": "string", "default": "main"},
-            },
-            "required": ["repo", "pattern"],
-        },
-    },
-}
-```
-
-Реализация через `list_repo_files` с recursive=True и фильтрацией по fnmatch.
-
----
-
-### 6. Добавить инструмент `list_branches`
-
-Новый инструмент для получения веток репозитория:
-
-```python
-LIST_BRANCHES_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "list_branches",
-        "description": "Получить список веток репозитория",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string", "description": "Полное имя репозитория"},
-            },
-            "required": ["repo"],
-        },
-    },
-}
-```
-
-Использовать существующий метод `list_branches_edge` из `GitProviderService`.
-
----
-
-## Итоговый список изменений
-
-| Файл | Изменение | Приоритет |
-|------|-----------|-----------|
-| `backend/app/services/git_providers.py` | Добавить `sha` в возврат `get_file_contributors` | Высокий |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_employee_commits` | Высокий |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_file_history` | Высокий |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Вывод SHA в `_execute_get_file_blame` | Высокий |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Добавить `extensions` в `list_repo_files` | Средний |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Новый инструмент `search_files_by_name` | Средний |
-| `backend/app/api/v1/routers/edge_file_finder.py` | Новый инструмент `list_branches` | Низкий |
-
----
+| Файл | Изменение |
+|------|-----------|
+| `edge_file_finder.py` | Убрать `all_branches` из определения инструмента |
+| `edge_file_finder.py` | Обновить `_execute_get_employee_commits` — всегда искать во всех ветках |
+| `edge_file_finder.py` | Добавить дедупликацию коммитов |
+| `edge_file_finder.py` | Обновить формат вывода с группировкой по веткам |
 
 ## Ожидаемый результат
 
-После исправлений AI агент сможет:
+Агент сразу видит:
+- Все репозитории с коммитами исполнителя
+- Все ветки где есть его коммиты
+- Точные пути к файлам
+- SHA для детального просмотра
 
-1. **Получать SHA коммитов** из `get_employee_commits`, `get_file_history`, `get_file_blame`
-2. **Использовать SHA** для вызова `get_commit_details` и получения подробной информации
-3. **Фильтровать файлы** по расширениям при анализе структуры репозитория
-4. **Искать файлы по имени** с использованием glob-паттернов
-5. **Видеть ветки** репозитория для работы с feature-branches
-
-Это устранит главную проблему: сейчас агенту сложно связать изменения файлов с конкретными коммитами, потому что SHA не передаётся между инструментами.
+Это устраняет проблему поиска в неправильных ветках — агент сразу знает где искать.
 
