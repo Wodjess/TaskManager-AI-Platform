@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import fnmatch
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -512,7 +514,6 @@ async def _execute_search_files_by_name(
     db: AsyncSession, workspace_id: str, repo: str, pattern: str, branch: str
 ) -> str:
     """Search files by glob pattern."""
-    import fnmatch
     
     git_service = GitProviderService(db)
     try:
@@ -601,7 +602,7 @@ async def _execute_get_employee_commits(
         if not all_repos:
             return f"Указанные репозитории не найдены: {', '.join(repos)}"
 
-    since = datetime.utcnow() - timedelta(days=days)
+    since = datetime.now(timezone.utc) - timedelta(days=days)
     git_username_lower = git_username.lower().lstrip("@")
     
     # Results grouped by repo -> branch -> commits
@@ -754,7 +755,6 @@ async def _execute_get_commit_details(
                 api_base = provider_config.base_url or "https://gitlab.com/api/v4"
                 headers = {"PRIVATE-TOKEN": provider_config.token}
                 # Lookup project
-                from urllib.parse import quote
                 encoded = quote(repo, safe="")
                 url = f"{api_base}/projects/{encoded}/repository/commits/{commit_sha}"
                 response = await client.get(url, headers=headers)
@@ -1236,6 +1236,22 @@ async def start_file_finder(
             detail="Task does not belong to workspace",
         )
 
+    # Cleanup stale jobs (older than 1 hour in pending/processing status)
+    STALE_THRESHOLD_HOURS = 1
+    stale_cutoff = datetime.now(timezone.utc) - timedelta(hours=STALE_THRESHOLD_HOURS)
+    stale_jobs_result = await db.execute(
+        select(FileFinderJob).where(
+            FileFinderJob.status.in_(["pending", "processing"]),
+            FileFinderJob.updated_at < stale_cutoff
+        )
+    )
+    for stale_job in stale_jobs_result.scalars():
+        stale_job.status = "failed"
+        stale_job.error_message = "Job timed out after 1 hour"
+        stale_job.completed_at = datetime.now(timezone.utc)
+        stale_job.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
     # Check for active file finder jobs for this task (pending or processing)
     active_job_result = await db.execute(
         select(FileFinderJob).where(
@@ -1334,7 +1350,7 @@ async def check_file_finder(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
         )
-    user, _ = await _get_user_and_payload(db, token)
+    user, jwt_payload = await _get_user_and_payload(db, token)
 
     try:
         job_uuid = uuid.UUID(payload.job_id)
@@ -1349,6 +1365,15 @@ async def check_file_finder(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="File finder job not found"
         )
+
+    # IDOR protection: verify workspace ownership
+    token_workspace_id = jwt_payload.get("workspace_id")
+    if not user.is_super_admin:
+        if str(job.workspace_id) != token_workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to this job"
+            )
 
     result = None
     if job.result:
@@ -1393,12 +1418,15 @@ async def check_active_file_finder(
     if not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Unauthorized")
     token = auth_header.removeprefix("Bearer ").strip()
-    user, _ = await _get_user_and_payload(db, token)
+    user, jwt_payload = await _get_user_and_payload(db, token)
 
     try:
         task_uuid = uuid.UUID(payload.task_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid task ID") from exc
+
+    # Get user's workspace for IDOR protection
+    token_workspace_id = jwt_payload.get("workspace_id")
 
     # Find active job
     active_job_result = await db.execute(
@@ -1411,6 +1439,12 @@ async def check_active_file_finder(
         )
     )
     active_job = active_job_result.scalars().first()
+
+    # IDOR protection: verify workspace ownership
+    if active_job and not user.is_super_admin:
+        if str(active_job.workspace_id) != token_workspace_id:
+            # Job exists but user doesn't have access - treat as no job
+            return EdgeCheckActiveFileFinderResponse(has_active_job=False)
 
     if active_job:
         tool_log_entries = None
