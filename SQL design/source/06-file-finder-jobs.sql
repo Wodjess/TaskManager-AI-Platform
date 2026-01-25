@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS file_finder_jobs (
     status VARCHAR(50) NOT NULL DEFAULT 'pending',
     result JSONB,
     error_message TEXT,
+    tool_log JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at TIMESTAMPTZ
@@ -23,6 +24,27 @@ CREATE INDEX IF NOT EXISTS idx_file_finder_jobs_status ON file_finder_jobs(statu
 
 -- Index for workspace isolation
 CREATE INDEX IF NOT EXISTS idx_file_finder_jobs_workspace_id ON file_finder_jobs(workspace_id);
+
+-- Enable Row Level Security
+ALTER TABLE file_finder_jobs ENABLE ROW LEVEL SECURITY;
+
+-- RLS Policy: workspace isolation
+-- Users can only access jobs from their own workspace
+CREATE POLICY file_finder_jobs_workspace_isolation ON file_finder_jobs
+    FOR ALL
+    USING (
+        workspace_id IN (
+            SELECT wm.workspace_id 
+            FROM workspace_members wm 
+            WHERE wm.user_id = (SELECT id FROM auth_credentials WHERE id = current_setting('app.current_user_id', true)::uuid)
+        )
+        OR 
+        EXISTS (
+            SELECT 1 FROM auth_credentials ac 
+            WHERE ac.id = current_setting('app.current_user_id', true)::uuid 
+            AND ac.is_super_admin = true
+        )
+    );
 
 -- Add file_finder action to ai_model_settings if not exists
 INSERT INTO ai_model_settings (
