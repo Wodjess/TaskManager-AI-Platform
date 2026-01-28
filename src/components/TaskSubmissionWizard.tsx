@@ -831,7 +831,7 @@ const TaskSubmissionWizard = ({
             style={{ transform: `translateX(-${getStepIndex() * 100}%)` }}
           >
             {/* Step 0: Method Selection */}
-            <div className="w-full flex-shrink-0 p-6 pb-4 flex flex-col overflow-y-auto" style={{ minWidth: '100%' }}>
+            <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
               <h2 className="text-2xl font-bold text-center mb-2">Сдать задачу</h2>
               <p className="text-muted-foreground text-center mb-4">{taskTitle}</p>
