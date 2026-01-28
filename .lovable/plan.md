@@ -1,399 +1,395 @@
 
-# План: Добавить инструмент Open_Office для чтения бинарных файлов
+# План: Добавить "Загрузить файлы" — третий способ сдачи задачи
 
-## Обзор
+## Обзор проблемы
 
-Инструмент `open_office` позволит AI агенту File Finder открывать и читать содержимое офисных файлов:
-- **PDF** — извлечение текста из PDF документов
-- **Word (.docx)** — извлечение текста из документов Microsoft Word
-- **Excel (.xlsx)** — извлечение данных из таблиц Excel
+Сотрудники офисов не знакомы с Git (GitLab/GitHub), что делает оба текущих способа сдачи задач недоступными:
+- **"Пусть AI найдёт"** — требует, чтобы файлы уже были в репозитории
+- **"Найду сам"** — требует знания репозиториев, веток и коммитов
+
+## Решение
+
+Добавить третью кнопку **"Загрузить файлы"**, которая:
+1. Позволяет выбрать файлы с компьютера (drag-and-drop или file picker)
+2. Отправляет их на сервер для AI-верификации
+3. При успешной проверке — автоматически загружает файлы в репозиторий "Uploaded Files"
+4. Создаёт репозиторий если его нет, или использует самый старый если их несколько
 
 ## Архитектура решения
 
 ```text
-┌─────────────────────────────────────────────────────────────────┐
-│                         File Finder Agent                        │
-│                                                                  │
-│  open_office(repo, file_path, branch)                           │
-│       │                                                          │
-│       ▼                                                          │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │ git_providers.get_file_content_raw()                      │   │
-│  │   - GitHub: GET /repos/{owner}/{repo}/contents/{path}     │   │
-│  │   - GitLab: GET /projects/{id}/repository/files/{path}    │   │
-│  │   - Возвращает bytes (base64 → raw binary)                │   │
-│  └──────────────────────────────────────────────────────────┘   │
-│       │                                                          │
-│       ▼                                                          │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │ Парсинг в зависимости от расширения:                      │   │
-│  │   .pdf  → pypdf.PdfReader                                 │   │
-│  │   .docx → python-docx (Document)                          │   │
-│  │   .xlsx → openpyxl (load_workbook)                        │   │
-│  └──────────────────────────────────────────────────────────┘   │
-│       │                                                          │
-│       ▼                                                          │
-│   Текст (первые 5000 символов)                                  │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                      TaskSubmissionWizard                           │
+│                                                                     │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────────┐ │
+│  │ Пусть AI    │  │ Найду сам   │  │ 📎 Загрузить файлы          │ │
+│  │ найдёт      │  │             │  │ (маленькая ссылка снизу)    │ │
+│  └─────────────┘  └─────────────┘  └─────────────────────────────┘ │
+│                                            │                        │
+│                                            ▼                        │
+│                         ┌──────────────────────────────────┐       │
+│                         │     Step: file-upload            │       │
+│                         │  ┌────────────────────────────┐  │       │
+│                         │  │  Drag & Drop Zone          │  │       │
+│                         │  │  или выбрать файлы         │  │       │
+│                         │  │  (макс 10 файлов, 50MB)    │  │       │
+│                         │  └────────────────────────────┘  │       │
+│                         │         ↓ Проверить              │       │
+│                         └──────────────────────────────────┘       │
+└─────────────────────────────────────────────────────────────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                        Backend: edge_file_upload.py                 │
+│                                                                     │
+│  POST /edge/start-file-upload                                       │
+│    ├── Принять multipart/form-data                                  │
+│    ├── Сохранить файлы временно в памяти                            │
+│    └── Создать job → Background Task                                │
+│                                                                     │
+│  Background Task:                                                   │
+│    1. AI верификация файлов (сравнение с task_description)          │
+│    2. Если passed = true:                                           │
+│       a. Найти/создать репозиторий "Uploaded Files"                 │
+│       b. Закоммитить файлы                                          │
+│    3. Обновить job.status и task                                    │
+└─────────────────────────────────────────────────────────────────────┘
+                                     │
+                                     ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                     GitProviderService (расширение)                 │
+│                                                                     │
+│  + find_or_create_uploaded_files_repo(workspace_id)                 │
+│    → Найти репозиторий с именем "Uploaded Files" или "uploaded-files│
+│    → Если несколько — взять самый старый (по created_at)            │
+│    → Если нет — создать новый                                       │
+│                                                                     │
+│  + commit_files(workspace_id, repo, files, commit_message, branch)  │
+│    → GitLab: POST /projects/:id/repository/commits                  │
+│    → GitHub: PUT /repos/:owner/:repo/contents/:path для каждого     │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Изменения в файлах
 
-### 1. Добавить зависимости
+### 1. Frontend: Обновить TaskSubmissionWizard
 
-**Файл:** `backend/requirements.txt`
+**Файл:** `src/components/TaskSubmissionWizard.tsx`
 
-Добавить библиотеки для парсинга:
-```text
-pypdf>=4.0.0,<5.0.0
-python-docx>=1.1.0,<2.0.0
-openpyxl>=3.1.0,<4.0.0
+**Изменения:**
+- Добавить новый тип шага: `'file-upload' | 'file-upload-verification'`
+- Добавить состояние для загруженных файлов
+- Добавить маленькую ссылку под двумя основными кнопками
+- Реализовать Drag & Drop зону для файлов
+- Реализовать polling для нового эндпоинта
+
+```typescript
+// Новые типы
+type WizardStep = 
+  | 'method-selection'
+  | 'ai-search'
+  | 'file-upload'              // ← Новый шаг
+  | 'file-upload-verification' // ← Новый шаг  
+  | 'repo-branch'
+  | 'commit-selection'
+  | 'manual-verification'
+  | 'result';
+
+// Новое состояние
+const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+
+// UI: маленькая ссылка под основными кнопками
+<div className="mt-8 text-center">
+  <button 
+    onClick={handleSelectFileUpload}
+    className="text-sm text-muted-foreground hover:text-primary underline"
+  >
+    📎 Загрузить файлы напрямую
+  </button>
+</div>
 ```
 
-### 2. Добавить метод для получения бинарного содержимого
+### 2. Frontend: Drag & Drop компонент
+
+**Файл:** `src/components/TaskSubmissionWizard.tsx` (inline)
+
+Добавить Drag & Drop зону с ограничениями:
+- Максимум 10 файлов
+- Максимум 50MB на файл
+- Показывать список выбранных файлов с возможностью удаления
+
+### 3. Backend: Новый эндпоинт для загрузки файлов
+
+**Файл:** `backend/app/api/v1/routers/edge_file_upload.py` (новый)
+
+```python
+from fastapi import APIRouter, File, UploadFile, BackgroundTasks, Depends, Form
+from typing import List
+
+router = APIRouter(prefix="/edge", tags=["edge-ai"])
+
+MAX_FILES = 10
+MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+
+@router.post("/start-file-upload")
+async def start_file_upload(
+    task_id: str = Form(...),
+    task_description: str = Form(...),
+    files: List[UploadFile] = File(...),
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    # Валидация
+    if len(files) > MAX_FILES:
+        raise HTTPException(400, f"Maximum {MAX_FILES} files allowed")
+    
+    for file in files:
+        if file.size > MAX_FILE_SIZE:
+            raise HTTPException(400, f"File {file.filename} exceeds 50MB limit")
+    
+    # Проверка cooldown (30 минут)
+    # Создание job
+    # Чтение содержимого файлов в память
+    # Запуск background task
+    
+    return {"jobId": str(job.id), "status": "pending"}
+
+
+async def _run_file_upload_verification(
+    job_id: uuid.UUID,
+    workspace_id: str,
+    task_id: uuid.UUID,
+    files_content: list[dict],  # [{filename, content_bytes}]
+):
+    """
+    1. Извлечь текст из файлов (использовать _parse_office_file если нужно)
+    2. Сформировать prompt для AI
+    3. Вызвать AIClient для верификации
+    4. Если passed: загрузить файлы в репозиторий
+    """
+```
+
+### 4. Backend: Новая таблица для job-ов
+
+**Файл:** `backend/app/db/models/file_upload_job.py` (новый)
+
+```python
+from sqlalchemy import Column, String, DateTime, ForeignKey, Text
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+import uuid
+
+class FileUploadJob(Base):
+    __tablename__ = "file_upload_jobs"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id"), nullable=False)
+    task_id = Column(UUID(as_uuid=True), ForeignKey("tasks.id"), nullable=False)
+    status = Column(String(50), default="pending")  # pending, processing, completed, failed
+    result = Column(JSONB)  # {passed, confidence, feedback, commit_sha, repo}
+    error_message = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    completed_at = Column(DateTime(timezone=True))
+```
+
+### 5. Backend: Расширить GitProviderService
 
 **Файл:** `backend/app/services/git_providers.py`
 
-Создать новый метод `get_file_content_raw()` который возвращает `bytes | None`:
+Добавить методы:
 
 ```python
-async def get_file_content_raw(
+async def find_or_create_uploaded_files_repo(
+    self, workspace_id: str
+) -> dict:
+    """
+    Найти репозиторий 'Uploaded Files' или 'uploaded-files'.
+    Если несколько — вернуть самый старый.
+    Если нет — создать новый.
+    """
+    provider = await self._resolve_provider(workspace_id)
+    
+    if provider.provider == "gitlab":
+        return await self._find_or_create_gitlab_uploaded_repo(...)
+    elif provider.provider == "github":
+        return await self._find_or_create_github_uploaded_repo(...)
+
+
+async def commit_files_to_repo(
     self,
     workspace_id: str,
-    repo: str,
-    file_path: str,
-    branch: str,
-) -> bytes | None:
-    """Получить бинарное содержимое файла (для PDF, DOCX, XLSX)."""
-    provider = await self._resolve_provider(workspace_id)
-    timeout = httpx.Timeout(30.0)
-    
-    if provider.provider == "github":
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            return await self._get_github_file_content_raw(
-                client, provider.token, repo, file_path, branch
-            )
-    if provider.provider == "gitlab":
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            project = await self._find_gitlab_project(
-                client, provider.token, provider.base_url, repo
-            )
-            return await self._get_gitlab_file_content_raw(
-                client, provider.token, provider.base_url,
-                project["id"], file_path, branch
-            )
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Unsupported git provider",
-    )
+    repo: str,  # full_name или path_with_namespace
+    files: list[dict],  # [{path, content_b64, encoding}]
+    commit_message: str,
+    branch: str = "main",
+) -> dict:
+    """
+    Создать коммит с несколькими файлами.
+    GitLab: POST /projects/:id/repository/commits (actions: create/update)
+    GitHub: последовательные PUT для каждого файла
+    """
 ```
 
-И приватные методы:
+### 6. SQL миграция
+
+**Файл:** `SQL design/source/08-file-upload-jobs.sql` (новый)
+
+```sql
+CREATE TABLE file_upload_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    status VARCHAR(50) DEFAULT 'pending',
+    result JSONB,
+    error_message TEXT,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+    completed_at TIMESTAMPTZ
+);
+
+ALTER TABLE file_upload_jobs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY file_upload_jobs_workspace_isolation ON file_upload_jobs
+    USING (workspace_id IN (
+        SELECT wm.workspace_id FROM workspace_members wm 
+        WHERE wm.user_id = current_setting('app.current_user_id')::uuid
+    ));
+
+CREATE INDEX idx_file_upload_jobs_task ON file_upload_jobs(task_id);
+CREATE INDEX idx_file_upload_jobs_status ON file_upload_jobs(status);
+```
+
+## UI Flow: Загрузка файлов
+
+```text
+┌─────────────────────────────────────────────────────────────────┐
+│   Экран выбора метода (method-selection)                        │
+│                                                                 │
+│   ┌─────────────────┐     ┌─────────────────┐                  │
+│   │   🤖 Пусть AI   │     │   🔍 Найду сам  │                  │
+│   │      найдёт     │     │                 │                  │
+│   └─────────────────┘     └─────────────────┘                  │
+│                                                                 │
+│                📎 Загрузить файлы напрямую                      │
+│                    (небольшая ссылка)                           │
+└─────────────────────────────────────────────────────────────────┘
+                              │ клик
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│   Экран загрузки файлов (file-upload)                           │
+│                                                                 │
+│   ┌─────────────────────────────────────────────────────────┐  │
+│   │                                                         │  │
+│   │     ┌───────────────────────────────────────────┐       │  │
+│   │     │                                           │       │  │
+│   │     │         Перетащите файлы сюда            │       │  │
+│   │     │                                           │       │  │
+│   │     │       или нажмите чтобы выбрать          │       │  │
+│   │     │                                           │       │  │
+│   │     │         (макс. 10 файлов, 50MB)          │       │  │
+│   │     │                                           │       │  │
+│   │     └───────────────────────────────────────────┘       │  │
+│   │                                                         │  │
+│   │   Выбранные файлы:                                      │  │
+│   │   • report.docx (245 KB)                      [✕]       │  │
+│   │   • data.xlsx (1.2 MB)                        [✕]       │  │
+│   │   • spec.pdf (890 KB)                         [✕]       │  │
+│   │                                                         │  │
+│   └─────────────────────────────────────────────────────────┘  │
+│                                                                 │
+│   [← Назад]                              [Начать проверку →]   │
+└─────────────────────────────────────────────────────────────────┘
+                              │ клик
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│   Экран верификации (file-upload-verification)                  │
+│                                                                 │
+│                        ⏳                                        │
+│              Проверяем ваши файлы...                            │
+│                                                                 │
+│        AI анализирует содержимое на соответствие задаче         │
+└─────────────────────────────────────────────────────────────────┘
+                              │ завершено
+                              ▼
+┌─────────────────────────────────────────────────────────────────┐
+│   Экран результата (result)                                     │
+│                                                                 │
+│                     ✅ / ❌                                      │
+│              Проверка пройдена! / Проверка не пройдена          │
+│                                                                 │
+│              Уверенность: 87%                                   │
+│                                                                 │
+│        Файлы загружены в репозиторий:                           │
+│        uploaded-files/task-{id}/...                             │
+│                                                                 │
+│                        [Закрыть]                                │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+## Логика репозитория "Uploaded Files"
 
 ```python
-async def _get_github_file_content_raw(
-    self, client: httpx.AsyncClient, token: str,
-    full_name: str, path: str, ref: str
-) -> bytes | None:
-    headers = {"Authorization": f"Bearer {token}"}
-    encoded_path = quote(path, safe="")
-    url = f"{GITHUB_API_BASE}/repos/{full_name}/contents/{encoded_path}"
-    response = await client.get(url, headers=headers, params={"ref": ref})
-    if response.status_code == 404:
-        return None
-    if response.status_code >= 400:
-        raise HTTPException(...)
-    data = response.json()
-    content = data.get("content")
-    if not content:
-        return None
-    return base64.b64decode(content)  # bytes, не str
-
-
-async def _get_gitlab_file_content_raw(
-    self, client: httpx.AsyncClient, token: str,
-    base_url: str, project_id: int, path: str, ref: str
-) -> bytes | None:
-    headers = {"PRIVATE-TOKEN": token}
-    encoded_path = quote(path, safe="")
-    url = f"{base_url}/projects/{project_id}/repository/files/{encoded_path}"
-    response = await client.get(url, headers=headers, params={"ref": ref})
-    if response.status_code == 404:
-        return None
-    if response.status_code >= 400:
-        raise HTTPException(...)
-    data = response.json()
-    content = data.get("content")
-    if not content:
-        return None
-    return base64.b64decode(content)  # bytes, не str
+async def _find_or_create_gitlab_uploaded_repo(
+    self, client, token, base_url
+) -> dict:
+    """
+    1. GET /projects?search=Uploaded+Files&owned=true
+    2. Фильтровать по name == 'Uploaded Files' или path == 'uploaded-files'
+    3. Если найдено несколько — сортировать по created_at ASC, взять первый
+    4. Если не найдено — POST /projects {name: 'Uploaded Files'}
+    5. Вернуть {id, path_with_namespace, default_branch}
+    """
 ```
 
-### 3. Добавить определение инструмента
+## Commit структура
 
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-```python
-OPEN_OFFICE_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "open_office",
-        "description": "Открыть и прочитать содержимое офисных документов (PDF, Word, Excel). Извлекает текст из бинарных файлов.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "repo": {
-                    "type": "string",
-                    "description": "Полное имя репозитория (owner/repo)"
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Путь к файлу (например: docs/report.pdf, specs/requirements.docx)"
-                },
-                "branch": {
-                    "type": "string",
-                    "default": "main",
-                    "description": "Ветка репозитория"
-                },
-            },
-            "required": ["repo", "file_path"],
-        },
-    },
-}
+При успешной верификации файлы загружаются в структуру:
+```
+uploaded-files/
+├── task-{uuid}/
+│   ├── {timestamp}/
+│   │   ├── file1.docx
+│   │   ├── file2.xlsx
+│   │   └── file3.pdf
 ```
 
-Добавить в `ALL_TOOLS`:
-```python
-ALL_TOOLS = [
-    LIST_REPOS_TOOL,
-    SEARCH_CODE_TOOL,
-    GET_FILE_CONTENT_TOOL,
-    LIST_REPO_FILES_TOOL,
-    SEARCH_FILES_BY_NAME_TOOL,
-    LIST_BRANCHES_TOOL,
-    GET_EMPLOYEE_COMMITS_TOOL,
-    GET_FILE_BLAME_TOOL,
-    GET_COMMIT_DETAILS_TOOL,
-    GET_FILE_HISTORY_TOOL,
-    OPEN_OFFICE_TOOL,      # ← Новый инструмент
-    VERIFY_COMPLETION_TOOL,
-]
+Commit message:
 ```
+Task submission: {task_title}
 
-### 4. Добавить функцию парсинга Office файлов
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-```python
-import io
-from pypdf import PdfReader
-from docx import Document as DocxDocument
-from openpyxl import load_workbook
-
-
-OFFICE_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xls"}
-MAX_OFFICE_CONTENT_LENGTH = 5000
-
-
-def _parse_pdf(content: bytes) -> str:
-    """Извлечь текст из PDF файла."""
-    try:
-        reader = PdfReader(io.BytesIO(content))
-        text_parts = []
-        for page in reader.pages[:50]:  # Максимум 50 страниц
-            text = page.extract_text()
-            if text:
-                text_parts.append(text)
-        return "\n".join(text_parts)
-    except Exception as e:
-        return f"Ошибка при чтении PDF: {e}"
-
-
-def _parse_docx(content: bytes) -> str:
-    """Извлечь текст из Word документа."""
-    try:
-        doc = DocxDocument(io.BytesIO(content))
-        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
-        return "\n".join(paragraphs)
-    except Exception as e:
-        return f"Ошибка при чтении DOCX: {e}"
-
-
-def _parse_xlsx(content: bytes) -> str:
-    """Извлечь данные из Excel файла."""
-    try:
-        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-        text_parts = []
-        for sheet_name in wb.sheetnames[:5]:  # Максимум 5 листов
-            sheet = wb[sheet_name]
-            text_parts.append(f"--- Лист: {sheet_name} ---")
-            rows_collected = 0
-            for row in sheet.iter_rows(values_only=True):
-                if rows_collected >= 100:  # Максимум 100 строк на лист
-                    text_parts.append("... [обрезано]")
-                    break
-                row_text = " | ".join(str(cell) if cell is not None else "" for cell in row)
-                if row_text.strip():
-                    text_parts.append(row_text)
-                    rows_collected += 1
-        wb.close()
-        return "\n".join(text_parts)
-    except Exception as e:
-        return f"Ошибка при чтении Excel: {e}"
-
-
-def _parse_office_file(file_path: str, content: bytes) -> str:
-    """Определить тип файла и извлечь текст."""
-    extension = os.path.splitext(file_path)[1].lower()
-    
-    if extension == ".pdf":
-        return _parse_pdf(content)
-    elif extension == ".docx":
-        return _parse_docx(content)
-    elif extension in (".xlsx", ".xls"):
-        return _parse_xlsx(content)
-    else:
-        return f"Неподдерживаемый формат файла: {extension}"
+Task ID: {task_id}
+Submitted by: {username}
+Verification confidence: {confidence}%
 ```
-
-### 5. Добавить функцию-исполнитель инструмента
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-```python
-async def _execute_open_office(
-    db: AsyncSession,
-    workspace_id: str,
-    repo: str,
-    file_path: str,
-    branch: str = "main"
-) -> str:
-    """Открыть офисный документ и извлечь текст."""
-    # Проверяем расширение
-    extension = os.path.splitext(file_path)[1].lower()
-    if extension not in OFFICE_EXTENSIONS:
-        return f"Файл {file_path} не является офисным документом. Поддерживаемые форматы: PDF, DOCX, XLSX"
-    
-    git_service = GitProviderService(db)
-    try:
-        content = await git_service.get_file_content_raw(
-            workspace_id, repo, file_path, branch
-        )
-        if content is None:
-            return f"Файл {file_path} не найден в репозитории {repo} (ветка: {branch})"
-        
-        # Ограничение размера файла (10MB)
-        if len(content) > 10 * 1024 * 1024:
-            return f"Файл {file_path} слишком большой ({len(content) // 1024 // 1024}MB). Максимум: 10MB"
-        
-        # Парсим файл
-        text = _parse_office_file(file_path, content)
-        
-        # Обрезаем если слишком длинный
-        if len(text) > MAX_OFFICE_CONTENT_LENGTH:
-            text = text[:MAX_OFFICE_CONTENT_LENGTH] + "\n... [документ обрезан]"
-        
-        result = f"📄 Офисный документ: {file_path}\n"
-        result += f"Размер: {len(content) // 1024}KB\n\n"
-        result += f"Содержимое:\n{text}"
-        return result
-        
-    except HTTPException as e:
-        if e.status_code in (403, 429):
-            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
-        return f"Ошибка: {e.detail}"
-```
-
-### 6. Добавить обработку в `_execute_tool`
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-```python
-async def _execute_tool(
-    db: AsyncSession, workspace_id: str, tool_name: str, tool_args: dict
-) -> str | dict:
-    # ... существующие инструменты ...
-    
-    if tool_name == "open_office":
-        return await _execute_open_office(
-            db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("file_path", ""),
-            tool_args.get("branch", "main"),
-        )
-    
-    # ... verify_completion и unknown tool ...
-```
-
-### 7. Обновить системный промпт
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
-
-Добавить описание нового инструмента в `_build_system_prompt`:
-
-```python
-def _build_system_prompt(assignee_username: str) -> str:
-    return f"""...
-ИНСТРУМЕНТЫ:
-- list_repos: Список доступных репозиториев
-- search_code: Поиск по коду (можно фильтровать по языку)
-- get_file_content: Содержимое файла с авторами
-- list_repo_files: Структура репозитория (поддерживает рекурсивный обход)
-- get_employee_commits: Коммиты сотрудника с изменёнными файлами
-- get_commit_details: Детали коммита
-- get_file_history: История изменений файла
-- get_file_blame: Авторы файла (проверить владение)
-- open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
-- verify_completion: ФИНАЛЬНЫЙ ШАГ когда нашёл файлы
-...
-"""
-```
-
-## Итоговый список изменений
-
-| # | Файл | Изменение |
-|---|------|-----------|
-| 1 | `requirements.txt` | Добавить pypdf, python-docx, openpyxl |
-| 2 | `git_providers.py` | Добавить `get_file_content_raw()` и приватные методы |
-| 3 | `edge_file_finder.py` | Добавить `OPEN_OFFICE_TOOL` |
-| 4 | `edge_file_finder.py` | Добавить в `ALL_TOOLS` |
-| 5 | `edge_file_finder.py` | Добавить функции парсинга `_parse_pdf`, `_parse_docx`, `_parse_xlsx` |
-| 6 | `edge_file_finder.py` | Добавить `_execute_open_office` |
-| 7 | `edge_file_finder.py` | Обновить `_execute_tool` |
-| 8 | `edge_file_finder.py` | Обновить системный промпт |
 
 ## Ограничения и защиты
 
 | Аспект | Значение | Обоснование |
 |--------|----------|-------------|
-| Максимальный размер файла | 50MB | Защита от OOM |
-| Максимум страниц PDF | 50 | Оптимизация времени парсинга |
-| Максимум листов Excel | 5 | Ограничение объёма данных |
-| Максимум строк на лист | 300 | Читаемость результата |
-| Максимум символов в ответе | 11900 | Не перегружать контекст LLM |
+| Максимум файлов | 10 | Ограничение объёма |
+| Максимум размер файла | 50MB | Защита от OOM |
+| Cooldown | 30 минут | Как и у других методов |
+| Поддерживаемые форматы | Все | Для не-офисных: только имя и размер в prompt |
+| Timeout | 15 минут | Защита от зависания |
 
-## Поддерживаемые форматы
+## Итоговый список файлов
 
-| Формат | Расширения | Библиотека |
-|--------|------------|------------|
-| PDF | .pdf | pypdf |
-| Microsoft Word | .docx | python-docx |
-| Microsoft Excel | .xlsx, .xls | openpyxl |
+| # | Файл | Изменение |
+|---|------|-----------|
+| 1 | `src/components/TaskSubmissionWizard.tsx` | Добавить file-upload шаги, Drag&Drop, новый polling |
+| 2 | `backend/app/api/v1/routers/edge_file_upload.py` | Новый — эндпоинты upload |
+| 3 | `backend/app/schemas/edge_file_upload.py` | Новый — Pydantic схемы |
+| 4 | `backend/app/db/models/file_upload_job.py` | Новый — SQLAlchemy модель |
+| 5 | `backend/app/services/git_providers.py` | Добавить методы создания репо и коммита |
+| 6 | `backend/app/api/v1/api.py` | Зарегистрировать новый router |
+| 7 | `backend/app/db/models/__init__.py` | Добавить импорт FileUploadJob |
+| 8 | `SQL design/source/08-file-upload-jobs.sql` | Новый — миграция |
 
-## Ожидаемое использование агентом
+## Преимущества решения
 
-```text
-Агент: Вижу в коммите файл docs/requirements.pdf. Открою его.
-
-[Вызов] open_office(repo="owner/project", file_path="docs/requirements.pdf", branch="main")
-
-[Результат]
-📄 Офисный документ: docs/requirements.pdf
-Размер: 245KB
-
-Содержимое:
-Техническое задание
-1. Реализовать авторизацию пользователей
-2. Добавить REST API для управления задачами
-...
-```
+1. **Не требует знания Git** — пользователь просто загружает файлы
+2. **Интеграция с существующим AI** — использует ту же логику верификации
+3. **Автоматическая организация** — файлы структурированы по задачам
+4. **Аудит** — все загрузки сохраняются в Git с историей
+5. **Консистентность** — те же cooldown и лимиты что и у других методов
