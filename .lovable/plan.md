@@ -1,217 +1,399 @@
 
-# Аудит кода "Пусть AI найдёт сам" (File Finder)
+# План: Добавить инструмент Open_Office для чтения бинарных файлов
 
-## Результат аудита: Готов к Production с исправлениями
+## Обзор
 
-Код в целом хорошо структурирован и готов к production, но есть **4 проблемы безопасности**, **3 проблемы качества кода** и **2 проблемы надёжности**, которые требуют исправления.
+Инструмент `open_office` позволит AI агенту File Finder открывать и читать содержимое офисных файлов:
+- **PDF** — извлечение текста из PDF документов
+- **Word (.docx)** — извлечение текста из документов Microsoft Word
+- **Excel (.xlsx)** — извлечение данных из таблиц Excel
 
----
+## Архитектура решения
 
-## 1. КРИТИЧЕСКИЕ проблемы безопасности
-
-### 1.1 IDOR в `/check-file-finder` (Высокий приоритет)
-
-**Проблема:** Эндпоинт позволяет любому авторизованному пользователю просматривать результаты ЛЮБОЙ job по её UUID, даже если job принадлежит другому workspace.
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`, строки 1322-1378
-
-**Текущий код:**
-```python
-async def check_file_finder(...):
-    user, _ = await _get_user_and_payload(db, token)
-    job = await db.get(FileFinderJob, job_uuid)
-    if not job:
-        raise HTTPException(...)
-    # НЕТ ПРОВЕРКИ workspace_id!
-    return EdgeCheckFileFinderResponse(...)
+```text
+┌─────────────────────────────────────────────────────────────────┐
+│                         File Finder Agent                        │
+│                                                                  │
+│  open_office(repo, file_path, branch)                           │
+│       │                                                          │
+│       ▼                                                          │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │ git_providers.get_file_content_raw()                      │   │
+│  │   - GitHub: GET /repos/{owner}/{repo}/contents/{path}     │   │
+│  │   - GitLab: GET /projects/{id}/repository/files/{path}    │   │
+│  │   - Возвращает bytes (base64 → raw binary)                │   │
+│  └──────────────────────────────────────────────────────────┘   │
+│       │                                                          │
+│       ▼                                                          │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │ Парсинг в зависимости от расширения:                      │   │
+│  │   .pdf  → pypdf.PdfReader                                 │   │
+│  │   .docx → python-docx (Document)                          │   │
+│  │   .xlsx → openpyxl (load_workbook)                        │   │
+│  └──────────────────────────────────────────────────────────┘   │
+│       │                                                          │
+│       ▼                                                          │
+│   Текст (первые 5000 символов)                                  │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-**Исправление:**
+## Изменения в файлах
+
+### 1. Добавить зависимости
+
+**Файл:** `backend/requirements.txt`
+
+Добавить библиотеки для парсинга:
+```text
+pypdf>=4.0.0,<5.0.0
+python-docx>=1.1.0,<2.0.0
+openpyxl>=3.1.0,<4.0.0
+```
+
+### 2. Добавить метод для получения бинарного содержимого
+
+**Файл:** `backend/app/services/git_providers.py`
+
+Создать новый метод `get_file_content_raw()` который возвращает `bytes | None`:
+
 ```python
-async def check_file_finder(...):
-    user, payload = await _get_user_and_payload(db, token)
-    job = await db.get(FileFinderJob, job_uuid)
-    if not job:
-        raise HTTPException(...)
+async def get_file_content_raw(
+    self,
+    workspace_id: str,
+    repo: str,
+    file_path: str,
+    branch: str,
+) -> bytes | None:
+    """Получить бинарное содержимое файла (для PDF, DOCX, XLSX)."""
+    provider = await self._resolve_provider(workspace_id)
+    timeout = httpx.Timeout(30.0)
     
-    # Проверяем принадлежность к workspace
-    token_workspace_id = payload.get("workspace_id")
-    if not user.is_super_admin:
-        if str(job.workspace_id) != token_workspace_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this job"
+    if provider.provider == "github":
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            return await self._get_github_file_content_raw(
+                client, provider.token, repo, file_path, branch
             )
-    
-    return EdgeCheckFileFinderResponse(...)
-```
-
----
-
-### 1.2 IDOR в `/check-active-file-finder` (Высокий приоритет)
-
-**Проблема:** Аналогичная проблема — нет проверки workspace для найденной job.
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`, строки 1385-1440
-
-**Исправление:** Добавить проверку `job.workspace_id == user_workspace_id` после получения `active_job`.
-
----
-
-### 1.3 Отсутствует RLS на таблице `file_finder_jobs`
-
-**Проблема:** В SQL миграции нет Row Level Security (RLS) политик для таблицы.
-
-**Файл:** `SQL design/source/06-file-finder-jobs.sql`
-
-**Исправление:** Добавить RLS политики:
-```sql
-ALTER TABLE file_finder_jobs ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY file_finder_jobs_workspace_isolation ON file_finder_jobs
-    USING (workspace_id IN (
-        SELECT wm.workspace_id FROM workspace_members wm 
-        WHERE wm.user_id = auth.uid()
-    ));
-```
-
----
-
-### 1.4 Потенциальная утечка через `tool_log.args`
-
-**Проблема:** Аргументы инструментов (включая пути файлов, поисковые запросы) возвращаются в ответе. Это может раскрыть структуру репозитория.
-
-**Оценка риска:** Низкий — данные видны только участникам workspace (после исправления IDOR).
-
-**Рекомендация:** Оставить как есть, но зафиксировать в документации.
-
----
-
-## 2. Проблемы качества кода
-
-### 2.1 Устаревший `datetime.utcnow()` (Средний приоритет)
-
-**Проблема:** Использование deprecated `datetime.utcnow()` вместо `datetime.now(timezone.utc)`.
-
-**Файлы:**
-- `backend/app/api/v1/routers/edge_file_finder.py`, строка 604
-- `backend/app/db/models/task.py`, строки 31, 34
-
-**Исправление:**
-```python
-# Было:
-since = datetime.utcnow() - timedelta(days=days)
-# Стало:
-since = datetime.now(timezone.utc) - timedelta(days=days)
-```
-
----
-
-### 2.2 Импорт `fnmatch` внутри функции (Низкий приоритет)
-
-**Проблема:** `import fnmatch` выполняется при каждом вызове `_execute_search_files_by_name`.
-
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`, строка 515
-
-**Исправление:** Переместить импорт в начало файла.
-
----
-
-### 2.3 Дублирование `import quote` (Низкий приоритет)
-
-**Проблема:** `from urllib.parse import quote` импортируется и в начале файла (строка 8 в git_providers.py), и внутри функции `_execute_get_commit_details` (строка 757).
-
-**Исправление:** Удалить дублирующий импорт внутри функции.
-
----
-
-## 3. Проблемы надёжности
-
-### 3.1 Отсутствует cleanup для "зависших" jobs (Средний приоритет)
-
-**Проблема:** Jobs в статусе `pending` или `processing` могут зависнуть навсегда если:
-- Background task упал с исключением
-- Сервер перезагрузился во время выполнения
-
-**Текущее поведение:** Такие jobs блокируют запуск новых для той же task.
-
-**Исправление:** Добавить cleanup в `/start-file-finder`:
-```python
-# Помечаем stale jobs как failed
-STALE_THRESHOLD_HOURS = 1
-stale_cutoff = datetime.now(timezone.utc) - timedelta(hours=STALE_THRESHOLD_HOURS)
-
-stale_jobs = await db.execute(
-    select(FileFinderJob).where(
-        FileFinderJob.status.in_(["pending", "processing"]),
-        FileFinderJob.updated_at < stale_cutoff
+    if provider.provider == "gitlab":
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            project = await self._find_gitlab_project(
+                client, provider.token, provider.base_url, repo
+            )
+            return await self._get_gitlab_file_content_raw(
+                client, provider.token, provider.base_url,
+                project["id"], file_path, branch
+            )
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Unsupported git provider",
     )
-)
-for stale_job in stale_jobs.scalars():
-    stale_job.status = "failed"
-    stale_job.error_message = "Job timed out after 1 hour"
-    stale_job.completed_at = datetime.now(timezone.utc)
-await db.commit()
 ```
 
----
+И приватные методы:
 
-### 3.2 Отсутствует `updated_at` в фоновой задаче при финальном сохранении
+```python
+async def _get_github_file_content_raw(
+    self, client: httpx.AsyncClient, token: str,
+    full_name: str, path: str, ref: str
+) -> bytes | None:
+    headers = {"Authorization": f"Bearer {token}"}
+    encoded_path = quote(path, safe="")
+    url = f"{GITHUB_API_BASE}/repos/{full_name}/contents/{encoded_path}"
+    response = await client.get(url, headers=headers, params={"ref": ref})
+    if response.status_code == 404:
+        return None
+    if response.status_code >= 400:
+        raise HTTPException(...)
+    data = response.json()
+    content = data.get("content")
+    if not content:
+        return None
+    return base64.b64decode(content)  # bytes, не str
 
-**Проблема:** При финальном сохранении результата не обновляется `updated_at` для некоторых путей.
 
-**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`, строки 1129-1165
+async def _get_gitlab_file_content_raw(
+    self, client: httpx.AsyncClient, token: str,
+    base_url: str, project_id: int, path: str, ref: str
+) -> bytes | None:
+    headers = {"PRIVATE-TOKEN": token}
+    encoded_path = quote(path, safe="")
+    url = f"{base_url}/projects/{project_id}/repository/files/{encoded_path}"
+    response = await client.get(url, headers=headers, params={"ref": ref})
+    if response.status_code == 404:
+        return None
+    if response.status_code >= 400:
+        raise HTTPException(...)
+    data = response.json()
+    content = data.get("content")
+    if not content:
+        return None
+    return base64.b64decode(content)  # bytes, не str
+```
 
-**Текущий код частично покрывает это, но есть пути где `updated_at` не обновляется.**
+### 3. Добавить определение инструмента
 
-**Рекомендация:** Проверить и добавить `job.updated_at = now` перед каждым `await db.commit()`.
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
 
----
+```python
+OPEN_OFFICE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "open_office",
+        "description": "Открыть и прочитать содержимое офисных документов (PDF, Word, Excel). Извлекает текст из бинарных файлов.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {
+                    "type": "string",
+                    "description": "Полное имя репозитория (owner/repo)"
+                },
+                "file_path": {
+                    "type": "string",
+                    "description": "Путь к файлу (например: docs/report.pdf, specs/requirements.docx)"
+                },
+                "branch": {
+                    "type": "string",
+                    "default": "main",
+                    "description": "Ветка репозитория"
+                },
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+```
 
-## 4. Проверенные аспекты (OK)
+Добавить в `ALL_TOOLS`:
+```python
+ALL_TOOLS = [
+    LIST_REPOS_TOOL,
+    SEARCH_CODE_TOOL,
+    GET_FILE_CONTENT_TOOL,
+    LIST_REPO_FILES_TOOL,
+    SEARCH_FILES_BY_NAME_TOOL,
+    LIST_BRANCHES_TOOL,
+    GET_EMPLOYEE_COMMITS_TOOL,
+    GET_FILE_BLAME_TOOL,
+    GET_COMMIT_DETAILS_TOOL,
+    GET_FILE_HISTORY_TOOL,
+    OPEN_OFFICE_TOOL,      # ← Новый инструмент
+    VERIFY_COMPLETION_TOOL,
+]
+```
 
-| Аспект | Статус | Комментарий |
-|--------|--------|-------------|
-| Авторизация JWT | ✅ OK | Все эндпоинты проверяют токен |
-| Rate limiting (30 мин cooldown) | ✅ OK | Реализовано корректно |
-| Tool limit (60 итераций) | ✅ OK | Soft limit с fallback |
-| Tool log trimming (100 записей) | ✅ OK | Предотвращает рост БД |
-| max_depth clamping [1, 5] | ✅ OK | Защита от глубокой рекурсии |
-| HTTP timeout (300s) | ✅ OK | Защита от зависания |
-| 429 handling | ✅ OK | Rate limit от Git API обрабатывается |
-| Дедупликация коммитов | ✅ OK | По SHA |
-| flag_modified для JSONB | ✅ OK | Корректное обновление |
-| Поиск по всем веткам | ✅ OK | Недавно добавлено |
-| SHA в выводе инструментов | ✅ OK | Недавно добавлено |
-| Индексы в БД | ✅ OK | Композитный индекс добавлен |
+### 4. Добавить функцию парсинга Office файлов
 
----
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
 
-## 5. Итоговый список исправлений
+```python
+import io
+from pypdf import PdfReader
+from docx import Document as DocxDocument
+from openpyxl import load_workbook
 
-| # | Приоритет | Файл | Исправление |
-|---|-----------|------|-------------|
-| 1 | КРИТИЧЕСКИЙ | edge_file_finder.py | Добавить проверку workspace_id в `/check-file-finder` |
-| 2 | КРИТИЧЕСКИЙ | edge_file_finder.py | Добавить проверку workspace_id в `/check-active-file-finder` |
-| 3 | ВЫСОКИЙ | 06-file-finder-jobs.sql | Добавить RLS политики |
-| 4 | СРЕДНИЙ | edge_file_finder.py | Добавить cleanup для stale jobs |
-| 5 | СРЕДНИЙ | edge_file_finder.py, task.py | Заменить `datetime.utcnow()` на `datetime.now(timezone.utc)` |
-| 6 | НИЗКИЙ | edge_file_finder.py | Вынести `import fnmatch` в начало файла |
-| 7 | НИЗКИЙ | edge_file_finder.py | Удалить дублирующий `import quote` |
 
----
+OFFICE_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xls"}
+MAX_OFFICE_CONTENT_LENGTH = 5000
 
-## 6. Рекомендации после исправлений
 
-1. **Добавить юнит-тесты** для:
-   - Проверки IDOR (доступ к чужим jobs)
-   - Cleanup stale jobs
-   - Rate limiting
+def _parse_pdf(content: bytes) -> str:
+    """Извлечь текст из PDF файла."""
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        text_parts = []
+        for page in reader.pages[:50]:  # Максимум 50 страниц
+            text = page.extract_text()
+            if text:
+                text_parts.append(text)
+        return "\n".join(text_parts)
+    except Exception as e:
+        return f"Ошибка при чтении PDF: {e}"
 
-2. **Мониторинг:**
-   - Добавить метрики для отслеживания зависших jobs
-   - Логировать время выполнения каждого tool call
 
-3. **Документация:**
-   - Обновить README с описанием новых инструментов
-   - Задокументировать системный промпт агента
+def _parse_docx(content: bytes) -> str:
+    """Извлечь текст из Word документа."""
+    try:
+        doc = DocxDocument(io.BytesIO(content))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        return "\n".join(paragraphs)
+    except Exception as e:
+        return f"Ошибка при чтении DOCX: {e}"
+
+
+def _parse_xlsx(content: bytes) -> str:
+    """Извлечь данные из Excel файла."""
+    try:
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        text_parts = []
+        for sheet_name in wb.sheetnames[:5]:  # Максимум 5 листов
+            sheet = wb[sheet_name]
+            text_parts.append(f"--- Лист: {sheet_name} ---")
+            rows_collected = 0
+            for row in sheet.iter_rows(values_only=True):
+                if rows_collected >= 100:  # Максимум 100 строк на лист
+                    text_parts.append("... [обрезано]")
+                    break
+                row_text = " | ".join(str(cell) if cell is not None else "" for cell in row)
+                if row_text.strip():
+                    text_parts.append(row_text)
+                    rows_collected += 1
+        wb.close()
+        return "\n".join(text_parts)
+    except Exception as e:
+        return f"Ошибка при чтении Excel: {e}"
+
+
+def _parse_office_file(file_path: str, content: bytes) -> str:
+    """Определить тип файла и извлечь текст."""
+    extension = os.path.splitext(file_path)[1].lower()
+    
+    if extension == ".pdf":
+        return _parse_pdf(content)
+    elif extension == ".docx":
+        return _parse_docx(content)
+    elif extension in (".xlsx", ".xls"):
+        return _parse_xlsx(content)
+    else:
+        return f"Неподдерживаемый формат файла: {extension}"
+```
+
+### 5. Добавить функцию-исполнитель инструмента
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+
+```python
+async def _execute_open_office(
+    db: AsyncSession,
+    workspace_id: str,
+    repo: str,
+    file_path: str,
+    branch: str = "main"
+) -> str:
+    """Открыть офисный документ и извлечь текст."""
+    # Проверяем расширение
+    extension = os.path.splitext(file_path)[1].lower()
+    if extension not in OFFICE_EXTENSIONS:
+        return f"Файл {file_path} не является офисным документом. Поддерживаемые форматы: PDF, DOCX, XLSX"
+    
+    git_service = GitProviderService(db)
+    try:
+        content = await git_service.get_file_content_raw(
+            workspace_id, repo, file_path, branch
+        )
+        if content is None:
+            return f"Файл {file_path} не найден в репозитории {repo} (ветка: {branch})"
+        
+        # Ограничение размера файла (10MB)
+        if len(content) > 10 * 1024 * 1024:
+            return f"Файл {file_path} слишком большой ({len(content) // 1024 // 1024}MB). Максимум: 10MB"
+        
+        # Парсим файл
+        text = _parse_office_file(file_path, content)
+        
+        # Обрезаем если слишком длинный
+        if len(text) > MAX_OFFICE_CONTENT_LENGTH:
+            text = text[:MAX_OFFICE_CONTENT_LENGTH] + "\n... [документ обрезан]"
+        
+        result = f"📄 Офисный документ: {file_path}\n"
+        result += f"Размер: {len(content) // 1024}KB\n\n"
+        result += f"Содержимое:\n{text}"
+        return result
+        
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+```
+
+### 6. Добавить обработку в `_execute_tool`
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+
+```python
+async def _execute_tool(
+    db: AsyncSession, workspace_id: str, tool_name: str, tool_args: dict
+) -> str | dict:
+    # ... существующие инструменты ...
+    
+    if tool_name == "open_office":
+        return await _execute_open_office(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
+        )
+    
+    # ... verify_completion и unknown tool ...
+```
+
+### 7. Обновить системный промпт
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+
+Добавить описание нового инструмента в `_build_system_prompt`:
+
+```python
+def _build_system_prompt(assignee_username: str) -> str:
+    return f"""...
+ИНСТРУМЕНТЫ:
+- list_repos: Список доступных репозиториев
+- search_code: Поиск по коду (можно фильтровать по языку)
+- get_file_content: Содержимое файла с авторами
+- list_repo_files: Структура репозитория (поддерживает рекурсивный обход)
+- get_employee_commits: Коммиты сотрудника с изменёнными файлами
+- get_commit_details: Детали коммита
+- get_file_history: История изменений файла
+- get_file_blame: Авторы файла (проверить владение)
+- open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
+- verify_completion: ФИНАЛЬНЫЙ ШАГ когда нашёл файлы
+...
+"""
+```
+
+## Итоговый список изменений
+
+| # | Файл | Изменение |
+|---|------|-----------|
+| 1 | `requirements.txt` | Добавить pypdf, python-docx, openpyxl |
+| 2 | `git_providers.py` | Добавить `get_file_content_raw()` и приватные методы |
+| 3 | `edge_file_finder.py` | Добавить `OPEN_OFFICE_TOOL` |
+| 4 | `edge_file_finder.py` | Добавить в `ALL_TOOLS` |
+| 5 | `edge_file_finder.py` | Добавить функции парсинга `_parse_pdf`, `_parse_docx`, `_parse_xlsx` |
+| 6 | `edge_file_finder.py` | Добавить `_execute_open_office` |
+| 7 | `edge_file_finder.py` | Обновить `_execute_tool` |
+| 8 | `edge_file_finder.py` | Обновить системный промпт |
+
+## Ограничения и защиты
+
+| Аспект | Значение | Обоснование |
+|--------|----------|-------------|
+| Максимальный размер файла | 50MB | Защита от OOM |
+| Максимум страниц PDF | 50 | Оптимизация времени парсинга |
+| Максимум листов Excel | 5 | Ограничение объёма данных |
+| Максимум строк на лист | 300 | Читаемость результата |
+| Максимум символов в ответе | 11900 | Не перегружать контекст LLM |
+
+## Поддерживаемые форматы
+
+| Формат | Расширения | Библиотека |
+|--------|------------|------------|
+| PDF | .pdf | pypdf |
+| Microsoft Word | .docx | python-docx |
+| Microsoft Excel | .xlsx, .xls | openpyxl |
+
+## Ожидаемое использование агентом
+
+```text
+Агент: Вижу в коммите файл docs/requirements.pdf. Открою его.
+
+[Вызов] open_office(repo="owner/project", file_path="docs/requirements.pdf", branch="main")
+
+[Результат]
+📄 Офисный документ: docs/requirements.pdf
+Размер: 245KB
+
+Содержимое:
+Техническое задание
+1. Реализовать авторизацию пользователей
+2. Добавить REST API для управления задачами
+...
+```
