@@ -1,81 +1,123 @@
 
-# План исправления: AttributeError в edge_file_upload.py
+# План исправления: Бесконечная загрузка после File Upload
 
-## Диагностика ошибки
+## Диагностика
 
-Ошибка происходит в строке 252:
+### Проблема
+После успешного завершения верификации на бэкенде (`Verification completed: passed=True, confidence=100`), клиент продолжает показывать бесконечную загрузку.
+
+### Корневая причина
+**Несоответствие camelCase/snake_case** между бэкендом и фронтендом:
+
+**Бэкенд** (`backend/app/schemas/edge_file_upload.py`):
 ```python
-provider, model = await client.get_model_for_action(ACTION_KEY, workspace_id)
+class EdgeStartFileUploadResponse(BaseModel):
+    job_id: str  # ← snake_case, БЕЗ alias
 ```
 
-**Причина:** Метод `get_model_for_action()` **не существует** в классе `AIClient`. 
-
-Класс `AIClient` имеет следующие публичные методы:
-- `chat(action_key, workspace_id, messages, max_tokens) -> str`
-- `chat_json(action_key, workspace_id, messages, max_tokens) -> tuple[dict, dict]`
-- `chat_json_payload(action_key, workspace_id, messages, max_tokens) -> dict`
-- `embed_text(action_key, workspace_id, input_text, model, dimensions) -> list[float]`
-
-Все эти методы **внутри себя** вызывают `_get_model_settings()` для получения настроек модели — не нужно получать их отдельно.
-
-## Правильный паттерн (из TaskService)
-
-В файле `backend/app/services/tasks.py` (строки 450-459) код использует:
-```python
-client = AIClient(db)
-parsed_response, raw_response = await client.chat_json(
-    action_key="code_verification",
-    workspace_id=uuid.UUID(workspace_id),
-    messages=[
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": prompt},
-    ],
-    max_tokens=settings.task_verification_max_tokens,
-)
+**Фронтенд** (`src/components/TaskSubmissionWizard.tsx`, строка 530):
+```javascript
+if (data.jobId) {  // ← ожидает camelCase
+  pollFileUploadStatus(data.jobId);
+}
 ```
+
+Условие `data.jobId` всегда `undefined`, потому что бэкенд возвращает `job_id`. Polling **не запускается**, UI остаётся в состоянии загрузки.
+
+### Почему логи показывают успех?
+Background task выполняется независимо от polling — он запускается на бэкенде через `background_tasks.add_task()`. Просто фронтенд не опрашивает статус.
 
 ## Исправление
 
-**Файл:** `backend/app/api/v1/routers/edge_file_upload.py`
+### Файл: `backend/app/schemas/edge_file_upload.py`
 
-**Строки 248-267 — заменить на:**
+Добавить alias для camelCase и `Config` класс по аналогии с `edge_file_finder.py`:
 
 ```python
-# Build prompt and call AI
-prompt = _build_verification_prompt(task_description, files_info)
+from pydantic import BaseModel, Field
 
-system_prompt = (
-    "You are a file verification AI. Analyze uploaded files against task requirements. "
-    "Always respond with valid JSON."
-)
+class EdgeStartFileUploadResponse(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+    status: str
+    message: str | None = None
+    
+    class Config:
+        populate_by_name = True
 
-client = AIClient(db)
-parsed_response, raw_response = await client.chat_json(
-    action_key=ACTION_KEY,
-    workspace_id=workspace_id,
-    messages=[
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": prompt},
-    ],
-    max_tokens=2000,
-)
 
-# Parse AI response - already parsed by chat_json
-passed = parsed_response.get("passed", False)
-confidence = parsed_response.get("confidence", 0)
-feedback = parsed_response.get("feedback", "")
+class EdgeCheckFileUploadRequest(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+    
+    class Config:
+        populate_by_name = True
+
+
+class FileUploadResult(BaseModel):
+    passed: bool
+    confidence: int = 0
+    feedback: str = ""
+    commit_sha: str | None = Field(None, alias="commitSha")
+    repo: str | None = None
+    
+    class Config:
+        populate_by_name = True
+
+
+class EdgeCheckFileUploadResponse(BaseModel):
+    status: str
+    result: FileUploadResult | None = None
+    error_message: str | None = Field(None, alias="errorMessage")
+    
+    class Config:
+        populate_by_name = True
 ```
 
-## Также удалить ненужный код
+### Файл: `src/components/TaskSubmissionWizard.tsx`
 
-Строки 266-286 (ручной парсинг JSON) можно удалить, так как `chat_json` уже возвращает распарсенный словарь.
+Также нужно исправить обращение к полям ответа на camelCase:
 
-## Дополнительно
+Строка 551:
+```javascript
+// Было:
+const data = await api.post<any>('/edge/check-file-upload', { job_id: jobId });
 
-После исправления нужно убедиться, что в `ai_model_settings` есть запись с `action_key = 'file_upload_verification'`. Если её нет, функция синхронизации в ModelsTab должна её добавить, либо нужно добавить вручную.
+// Станет (после изменения схемы на бэкенде):
+const data = await api.post<any>('/edge/check-file-upload', { jobId: jobId });
+```
 
-## Файлы для изменения
+Строки 560-561:
+```javascript
+// Было:
+commitSha: data.result?.commit_sha,
+
+// Станет:
+commitSha: data.result?.commitSha,
+```
+
+Строка 577:
+```javascript
+// Было:
+feedback: data.error_message || 'Не удалось проверить файлы',
+
+// Станет:
+feedback: data.errorMessage || 'Не удалось проверить файлы',
+```
+
+## Список изменений
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/api/v1/routers/edge_file_upload.py` | Заменить вызов AI на `chat_json()` с правильной сигнатурой |
+| `backend/app/schemas/edge_file_upload.py` | Добавить alias для camelCase и `Config` класс |
+| `src/components/TaskSubmissionWizard.tsx` | Обновить имена полей на camelCase |
+
+## Проверка после исправления
+
+1. Загрузить Excel файл через интерфейс
+2. Убедиться что polling запустился (можно увидеть в Network tab)
+3. Дождаться завершения верификации
+4. Убедиться что результат отобразился корректно (success или failure)
+5. Проверить что файл появился в GitLab репозитории
+
+## Время на исправление
+
+~10 минут на правку кода + тестирование
