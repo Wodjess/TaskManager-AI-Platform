@@ -248,42 +248,26 @@ async def _run_file_upload_verification(
             # Build prompt and call AI
             prompt = _build_verification_prompt(task_description, files_info)
             
+            system_prompt = (
+                "You are a file verification AI. Analyze uploaded files against task requirements. "
+                "Always respond with valid JSON containing: passed (boolean), confidence (0-100), feedback (string)."
+            )
+            
             client = AIClient(db)
-            provider, model = await client.get_model_for_action(ACTION_KEY, workspace_id)
-            
-            messages = [
-                {"role": "user", "content": prompt}
-            ]
-            
-            response = await client.chat(
-                provider=provider,
-                model=model,
-                messages=messages,
+            parsed_response, raw_response = await client.chat_json(
                 action_key=ACTION_KEY,
                 workspace_id=workspace_id,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=2000,
             )
-
-            # Parse AI response
-            response_text = response.get("content", "") if isinstance(response, dict) else str(response)
             
-            # Try to extract JSON from response
-            try:
-                # Find JSON in response
-                json_match = re.search(r'\{[^{}]*"passed"[^{}]*\}', response_text, re.DOTALL)
-                if json_match:
-                    result_json = json.loads(json_match.group())
-                else:
-                    # Try to parse entire response as JSON
-                    result_json = json.loads(response_text)
-                
-                passed = result_json.get("passed", False)
-                confidence = result_json.get("confidence", 0)
-                feedback = result_json.get("feedback", "")
-            except (json.JSONDecodeError, AttributeError):
-                # If parsing fails, treat as failed
-                passed = False
-                confidence = 0
-                feedback = f"Не удалось обработать ответ AI: {response_text[:500]}"
+            # Parse AI response - already parsed by chat_json
+            passed = parsed_response.get("passed", False)
+            confidence = parsed_response.get("confidence", 0)
+            feedback = parsed_response.get("feedback", "")
 
             now = datetime.now(timezone.utc)
             commit_sha = None
