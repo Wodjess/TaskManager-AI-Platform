@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import fnmatch
+import io
 import json
+import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -220,6 +222,33 @@ GET_FILE_HISTORY_TOOL = {
     },
 }
 
+OPEN_OFFICE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "open_office",
+        "description": "Открыть и прочитать содержимое офисных документов (PDF, Word, Excel). Извлекает текст из бинарных файлов.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {
+                    "type": "string",
+                    "description": "Полное имя репозитория (owner/repo)"
+                },
+                "file_path": {
+                    "type": "string",
+                    "description": "Путь к файлу (например: docs/report.pdf, specs/requirements.docx)"
+                },
+                "branch": {
+                    "type": "string",
+                    "default": "main",
+                    "description": "Ветка репозитория"
+                },
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
 VERIFY_COMPLETION_TOOL = {
     "type": "function",
     "function": {
@@ -260,6 +289,7 @@ ALL_TOOLS = [
     GET_FILE_BLAME_TOOL,
     GET_COMMIT_DETAILS_TOOL,
     GET_FILE_HISTORY_TOOL,
+    OPEN_OFFICE_TOOL,
     VERIFY_COMPLETION_TOOL,
 ]
 
@@ -285,9 +315,10 @@ def _build_system_prompt(assignee_username: str) -> str:
 2. get_employee_commits - узнать где работал исполнитель (покажет коммиты с файлами)
 3. search_code / list_repo_files - найти файлы по ключевым словам из ТЗ (можно фильтровать по языку)
 4. get_file_content - изучить содержимое потенциальных файлов
-5. get_commit_details - если нужны подробности конкретного коммита
-6. get_file_blame / get_file_history - подтвердить авторство файла
-7. verify_completion - завершить поиск когда найдены соответствующие файлы с кодом, которые соответствуют ТЗ
+5. open_office - открыть офисные документы (PDF, Word, Excel) если нужно прочитать техзадание или спецификацию
+6. get_commit_details - если нужны подробности конкретного коммита
+7. get_file_blame / get_file_history - подтвердить авторство файла
+8. verify_completion - завершить поиск когда найдены соответствующие файлы с кодом, которые соответствуют ТЗ
 
 ИНСТРУМЕНТЫ:
 - list_repos: Список доступных репозиториев
@@ -298,12 +329,14 @@ def _build_system_prompt(assignee_username: str) -> str:
 - get_commit_details: Детали коммита (автор, сообщение, все изменённые файлы, статистика)
 - get_file_history: История изменений файла
 - get_file_blame: Авторы файла (проверить владение)
+- open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
 - verify_completion: ФИНАЛЬНЫЙ ШАГ когда нашёл файлы
 
 ВАЖНО:
 - Если не можешь найти файлы или не уверен - вызови verify_completion с confidence < 75
 - Не выдумывай файлы - используй только реально найденные
 - get_employee_commits теперь показывает изменённые файлы в каждом коммите - это ключевой инструмент!
+- open_office поддерживает: PDF (.pdf), Word (.docx), Excel (.xlsx, .xls)
 """
 
 
@@ -811,6 +844,120 @@ async def _execute_get_file_history(
         return f"Ошибка: {e.detail}"
 
 
+# === Office Document Parsing ===
+
+OFFICE_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xls"}
+MAX_OFFICE_CONTENT_LENGTH = 11900
+MAX_OFFICE_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+
+
+def _parse_pdf(content: bytes) -> str:
+    """Extract text from PDF file."""
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(content))
+        text_parts = []
+        for page in reader.pages[:50]:  # Max 50 pages
+            text = page.extract_text()
+            if text:
+                text_parts.append(text)
+        return "\n".join(text_parts)
+    except Exception as e:
+        return f"Ошибка при чтении PDF: {e}"
+
+
+def _parse_docx(content: bytes) -> str:
+    """Extract text from Word document."""
+    try:
+        from docx import Document as DocxDocument
+        doc = DocxDocument(io.BytesIO(content))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        return "\n".join(paragraphs)
+    except Exception as e:
+        return f"Ошибка при чтении DOCX: {e}"
+
+
+def _parse_xlsx(content: bytes) -> str:
+    """Extract data from Excel file."""
+    try:
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        text_parts = []
+        for sheet_name in wb.sheetnames[:5]:  # Max 5 sheets
+            sheet = wb[sheet_name]
+            text_parts.append(f"--- Лист: {sheet_name} ---")
+            rows_collected = 0
+            for row in sheet.iter_rows(values_only=True):
+                if rows_collected >= 300:  # Max 300 rows per sheet
+                    text_parts.append("... [обрезано]")
+                    break
+                row_text = " | ".join(str(cell) if cell is not None else "" for cell in row)
+                if row_text.strip():
+                    text_parts.append(row_text)
+                    rows_collected += 1
+        wb.close()
+        return "\n".join(text_parts)
+    except Exception as e:
+        return f"Ошибка при чтении Excel: {e}"
+
+
+def _parse_office_file(file_path: str, content: bytes) -> str:
+    """Determine file type and extract text."""
+    extension = os.path.splitext(file_path)[1].lower()
+    
+    if extension == ".pdf":
+        return _parse_pdf(content)
+    elif extension == ".docx":
+        return _parse_docx(content)
+    elif extension in (".xlsx", ".xls"):
+        return _parse_xlsx(content)
+    else:
+        return f"Неподдерживаемый формат файла: {extension}"
+
+
+async def _execute_open_office(
+    db: AsyncSession,
+    workspace_id: str,
+    repo: str,
+    file_path: str,
+    branch: str = "main"
+) -> str:
+    """Open office document and extract text."""
+    # Check extension
+    extension = os.path.splitext(file_path)[1].lower()
+    if extension not in OFFICE_EXTENSIONS:
+        return f"Файл {file_path} не является офисным документом. Поддерживаемые форматы: PDF, DOCX, XLSX"
+    
+    git_service = GitProviderService(db)
+    try:
+        content = await git_service.get_file_content_raw(
+            workspace_id, repo, file_path, branch
+        )
+        if content is None:
+            return f"Файл {file_path} не найден в репозитории {repo} (ветка: {branch})"
+        
+        # File size limit
+        if len(content) > MAX_OFFICE_FILE_SIZE:
+            return f"Файл {file_path} слишком большой ({len(content) // 1024 // 1024}MB). Максимум: 50MB"
+        
+        # Parse file
+        text = _parse_office_file(file_path, content)
+        
+        # Truncate if too long
+        if len(text) > MAX_OFFICE_CONTENT_LENGTH:
+            text = text[:MAX_OFFICE_CONTENT_LENGTH] + "\n... [документ обрезан]"
+        
+        result = f"📄 Офисный документ: {file_path}\n"
+        result += f"Размер: {len(content) // 1024}KB\n\n"
+        result += f"Содержимое:\n{text}"
+        return result
+        
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
 async def _execute_tool(
     db: AsyncSession, workspace_id: str, tool_name: str, tool_args: dict
 ) -> str | dict:
@@ -883,6 +1030,13 @@ async def _execute_tool(
             tool_args.get("file_path", ""),
             tool_args.get("branch", "main"),
             tool_args.get("limit", 10),
+        )
+    if tool_name == "open_office":
+        return await _execute_open_office(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
         )
     if tool_name == "verify_completion":
         # Return the completion result for processing

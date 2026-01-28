@@ -14,3 +14,6 @@ apscheduler>=3.10.0,<4.0.0
 pywebpush>=2.0.0,<3.0.0
 cryptography>=41.0.0,<43.0.0
 pytz
+pypdf>=4.0.0,<5.0.0
+python-docx>=1.1.0,<2.0.0
+openpyxl>=3.1.0,<4.0.0
