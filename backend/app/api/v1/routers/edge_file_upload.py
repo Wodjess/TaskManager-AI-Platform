@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -268,7 +269,6 @@ async def _run_file_upload_verification(
             # Try to extract JSON from response
             try:
                 # Find JSON in response
-                import re
                 json_match = re.search(r'\{[^{}]*"passed"[^{}]*\}', response_text, re.DOTALL)
                 if json_match:
                     result_json = json.loads(json_match.group())
