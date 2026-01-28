@@ -548,7 +548,7 @@ const TaskSubmissionWizard = ({
 
     const poll = async (): Promise<void> => {
       try {
-        const data = await api.post<any>('/edge/check-file-upload', { job_id: jobId });
+        const data = await api.post<any>('/edge/check-file-upload', { jobId: jobId });
 
         if (data.status === 'completed') {
           setIsUploading(false);
@@ -557,7 +557,7 @@ const TaskSubmissionWizard = ({
           setResultData({
             confidence: data.result?.confidence || 0,
             feedback: data.result?.feedback || '',
-            commitSha: data.result?.commit_sha,
+            commitSha: data.result?.commitSha,
             repo: data.result?.repo,
             type: 'file-upload'
           });
@@ -574,7 +574,7 @@ const TaskSubmissionWizard = ({
           setResultPassed(false);
           setResultData({
             confidence: 0,
-            feedback: data.error_message || 'Не удалось проверить файлы',
+            feedback: data.errorMessage || 'Не удалось проверить файлы',
             type: 'file-upload'
           });
           setStep('result');
