@@ -824,7 +824,7 @@ const TaskSubmissionWizard = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[80vw] h-[80vh] max-w-none p-0 overflow-hidden">
+      <DialogContent className="w-[80vw] h-[80vh] max-w-none p-0 overflow-hidden top-[45%]">
         <div className="relative overflow-hidden h-full">
           <div 
             className="flex transition-transform duration-300 ease-out h-full"
