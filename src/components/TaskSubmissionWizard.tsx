@@ -861,7 +861,7 @@ const TaskSubmissionWizard = ({
                   >
                     <div className="flex flex-col items-center gap-6">
                       <div className="w-24 h-24 rounded-full bg-secondary/50 flex items-center justify-center group-hover:bg-secondary transition-colors">
-                        <Search className="w-12 h-12 -mt-1" />
+                        <Search className="w-12 h-12 -mt-10" />
                       </div>
                       <h3 className="text-2xl font-semibold text-center">Найду сам</h3>
                       <p className="text-muted-foreground text-center">
