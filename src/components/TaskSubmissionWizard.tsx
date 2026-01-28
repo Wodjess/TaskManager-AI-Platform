@@ -872,7 +872,7 @@ const TaskSubmissionWizard = ({
                 </div>
 
                 {/* File upload link */}
-                <div className="mt-8 text-center">
+                <div className="mt-8 pb-[10px] text-center">
                   <button 
                     onClick={handleSelectFileUpload}
                     className="text-sm text-muted-foreground hover:text-primary underline inline-flex items-center gap-2"
