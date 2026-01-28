@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -14,7 +14,10 @@ import {
   GitBranch, 
   Bot, 
   Search,
-  ArrowLeft
+  ArrowLeft,
+  Upload,
+  FileText,
+  X as XIcon
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -55,10 +58,15 @@ interface TaskSubmissionWizardProps {
 type WizardStep = 
   | 'method-selection'
   | 'ai-search'
+  | 'file-upload'
+  | 'file-upload-verification'
   | 'repo-branch'
   | 'commit-selection'
   | 'manual-verification'
   | 'result';
+
+const MAX_FILES = 10;
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
 
 const TaskSubmissionWizard = ({ 
   open, 
@@ -75,7 +83,7 @@ const TaskSubmissionWizard = ({
 }: TaskSubmissionWizardProps) => {
   // Wizard state
   const [step, setStep] = useState<WizardStep>('method-selection');
-  const [method, setMethod] = useState<'ai' | 'manual' | null>(null);
+  const [method, setMethod] = useState<'ai' | 'manual' | 'upload' | null>(null);
   
   // Repository/branch/commit state
   const [orgRepos, setOrgRepos] = useState<string[]>([]);
@@ -97,6 +105,12 @@ const TaskSubmissionWizard = ({
   const [fileFinderResult, setFileFinderResult] = useState<any>(null);
   const [toolLog, setToolLog] = useState<ToolLogEntry[]>([]);
   
+  // File upload state
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  
   // Result state
   const [resultPassed, setResultPassed] = useState(false);
   const [resultData, setResultData] = useState<any>(null);
@@ -108,10 +122,12 @@ const TaskSubmissionWizard = ({
     const domOrder: Record<WizardStep, number> = {
       'method-selection': 0,
       'ai-search': 1,
-      'repo-branch': 2,
-      'commit-selection': 3,
-      'manual-verification': 4,
-      'result': 5,
+      'file-upload': 2,
+      'file-upload-verification': 3,
+      'repo-branch': 4,
+      'commit-selection': 5,
+      'manual-verification': 6,
+      'result': 7,
     };
     return domOrder[step] ?? 0;
   };
@@ -134,6 +150,8 @@ const TaskSubmissionWizard = ({
         setResultData(null);
         setIsFindingFiles(false);
         setIsVerifying(false);
+        setUploadedFiles([]);
+        setIsUploading(false);
       }, 300);
     }
   }, [open]);
@@ -175,8 +193,6 @@ const TaskSubmissionWizard = ({
       fetchCommits();
     }
   }, [branch, step]);
-
-  // Result window never auto-closes - user must click Close button
 
   const fetchRepos = async () => {
     setIsLoadingRepos(true);
@@ -229,28 +245,34 @@ const TaskSubmissionWizard = ({
     }
   };
 
-  // === AI File Finder ===
-  // === AI File Finder ===
-  const startFileFinder = async () => {
-    // Check cooldown (30 minutes)
+  // Check cooldown helper
+  const checkCooldown = (): { blocked: boolean; remainingMinutes: number } => {
     if (lastAiVerificationAt) {
       const lastVerification = new Date(lastAiVerificationAt);
       const now = new Date();
       const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
       
       if (diffMinutes < 30) {
-        const remainingMinutes = Math.ceil(30 - diffMinutes);
-        setMethod('ai');
-        setResultPassed(false);
-        setResultData({
-          confidence: 0,
-          reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
-          filesFound: [],
-          type: 'cooldown'
-        });
-        setStep('result');
-        return;
+        return { blocked: true, remainingMinutes: Math.ceil(30 - diffMinutes) };
       }
+    }
+    return { blocked: false, remainingMinutes: 0 };
+  };
+
+  // === AI File Finder ===
+  const startFileFinder = async () => {
+    const cooldown = checkCooldown();
+    if (cooldown.blocked) {
+      setMethod('ai');
+      setResultPassed(false);
+      setResultData({
+        confidence: 0,
+        reasoning: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${cooldown.remainingMinutes} мин.`,
+        filesFound: [],
+        type: 'cooldown'
+      });
+      setStep('result');
+      return;
     }
 
     setMethod('ai');
@@ -269,7 +291,6 @@ const TaskSubmissionWizard = ({
       if (data.detail) throw new Error(data.detail);
 
       if (data.jobId) {
-        // Show toast if resuming existing session
         if ((data as any).resumed) {
           toast({
             title: "Сессия восстановлена",
@@ -282,9 +303,7 @@ const TaskSubmissionWizard = ({
       console.error('Error starting file finder:', error);
       setIsFindingFiles(false);
       
-      // Check if this is a 429 Too Many Requests (cooldown) error
       if (error?.status === 429) {
-        // Extract remaining time from error message if available
         const message = error?.message || '';
         const minutesMatch = message.match(/wait (\d+) minutes/);
         const remainingMinutes = minutesMatch ? parseInt(minutesMatch[1]) : 30;
@@ -300,7 +319,6 @@ const TaskSubmissionWizard = ({
         return;
       }
       
-      // For other errors, return to method selection and show toast
       setStep('method-selection');
       const message = error?.response?.data?.detail || error?.message || "Не удалось запустить поиск";
       toast({ variant: "destructive", title: "Ошибка", description: message });
@@ -316,7 +334,6 @@ const TaskSubmissionWizard = ({
       try {
         const data = await api.post<any>('/edge/check-file-finder', { jobId });
 
-        // Update tool log (handle both camelCase and snake_case)
         if (data.toolLog || data.tool_log) {
           setToolLog(data.toolLog || data.tool_log);
         }
@@ -391,29 +408,225 @@ const TaskSubmissionWizard = ({
     poll();
   };
 
+  // === File Upload ===
+  const handleFileSelect = useCallback((files: FileList | null) => {
+    if (!files) return;
+    
+    const newFiles: File[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      
+      // Check file size
+      if (file.size > MAX_FILE_SIZE) {
+        toast({
+          variant: "destructive",
+          title: "Файл слишком большой",
+          description: `${file.name} превышает лимит в 50MB`,
+        });
+        continue;
+      }
+      
+      // Check total files
+      if (uploadedFiles.length + newFiles.length >= MAX_FILES) {
+        toast({
+          variant: "destructive",
+          title: "Слишком много файлов",
+          description: `Максимум ${MAX_FILES} файлов`,
+        });
+        break;
+      }
+      
+      // Check for duplicates
+      if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) {
+        continue;
+      }
+      
+      newFiles.push(file);
+    }
+    
+    setUploadedFiles(prev => [...prev, ...newFiles]);
+  }, [uploadedFiles, toast]);
+
+  const handleDragOver = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    handleFileSelect(e.dataTransfer.files);
+  }, [handleFileSelect]);
+
+  const removeFile = useCallback((index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const startFileUpload = async () => {
+    const cooldown = checkCooldown();
+    if (cooldown.blocked) {
+      setMethod('upload');
+      setResultPassed(false);
+      setResultData({
+        confidence: 0,
+        feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${cooldown.remainingMinutes} мин.`,
+        type: 'cooldown'
+      });
+      setStep('result');
+      return;
+    }
+
+    if (uploadedFiles.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "Нет файлов",
+        description: "Выберите хотя бы один файл для загрузки",
+      });
+      return;
+    }
+
+    setStep('file-upload-verification');
+    setIsUploading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append('task_id', taskId);
+      formData.append('task_description', `${taskTitle}\n\n${taskDescription || 'Нет описания'}`);
+      
+      for (const file of uploadedFiles) {
+        formData.append('files', file);
+      }
+
+      const response = await fetch(`${import.meta.env.VITE_API_URL || 'https://dev.swifttask.ru/api/v1'}/edge/start-file-upload`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('access_token')}`,
+        },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        if (response.status === 429) {
+          const remaining = errorData.detail?.match(/(\d+) minutes/)?.[1] || 30;
+          setResultPassed(false);
+          setResultData({
+            confidence: 0,
+            feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remaining} мин.`,
+            type: 'cooldown'
+          });
+          setStep('result');
+          return;
+        }
+        throw new Error(errorData.detail || 'Failed to start file upload');
+      }
+
+      const data = await response.json();
+      if (data.jobId) {
+        pollFileUploadStatus(data.jobId);
+      }
+    } catch (error: any) {
+      console.error('Error starting file upload:', error);
+      setIsUploading(false);
+      setStep('file-upload');
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error.message || "Не удалось загрузить файлы",
+      });
+    }
+  };
+
+  const pollFileUploadStatus = async (jobId: string) => {
+    const maxAttempts = 900; // 15 minutes
+    let attempts = 0;
+
+    const poll = async (): Promise<void> => {
+      try {
+        const data = await api.post<any>('/edge/check-file-upload', { job_id: jobId });
+
+        if (data.status === 'completed') {
+          setIsUploading(false);
+          const passed = data.result?.passed;
+          setResultPassed(passed);
+          setResultData({
+            confidence: data.result?.confidence || 0,
+            feedback: data.result?.feedback || '',
+            commitSha: data.result?.commit_sha,
+            repo: data.result?.repo,
+            type: 'file-upload'
+          });
+          setStep('result');
+          
+          if (passed) {
+            onSuccess();
+          }
+          return;
+        }
+
+        if (data.status === 'failed') {
+          setIsUploading(false);
+          setResultPassed(false);
+          setResultData({
+            confidence: 0,
+            feedback: data.error_message || 'Не удалось проверить файлы',
+            type: 'file-upload'
+          });
+          setStep('result');
+          return;
+        }
+
+        attempts++;
+        if (attempts >= maxAttempts) {
+          setIsUploading(false);
+          setResultPassed(false);
+          setResultData({
+            confidence: 0,
+            feedback: 'Проверка файлов заняла слишком много времени',
+            type: 'file-upload'
+          });
+          setStep('result');
+          return;
+        }
+
+        setTimeout(poll, 1000);
+      } catch (error) {
+        console.error('File upload polling error:', error);
+        setIsUploading(false);
+        setResultPassed(false);
+        setResultData({
+          confidence: 0,
+          feedback: error instanceof Error ? error.message : 'Ошибка при проверке',
+          type: 'file-upload'
+        });
+        setStep('result');
+      }
+    };
+
+    poll();
+  };
+
   // === Manual Verification ===
   const startManualVerification = async () => {
     if (!selectedCommit || !repo) return;
 
-    // Check cooldown (30 minutes)
-    if (lastAiVerificationAt) {
-      const lastVerification = new Date(lastAiVerificationAt);
-      const now = new Date();
-      const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
-      
-      if (diffMinutes < 30) {
-        const remainingMinutes = Math.ceil(30 - diffMinutes);
-        setMethod('manual');
-        setResultPassed(false);
-        setResultData({
-          confidence: 0,
-          feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${remainingMinutes} мин.`,
-          issues: [],
-          type: 'cooldown'
-        });
-        setStep('result');
-        return;
-      }
+    const cooldown = checkCooldown();
+    if (cooldown.blocked) {
+      setMethod('manual');
+      setResultPassed(false);
+      setResultData({
+        confidence: 0,
+        feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${cooldown.remainingMinutes} мин.`,
+        issues: [],
+        type: 'cooldown'
+      });
+      setStep('result');
+      return;
     }
 
     setStep('manual-verification');
@@ -552,6 +765,11 @@ const TaskSubmissionWizard = ({
     }
   };
 
+  const handleSelectFileUpload = () => {
+    setMethod('upload');
+    setStep('file-upload');
+  };
+
   const handleRepoBranchNext = () => {
     if (!repo || !branch) {
       toast({ variant: "destructive", title: "Ошибка", description: "Выберите репозиторий и ветку" });
@@ -564,6 +782,7 @@ const TaskSubmissionWizard = ({
   const handleBackToMethodSelection = () => {
     setMethod(null);
     setStep('method-selection');
+    setUploadedFiles([]);
   };
 
   const handleBackToRepoBranch = () => {
@@ -571,10 +790,19 @@ const TaskSubmissionWizard = ({
     setSelectedCommit(null);
   };
 
+  // Format file size
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
   // Step indicator
   const StepIndicator = () => {
     const steps = method === 'ai' 
       ? ['method-selection', 'ai-search', 'result']
+      : method === 'upload'
+      ? ['method-selection', 'file-upload', 'file-upload-verification', 'result']
       : ['method-selection', 'repo-branch', 'commit-selection', 'manual-verification', 'result'];
     const currentIndex = steps.indexOf(step);
 
@@ -642,6 +870,17 @@ const TaskSubmissionWizard = ({
                     </div>
                   </button>
                 </div>
+
+                {/* File upload link */}
+                <div className="mt-8 text-center">
+                  <button 
+                    onClick={handleSelectFileUpload}
+                    className="text-sm text-muted-foreground hover:text-primary underline inline-flex items-center gap-2"
+                  >
+                    <Upload className="w-4 h-4" />
+                    Загрузить файлы напрямую
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -652,7 +891,7 @@ const TaskSubmissionWizard = ({
                 <Loader2 className="h-16 w-16 animate-spin text-primary" />
                 <h2 className="text-2xl font-bold">AI агент работает...</h2>
                 
-                {/* Tool Log - показываем 5 последних */}
+                {/* Tool Log */}
                 <div className="w-full max-w-md mt-6 overflow-hidden">
                   <div className="space-y-2 transition-all duration-300 ease-out">
                     {toolLog.slice(-5).map((entry, i) => (
@@ -682,8 +921,6 @@ const TaskSubmissionWizard = ({
                       <p className="text-center text-muted-foreground">Инициализация...</p>
                     )}
                   </div>
-                  
-                  {/* Счётчик общего количества */}
                 </div>
                 
                 <p className="text-sm text-muted-foreground">
@@ -692,7 +929,118 @@ const TaskSubmissionWizard = ({
               </div>
             </div>
 
-            {/* Step 1B: Repo/Branch Selection */}
+            {/* Step 2: File Upload */}
+            <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
+              <StepIndicator />
+              <h2 className="text-2xl font-bold text-center mb-2">Загрузить файлы</h2>
+              <p className="text-muted-foreground text-center mb-6">
+                Выберите файлы, которые нужно проверить
+              </p>
+              
+              <div className="flex-1 flex flex-col items-center justify-center max-w-2xl mx-auto w-full">
+                {/* Drag & Drop Zone */}
+                <div
+                  className={cn(
+                    "w-full border-2 border-dashed rounded-xl p-8 transition-all cursor-pointer",
+                    isDragging ? "border-primary bg-primary/5" : "border-border hover:border-primary/50",
+                  )}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => handleFileSelect(e.target.files)}
+                  />
+                  <div className="flex flex-col items-center gap-4">
+                    <div className="w-16 h-16 rounded-full bg-secondary/50 flex items-center justify-center">
+                      <Upload className="w-8 h-8" />
+                    </div>
+                    <div className="text-center">
+                      <p className="font-medium">Перетащите файлы сюда</p>
+                      <p className="text-sm text-muted-foreground">или нажмите чтобы выбрать</p>
+                      <p className="text-xs text-muted-foreground mt-2">
+                        Макс. {MAX_FILES} файлов, до 50MB каждый
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* File List */}
+                {uploadedFiles.length > 0 && (
+                  <div className="w-full mt-6">
+                    <h4 className="font-medium mb-3">Выбранные файлы ({uploadedFiles.length}):</h4>
+                    <ScrollArea className="max-h-48">
+                      <div className="space-y-2">
+                        {uploadedFiles.map((file, index) => (
+                          <div
+                            key={`${file.name}-${index}`}
+                            className="flex items-center justify-between p-3 border rounded-lg bg-muted/30"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <FileText className="w-5 h-5 text-muted-foreground shrink-0" />
+                              <div className="min-w-0">
+                                <p className="font-medium text-sm truncate">{file.name}</p>
+                                <p className="text-xs text-muted-foreground">
+                                  {formatFileSize(file.size)}
+                                </p>
+                              </div>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="shrink-0"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeFile(index);
+                              }}
+                            >
+                              <XIcon className="w-4 h-4" />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </ScrollArea>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-between mt-6">
+                <Button variant="outline" onClick={handleBackToMethodSelection} className="gap-2">
+                  <ArrowLeft className="w-4 h-4" />
+                  Назад
+                </Button>
+                <Button 
+                  onClick={startFileUpload} 
+                  disabled={uploadedFiles.length === 0}
+                >
+                  Начать проверку
+                </Button>
+              </div>
+            </div>
+
+            {/* Step 3: File Upload Verification Loading */}
+            <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
+              <StepIndicator />
+              <div className="flex-1 flex flex-col items-center justify-center gap-6">
+                <Loader2 className="h-16 w-16 animate-spin text-primary" />
+                <h2 className="text-2xl font-bold">Проверяем ваши файлы...</h2>
+                <p className="text-muted-foreground text-center max-w-md">
+                  AI анализирует содержимое загруженных файлов на соответствие требованиям задачи
+                </p>
+                <div className="mt-4">
+                  <p className="text-sm text-muted-foreground">
+                    Загружено файлов: {uploadedFiles.length}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Step 4: Repo/Branch Selection */}
             <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
               <h2 className="text-2xl font-bold text-center mb-6">Выберите репозиторий и ветку</h2>
@@ -743,7 +1091,7 @@ const TaskSubmissionWizard = ({
               </div>
             </div>
 
-            {/* Step 2B: Commit Selection */}
+            {/* Step 5: Commit Selection */}
             <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
               <h2 className="text-2xl font-bold text-center mb-2">Выберите коммит</h2>
@@ -819,7 +1167,7 @@ const TaskSubmissionWizard = ({
               </div>
             </div>
 
-            {/* Step 3B: Manual Verification Loading */}
+            {/* Step 6: Manual Verification Loading */}
             <div className="w-full flex-shrink-0 p-6 flex flex-col" style={{ minWidth: '100%' }}>
               <StepIndicator />
               <div className="flex-1 flex flex-col items-center justify-center gap-6">
@@ -840,7 +1188,7 @@ const TaskSubmissionWizard = ({
                     <div className="text-6xl mb-6">😏</div>
                     <h2 className="text-2xl font-bold mb-2">Слишком много раз</h2>
                     <p className="text-muted-foreground text-center mb-6">
-                      {resultData.reasoning}
+                      {resultData.reasoning || resultData.feedback}
                     </p>
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                       Закрыть
@@ -887,6 +1235,17 @@ const TaskSubmissionWizard = ({
                             <li key={i} className="truncate">{f}</li>
                           ))}
                         </ul>
+                      </div>
+                    )}
+
+                    {resultData?.type === 'file-upload' && resultData?.commitSha && (
+                      <div className="mt-4 text-center">
+                        <p className="text-sm text-muted-foreground">
+                          Файлы загружены в репозиторий: {resultData.repo}
+                        </p>
+                        <code className="text-xs text-muted-foreground">
+                          Commit: {resultData.commitSha?.substring(0, 7)}
+                        </code>
                       </div>
                     )}
 

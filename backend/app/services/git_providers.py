@@ -2138,3 +2138,295 @@ class GitProviderService:
                 ]
 
         return provider.provider, []
+
+    async def find_or_create_uploaded_files_repo(
+        self, workspace_id: str
+    ) -> dict[str, Any]:
+        """
+        Find repository named 'Uploaded Files' or 'uploaded-files'.
+        If multiple found - return the oldest one.
+        If none found - create new repository.
+        """
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._find_or_create_gitlab_uploaded_repo(
+                    client, provider.token, provider.base_url
+                )
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._find_or_create_github_uploaded_repo(
+                    client, provider.token
+                )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def _find_or_create_gitlab_uploaded_repo(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str | None,
+    ) -> dict[str, Any]:
+        """Find or create 'Uploaded Files' repository in GitLab."""
+        api_base = base_url or "https://gitlab.com/api/v4"
+        headers = {"PRIVATE-TOKEN": token}
+
+        # Search for existing repositories
+        search_names = ["Uploaded Files", "uploaded-files", "Uploaded-Files"]
+        matching_projects = []
+
+        for name in search_names:
+            response = await client.get(
+                f"{api_base}/projects",
+                headers=headers,
+                params={"search": name, "owned": "true", "per_page": 100},
+            )
+            if response.status_code == 200:
+                projects = response.json()
+                for project in projects:
+                    project_name = project.get("name", "").lower()
+                    project_path = project.get("path", "").lower()
+                    if project_name in ["uploaded files", "uploaded-files"] or project_path in ["uploaded-files", "uploaded_files"]:
+                        matching_projects.append(project)
+
+        # If found, return oldest one
+        if matching_projects:
+            # Sort by created_at ascending (oldest first)
+            matching_projects.sort(key=lambda p: p.get("created_at", ""))
+            oldest = matching_projects[0]
+            return {
+                "id": oldest["id"],
+                "full_name": oldest.get("path_with_namespace", ""),
+                "path_with_namespace": oldest.get("path_with_namespace", ""),
+                "default_branch": oldest.get("default_branch") or "main",
+            }
+
+        # Create new repository
+        create_response = await client.post(
+            f"{api_base}/projects",
+            headers=headers,
+            json={
+                "name": "Uploaded Files",
+                "path": "uploaded-files",
+                "description": "Automatically created repository for file uploads from task management system",
+                "visibility": "private",
+                "initialize_with_readme": True,
+            },
+        )
+        if create_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=create_response.status_code,
+                detail=f"Failed to create GitLab repository: {create_response.text[:200]}",
+            )
+        new_project = create_response.json()
+        return {
+            "id": new_project["id"],
+            "full_name": new_project.get("path_with_namespace", ""),
+            "path_with_namespace": new_project.get("path_with_namespace", ""),
+            "default_branch": new_project.get("default_branch") or "main",
+        }
+
+    async def _find_or_create_github_uploaded_repo(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+    ) -> dict[str, Any]:
+        """Find or create 'Uploaded Files' repository in GitHub."""
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        # Search for existing repositories
+        matching_repos = []
+        
+        # List user repos
+        response = await client.get(
+            f"{GITHUB_API_BASE}/user/repos",
+            headers=headers,
+            params={"per_page": 100, "type": "owner"},
+        )
+        if response.status_code == 200:
+            repos = response.json()
+            for repo in repos:
+                repo_name = repo.get("name", "").lower()
+                if repo_name in ["uploaded files", "uploaded-files", "uploaded_files"]:
+                    matching_repos.append(repo)
+
+        # If found, return oldest one
+        if matching_repos:
+            matching_repos.sort(key=lambda r: r.get("created_at", ""))
+            oldest = matching_repos[0]
+            return {
+                "id": oldest["id"],
+                "full_name": oldest.get("full_name", ""),
+                "default_branch": oldest.get("default_branch") or "main",
+            }
+
+        # Create new repository
+        create_response = await client.post(
+            f"{GITHUB_API_BASE}/user/repos",
+            headers=headers,
+            json={
+                "name": "uploaded-files",
+                "description": "Automatically created repository for file uploads from task management system",
+                "private": True,
+                "auto_init": True,
+            },
+        )
+        if create_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=create_response.status_code,
+                detail=f"Failed to create GitHub repository: {create_response.text[:200]}",
+            )
+        new_repo = create_response.json()
+        return {
+            "id": new_repo["id"],
+            "full_name": new_repo.get("full_name", ""),
+            "default_branch": new_repo.get("default_branch") or "main",
+        }
+
+    async def commit_files_to_repo(
+        self,
+        workspace_id: str,
+        repo: str,
+        files: list[dict[str, str]],  # [{path, content_b64, encoding}]
+        commit_message: str,
+        branch: str = "main",
+    ) -> dict[str, Any]:
+        """
+        Create a commit with multiple files.
+        GitLab: POST /projects/:id/repository/commits (actions: create/update)
+        GitHub: PUT /repos/:owner/:repo/contents/:path for each file
+        """
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(60.0)  # Longer timeout for commits
+
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._commit_files_gitlab(
+                    client, provider.token, provider.base_url, repo, files, commit_message, branch
+                )
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._commit_files_github(
+                    client, provider.token, repo, files, commit_message, branch
+                )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def _commit_files_gitlab(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str | None,
+        repo: str,
+        files: list[dict[str, str]],
+        commit_message: str,
+        branch: str,
+    ) -> dict[str, Any]:
+        """Commit multiple files to GitLab in a single commit."""
+        api_base = base_url or "https://gitlab.com/api/v4"
+        headers = {"PRIVATE-TOKEN": token}
+
+        # Find project
+        project = await self._find_gitlab_project(client, token, base_url, repo)
+        project_id = project["id"]
+
+        # Build actions for commit
+        actions = []
+        for f in files:
+            actions.append({
+                "action": "create",
+                "file_path": f["path"],
+                "content": base64.b64decode(f["content_b64"]).decode("utf-8", errors="replace") if f.get("encoding") == "base64" else f["content_b64"],
+                "encoding": "text",
+            })
+
+        # Create commit
+        response = await client.post(
+            f"{api_base}/projects/{project_id}/repository/commits",
+            headers=headers,
+            json={
+                "branch": branch,
+                "commit_message": commit_message,
+                "actions": actions,
+            },
+        )
+        if response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to create GitLab commit: {response.text[:200]}",
+            )
+        result = response.json()
+        return {
+            "id": result.get("id"),
+            "sha": result.get("id"),
+            "message": result.get("message"),
+        }
+
+    async def _commit_files_github(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        repo: str,
+        files: list[dict[str, str]],
+        commit_message: str,
+        branch: str,
+    ) -> dict[str, Any]:
+        """Commit files to GitHub using contents API."""
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+        last_sha = None
+        for f in files:
+            # Check if file exists to get sha for update
+            file_path = f["path"]
+            encoded_path = quote(file_path, safe="")
+            
+            # Try to get existing file
+            get_response = await client.get(
+                f"{GITHUB_API_BASE}/repos/{repo}/contents/{encoded_path}",
+                headers=headers,
+                params={"ref": branch},
+            )
+            
+            payload: dict[str, Any] = {
+                "message": commit_message,
+                "content": f["content_b64"],
+                "branch": branch,
+            }
+            
+            if get_response.status_code == 200:
+                # File exists, need to include sha for update
+                existing = get_response.json()
+                payload["sha"] = existing.get("sha")
+            
+            # Create or update file
+            put_response = await client.put(
+                f"{GITHUB_API_BASE}/repos/{repo}/contents/{encoded_path}",
+                headers=headers,
+                json=payload,
+            )
+            if put_response.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=put_response.status_code,
+                    detail=f"Failed to commit file to GitHub: {put_response.text[:200]}",
+                )
+            result = put_response.json()
+            last_sha = result.get("commit", {}).get("sha")
+
+        return {
+            "sha": last_sha,
+            "message": commit_message,
+        }
