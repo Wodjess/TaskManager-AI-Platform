@@ -2341,13 +2341,15 @@ class GitProviderService:
         project_id = project["id"]
 
         # Build actions for commit
+        # GitLab API accepts base64-encoded content directly with encoding="base64"
+        # This preserves binary files (PDF, DOCX, XLSX) without corruption
         actions = []
         for f in files:
             actions.append({
                 "action": "create",
                 "file_path": f["path"],
-                "content": base64.b64decode(f["content_b64"]).decode("utf-8", errors="replace") if f.get("encoding") == "base64" else f["content_b64"],
-                "encoding": "text",
+                "content": f["content_b64"],  # Pass base64 string directly
+                "encoding": "base64",          # GitLab decodes on server side
             })
 
         # Create commit
