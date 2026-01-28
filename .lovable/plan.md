@@ -1,80 +1,81 @@
 
-# План исправления критической ошибки: Бинарные файлы в GitLab
+# План исправления: AttributeError в edge_file_upload.py
 
-## Критическая проблема
+## Диагностика ошибки
 
-При коммите файлов в GitLab, бинарные файлы (PDF, DOCX, XLSX) декодируются как UTF-8 текст вместо передачи в формате base64. Это приводит к **полному повреждению** загруженных документов.
-
-## Текущий код (ОШИБКА)
-
-**Файл:** `backend/app/services/git_providers.py`, строки 2343-2351
-
+Ошибка происходит в строке 252:
 ```python
-# Build actions for commit
-actions = []
-for f in files:
-    actions.append({
-        "action": "create",
-        "file_path": f["path"],
-        # ОШИБКА: декодируем base64 в UTF-8, затем говорим GitLab что это текст
-        "content": base64.b64decode(f["content_b64"]).decode("utf-8", errors="replace") if f.get("encoding") == "base64" else f["content_b64"],
-        "encoding": "text",  # ← GitLab ожидает текст, но мы дали испорченные байты
-    })
+provider, model = await client.get_model_for_action(ACTION_KEY, workspace_id)
 ```
 
-## Почему это ломает файлы
+**Причина:** Метод `get_model_for_action()` **не существует** в классе `AIClient`. 
 
-1. PDF/DOCX/XLSX — это **бинарные** форматы
-2. `decode("utf-8", errors="replace")` заменяет невалидные байты на символ `�`
-3. При сохранении в Git структура файла разрушается
-4. Файлы становятся нечитаемыми
+Класс `AIClient` имеет следующие публичные методы:
+- `chat(action_key, workspace_id, messages, max_tokens) -> str`
+- `chat_json(action_key, workspace_id, messages, max_tokens) -> tuple[dict, dict]`
+- `chat_json_payload(action_key, workspace_id, messages, max_tokens) -> dict`
+- `embed_text(action_key, workspace_id, input_text, model, dimensions) -> list[float]`
+
+Все эти методы **внутри себя** вызывают `_get_model_settings()` для получения настроек модели — не нужно получать их отдельно.
+
+## Правильный паттерн (из TaskService)
+
+В файле `backend/app/services/tasks.py` (строки 450-459) код использует:
+```python
+client = AIClient(db)
+parsed_response, raw_response = await client.chat_json(
+    action_key="code_verification",
+    workspace_id=uuid.UUID(workspace_id),
+    messages=[
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": prompt},
+    ],
+    max_tokens=settings.task_verification_max_tokens,
+)
+```
 
 ## Исправление
 
-```python
-# Build actions for commit
-actions = []
-for f in files:
-    actions.append({
-        "action": "create",
-        "file_path": f["path"],
-        "content": f["content_b64"],  # Передаём base64 строку напрямую
-        "encoding": "base64",          # GitLab сам декодирует на сервере
-    })
-```
-
-## Дополнительные улучшения
-
-### 1. Перенос импорта `re` в начало файла
-
 **Файл:** `backend/app/api/v1/routers/edge_file_upload.py`
 
+**Строки 248-267 — заменить на:**
+
 ```python
-# Добавить в начало файла (после строки 7):
-import re
+# Build prompt and call AI
+prompt = _build_verification_prompt(task_description, files_info)
+
+system_prompt = (
+    "You are a file verification AI. Analyze uploaded files against task requirements. "
+    "Always respond with valid JSON."
+)
+
+client = AIClient(db)
+parsed_response, raw_response = await client.chat_json(
+    action_key=ACTION_KEY,
+    workspace_id=workspace_id,
+    messages=[
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": prompt},
+    ],
+    max_tokens=2000,
+)
+
+# Parse AI response - already parsed by chat_json
+passed = parsed_response.get("passed", False)
+confidence = parsed_response.get("confidence", 0)
+feedback = parsed_response.get("feedback", "")
 ```
 
-И убрать `import re` из строки 271 внутри функции.
+## Также удалить ненужный код
 
-### 2. Добавить cleanup для stale jobs (опционально)
+Строки 266-286 (ручной парсинг JSON) можно удалить, так как `chat_json` уже возвращает распарсенный словарь.
 
-По аналогии с `edge_file_finder.py`, добавить функцию очистки job'ов старше 1 часа в статусе `pending` или `processing`.
+## Дополнительно
+
+После исправления нужно убедиться, что в `ai_model_settings` есть запись с `action_key = 'file_upload_verification'`. Если её нет, функция синхронизации в ModelsTab должна её добавить, либо нужно добавить вручную.
 
 ## Файлы для изменения
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/services/git_providers.py` | Исправить encoding в `_commit_files_gitlab` |
-| `backend/app/api/v1/routers/edge_file_upload.py` | Перенести `import re` в начало |
-
-## Проверка после исправления
-
-1. Загрузить PDF файл через интерфейс
-2. Проверить что задача завершилась успешно
-3. Открыть репозиторий "Uploaded Files" в GitLab
-4. Скачать загруженный PDF
-5. Убедиться что файл открывается и читается корректно
-
-## Время на исправление
-
-~5 минут на правку кода + тестирование
+| `backend/app/api/v1/routers/edge_file_upload.py` | Заменить вызов AI на `chat_json()` с правильной сигнатурой |
