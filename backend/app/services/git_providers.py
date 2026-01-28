@@ -59,6 +59,110 @@ class GitProviderService:
     async def get_provider_config(self, workspace_id: str) -> GitProviderConfig:
         return await self._resolve_provider(workspace_id)
 
+    async def get_file_content_raw(
+        self,
+        workspace_id: str,
+        repo: str,
+        file_path: str,
+        branch: str,
+    ) -> bytes | None:
+        """Get raw binary content of a file (for PDF, DOCX, XLSX)."""
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+
+        if provider.provider == "github":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await self._get_github_file_content_raw(
+                    client, provider.token, repo, file_path, branch
+                )
+        if provider.provider == "gitlab":
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                project = await self._find_gitlab_project(
+                    client, provider.token, provider.base_url, repo
+                )
+                return await self._get_gitlab_file_content_raw(
+                    client,
+                    provider.token,
+                    provider.base_url,
+                    project["id"],
+                    file_path,
+                    branch,
+                )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported git provider",
+        )
+
+    async def _get_github_file_content_raw(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        path: str,
+        ref: str,
+    ) -> bytes | None:
+        """Get raw binary file content from GitHub."""
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        encoded_path = quote(path, safe="")
+        url = f"{GITHUB_API_BASE}/repos/{full_name}/contents/{encoded_path}"
+        response = await client.get(url, headers=headers, params={"ref": ref})
+        if response.status_code == 404:
+            return None
+        if response.status_code in (403, 429):
+            raise HTTPException(
+                status_code=response.status_code,
+                detail="GitHub API rate limit exceeded",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"GitHub API error: {response.text[:200]}",
+            )
+        data = response.json()
+        content = data.get("content")
+        if not content:
+            return None
+        # Remove newlines that GitHub adds to base64 content
+        content = content.replace("\n", "")
+        return base64.b64decode(content)
+
+    async def _get_gitlab_file_content_raw(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str | None,
+        project_id: int,
+        path: str,
+        ref: str,
+    ) -> bytes | None:
+        """Get raw binary file content from GitLab."""
+        api_base = base_url or "https://gitlab.com/api/v4"
+        headers = {"PRIVATE-TOKEN": token}
+        encoded_path = quote(path, safe="")
+        url = f"{api_base}/projects/{project_id}/repository/files/{encoded_path}"
+        response = await client.get(url, headers=headers, params={"ref": ref})
+        if response.status_code == 404:
+            return None
+        if response.status_code in (403, 429):
+            raise HTTPException(
+                status_code=response.status_code,
+                detail="GitLab API rate limit exceeded",
+            )
+        if response.status_code >= 400:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"GitLab API error: {response.text[:200]}",
+            )
+        data = response.json()
+        content = data.get("content")
+        if not content:
+            return None
+        return base64.b64decode(content)
+
     async def list_projects_for_commit_hours(
         self, workspace_id: str
     ) -> tuple[GitProviderConfig, list[dict[str, Any]]]:
