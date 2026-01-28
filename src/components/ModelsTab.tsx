@@ -140,6 +140,11 @@ const DEFAULT_ACTIONS = [{
   action_name: "AI поиск и оценка",
   default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
+}, {
+  action_key: "file_upload_verification",
+  action_name: "Верификация загруженных файлов",
+  default_model: "gpt-5.1-codex-max",
+  default_provider: "openai"
 }];
 const getDefaultModelForProvider = (provider: string) => {
   switch (provider) {
