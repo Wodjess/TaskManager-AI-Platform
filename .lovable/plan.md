@@ -1,123 +1,87 @@
 
-# План исправления: Бесконечная загрузка после File Upload
+# План исправления кнопки "Оценить AI"
 
-## Диагностика
+## Суть проблемы
 
-### Проблема
-После успешного завершения верификации на бэкенде (`Verification completed: passed=True, confidence=100`), клиент продолжает показывать бесконечную загрузку.
+Кнопка "Оценить AI" не работает из-за несоответствия имён полей между фронтендом и бэкендом.
 
-### Корневая причина
-**Несоответствие camelCase/snake_case** между бэкендом и фронтендом:
-
-**Бэкенд** (`backend/app/schemas/edge_file_upload.py`):
-```python
-class EdgeStartFileUploadResponse(BaseModel):
-    job_id: str  # ← snake_case, БЕЗ alias
-```
-
-**Фронтенд** (`src/components/TaskSubmissionWizard.tsx`, строка 530):
+### Что отправляет фронтенд сейчас:
 ```javascript
-if (data.jobId) {  // ← ожидает camelCase
-  pollFileUploadStatus(data.jobId);
+{
+  title: task.title,        // ❌ Бэкенд не использует это поле
+  description: task.description, // ❌ Неправильное имя поля
+  taskId: task.id,          // ✅ Правильно
+  // workspaceId — отсутствует! ❌
 }
 ```
 
-Условие `data.jobId` всегда `undefined`, потому что бэкенд возвращает `job_id`. Polling **не запускается**, UI остаётся в состоянии загрузки.
-
-### Почему логи показывают успех?
-Background task выполняется независимо от polling — он запускается на бэкенде через `background_tasks.add_task()`. Просто фронтенд не опрашивает статус.
-
-## Исправление
-
-### Файл: `backend/app/schemas/edge_file_upload.py`
-
-Добавить alias для camelCase и `Config` класс по аналогии с `edge_file_finder.py`:
-
-```python
-from pydantic import BaseModel, Field
-
-class EdgeStartFileUploadResponse(BaseModel):
-    job_id: str = Field(..., alias="jobId")
-    status: str
-    message: str | None = None
-    
-    class Config:
-        populate_by_name = True
-
-
-class EdgeCheckFileUploadRequest(BaseModel):
-    job_id: str = Field(..., alias="jobId")
-    
-    class Config:
-        populate_by_name = True
-
-
-class FileUploadResult(BaseModel):
-    passed: bool
-    confidence: int = 0
-    feedback: str = ""
-    commit_sha: str | None = Field(None, alias="commitSha")
-    repo: str | None = None
-    
-    class Config:
-        populate_by_name = True
-
-
-class EdgeCheckFileUploadResponse(BaseModel):
-    status: str
-    result: FileUploadResult | None = None
-    error_message: str | None = Field(None, alias="errorMessage")
-    
-    class Config:
-        populate_by_name = True
-```
-
-### Файл: `src/components/TaskSubmissionWizard.tsx`
-
-Также нужно исправить обращение к полям ответа на camelCase:
-
-Строка 551:
+### Что ожидает бэкенд:
 ```javascript
-// Было:
-const data = await api.post<any>('/edge/check-file-upload', { job_id: jobId });
-
-// Станет (после изменения схемы на бэкенде):
-const data = await api.post<any>('/edge/check-file-upload', { jobId: jobId });
+{
+  taskDescription: "...",   // Обязательное поле
+  taskId: "...",
+  workspaceId: "..."        // Нужен для получения API ключей
+}
 ```
 
-Строки 560-561:
-```javascript
-// Было:
-commitSha: data.result?.commit_sha,
+---
 
-// Станет:
-commitSha: data.result?.commitSha,
+## Решение
+
+### Файл: `src/components/AdminKPIContent.tsx`
+
+**Строки ~447-451**: Изменить вызов API в функции `estimateTask`:
+
+**Было:**
+```typescript
+const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
+  title: task.title,
+  description: task.description,
+  taskId: task.id,
+});
 ```
 
-Строка 577:
-```javascript
-// Было:
-feedback: data.error_message || 'Не удалось проверить файлы',
-
-// Станет:
-feedback: data.errorMessage || 'Не удалось проверить файлы',
+**Станет:**
+```typescript
+const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
+  taskDescription: task.description,
+  taskId: task.id,
+  workspaceId: currentWorkspaceId,
+});
 ```
 
-## Список изменений
+---
 
-| Файл | Изменение |
-|------|-----------|
-| `backend/app/schemas/edge_file_upload.py` | Добавить alias для camelCase и `Config` класс |
-| `src/components/TaskSubmissionWizard.tsx` | Обновить имена полей на camelCase |
+## Дополнительное улучшение
 
-## Проверка после исправления
+Добавить проверку на наличие описания задачи перед вызовом API, чтобы показывать понятную ошибку пользователю:
 
-1. Загрузить Excel файл через интерфейс
-2. Убедиться что polling запустился (можно увидеть в Network tab)
-3. Дождаться завершения верификации
-4. Убедиться что результат отобразился корректно (success или failure)
-5. Проверить что файл появился в GitLab репозитории
+```typescript
+const estimateTask = async (task: Task) => {
+  if (!currentWorkspaceId) return;
+  
+  // Проверка на наличие описания
+  if (!task.description) {
+    toast({
+      variant: "destructive",
+      title: "Ошибка",
+      description: "У задачи отсутствует описание. Добавьте описание для оценки.",
+    });
+    return;
+  }
+  
+  setEstimatingTaskId(task.id);
+  // ... остальной код
+};
+```
 
-## Время на исправление
+---
 
-~10 минут на правку кода + тестирование
+## Итог изменений
+
+| Что изменится | Файл | Строки |
+|---------------|------|--------|
+| Исправление имён полей API | `AdminKPIContent.tsx` | ~447-451 |
+| Добавление проверки описания | `AdminKPIContent.tsx` | ~437-440 |
+
+После этих изменений кнопка "Оценить AI" будет работать корректно.
