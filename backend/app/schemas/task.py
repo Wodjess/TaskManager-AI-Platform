@@ -31,6 +31,8 @@ class TaskResponse(BaseModel):
     ai_verification_context: str | None = None
     ai_full_response: dict | None = None
     verification_history: list | None = None
+    started_at: datetime | None = None
+    estimate_on_completion: bool | None = None
 
 
 class TaskCreateRequest(BaseModel):
@@ -40,6 +42,7 @@ class TaskCreateRequest(BaseModel):
     assigned_to: str | None = None
     priority: int | None = Field(default=None, ge=0, le=10)
     deadline: datetime | None = None
+    estimate_on_completion: bool | None = None
 
 
 class TaskUpdatePatch(BaseModel):
@@ -63,6 +66,8 @@ class TaskUpdatePatch(BaseModel):
     ai_reasoning_summary: dict | None = None
     ai_full_response: dict | None = None
     verification_history: list | None = None
+    started_at: datetime | None = None
+    estimate_on_completion: bool | None = None
 
 
 class TaskUpdateRequest(BaseModel):

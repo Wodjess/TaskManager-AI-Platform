@@ -96,9 +96,9 @@ const DEFAULT_ACTIONS = [{
   default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
 }, {
-  action_key: "task_hours_estimation",
-  action_name: "Оценка задач",
-  default_model: "gpt-5-mini",
+  action_key: "task_completion_estimation",
+  action_name: "Оценка времени выполнения задачи",
+  default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
 }, {
   action_key: "commit_hours_estimation",

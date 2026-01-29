@@ -52,3 +52,5 @@ class Task(Base):
     )
     branch: Mapped[str | None] = mapped_column(String)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    estimate_on_completion: Mapped[bool] = mapped_column(Boolean, default=False)

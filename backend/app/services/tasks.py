@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.models.task import Task
+from app.db.models.profile import Profile
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.auth_credentials import AuthCredentials
 from app.schemas.task import TaskVerifyResponse
@@ -54,6 +55,29 @@ async def create_task(
     else:
         assigned_to = assigned_to if assigned_to else None
     
+    # Determine estimate_on_completion default value
+    estimate_on_completion = payload.get("estimate_on_completion")
+    
+    if estimate_on_completion is None and assigned_to:
+        # Check if assignee has auto_time_enabled
+        try:
+            assigned_uuid = uuid.UUID(assigned_to)
+            profile_result = await db.execute(
+                select(Profile).where(Profile.user_id == assigned_uuid)
+            )
+            profile = profile_result.scalars().first()
+            
+            # If auto_time enabled — disable estimate_on_completion (they're mutually exclusive)
+            # If auto_time disabled — enable estimate_on_completion by default
+            if profile:
+                estimate_on_completion = not profile.auto_time_enabled
+            else:
+                estimate_on_completion = True  # Default to enabled
+        except (ValueError, TypeError):
+            estimate_on_completion = True  # Default to enabled if UUID is invalid
+    elif estimate_on_completion is None:
+        estimate_on_completion = False  # No assignee, default to disabled
+    
     task = Task(
         workspace_id=workspace_id,
         assigned_by=assigned_by,
@@ -63,6 +87,7 @@ async def create_task(
         priority=priority if priority is not None else 5,
         deadline=deadline,
         status="pending",
+        estimate_on_completion=estimate_on_completion,
     )
     db.add(task)
     await db.commit()
@@ -194,8 +219,17 @@ async def update_task(
             )
 
     now = datetime.now(timezone.utc)
+    
+    # Handle status transitions
     if "status" in patch:
         status_value = patch["status"]
+        
+        # When moving to in_progress — record started_at
+        if status_value == "in_progress" and task.status != "in_progress":
+            if task.started_at is None:
+                patch["started_at"] = now
+        
+        # When completing task
         if status_value == "completed":
             if patch.get("completed_at") is None:
                 patch["completed_at"] = now
