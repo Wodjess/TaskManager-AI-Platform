@@ -261,7 +261,7 @@ async def _run_file_upload_verification(
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
                 ],
-                max_tokens=2000,
+                max_tokens=20000,  # Increased 10x to handle large file content
             )
             
             # Parse AI response - already parsed by chat_json
