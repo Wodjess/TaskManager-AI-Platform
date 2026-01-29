@@ -646,7 +646,7 @@ async def estimate_task_from_commits(
         provider, projects = await git_service.list_projects_for_commit_hours(
             str(task.workspace_id)
         )
-        logger.info(f"[ESTIMATION] Git provider type: {provider.type if provider else 'None'}")
+        logger.info(f"[ESTIMATION] Git provider: {provider.provider if provider else 'None'}")
         logger.info(f"[ESTIMATION] Git provider base_url: {provider.base_url if provider else 'None'}")
         logger.info(f"[ESTIMATION] Found {len(projects) if projects else 0} projects")
         if projects:
