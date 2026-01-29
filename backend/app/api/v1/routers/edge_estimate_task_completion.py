@@ -7,6 +7,7 @@ commits made between started_at and completed_at timestamps.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,6 +29,8 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService, GitProviderConfig
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/edge", tags=["edge-ai"])
 
@@ -592,37 +595,80 @@ async def estimate_task_from_commits(
     Returns:
         Tuple of (estimated_hours, reasoning)
     """
+    logger.info("=" * 60)
+    logger.info(f"[ESTIMATION START] Task ID: {task.id}")
+    logger.info(f"[ESTIMATION] Task title: {task.title}")
+    logger.info(f"[ESTIMATION] Task workspace_id: {task.workspace_id}")
+    logger.info(f"[ESTIMATION] Task assigned_to: {task.assigned_to}")
+    logger.info(f"[ESTIMATION] Task started_at: {task.started_at}")
+    logger.info(f"[ESTIMATION] Task completed_at: {completed_at}")
+    logger.info(f"[ESTIMATION] estimate_on_completion flag: {task.estimate_on_completion}")
+    
     if not task.started_at or not task.assigned_to:
-        return None, "Task has no started_at or assigned_to"
+        reason = "Task has no started_at or assigned_to"
+        logger.warning(f"[ESTIMATION SKIP] {reason}")
+        logger.info("=" * 60)
+        return None, reason
     
     # Get assignee's profile for git username
+    logger.info(f"[ESTIMATION] Fetching profile for user_id: {task.assigned_to}")
     profile_result = await db.execute(
         select(Profile).where(Profile.user_id == task.assigned_to)
     )
     profile = profile_result.scalars().first()
+    
     if not profile:
-        return None, "Assignee profile not found"
+        reason = "Assignee profile not found"
+        logger.warning(f"[ESTIMATION SKIP] {reason}")
+        logger.info("=" * 60)
+        return None, reason
+    
+    logger.info(f"[ESTIMATION] Profile found: id={profile.id}")
+    logger.info(f"[ESTIMATION] Profile username: {profile.username}")
+    logger.info(f"[ESTIMATION] Profile gitlab_username: {profile.gitlab_username}")
+    logger.info(f"[ESTIMATION] Profile full_name: {profile.full_name}")
     
     # Fallback to username if gitlab_username is not set
     raw_git_username = profile.gitlab_username or profile.username
     if not raw_git_username:
-        return None, "Assignee has no git username configured (neither gitlab_username nor username)"
+        reason = "Assignee has no git username configured (neither gitlab_username nor username)"
+        logger.warning(f"[ESTIMATION SKIP] {reason}")
+        logger.info("=" * 60)
+        return None, reason
     
     git_username = raw_git_username.lstrip("@")
+    logger.info(f"[ESTIMATION] Using git_username: '{git_username}' (raw: '{raw_git_username}')")
     
     # Get git provider and projects
+    logger.info(f"[ESTIMATION] Getting git provider for workspace: {task.workspace_id}")
     git_service = GitProviderService(db)
     try:
         provider, projects = await git_service.list_projects_for_commit_hours(
             str(task.workspace_id)
         )
+        logger.info(f"[ESTIMATION] Git provider type: {provider.type if provider else 'None'}")
+        logger.info(f"[ESTIMATION] Git provider base_url: {provider.base_url if provider else 'None'}")
+        logger.info(f"[ESTIMATION] Found {len(projects) if projects else 0} projects")
+        if projects:
+            for p in projects[:5]:  # Log first 5 projects
+                logger.info(f"[ESTIMATION]   - Project: {p.get('path_with_namespace', p.get('full_name', 'unknown'))}")
+            if len(projects) > 5:
+                logger.info(f"[ESTIMATION]   ... and {len(projects) - 5} more projects")
     except Exception as e:
-        return None, f"Failed to get git provider: {str(e)}"
+        reason = f"Failed to get git provider: {str(e)}"
+        logger.error(f"[ESTIMATION ERROR] {reason}")
+        logger.exception(e)
+        logger.info("=" * 60)
+        return None, reason
     
     if not projects:
-        return None, "No projects found in workspace"
+        reason = "No projects found in workspace"
+        logger.warning(f"[ESTIMATION SKIP] {reason}")
+        logger.info("=" * 60)
+        return None, reason
     
     # Collect commits for the period
+    logger.info(f"[ESTIMATION] Collecting commits for period: {task.started_at} to {completed_at}")
     commits = await _collect_commits_for_period(
         git_username,
         task.started_at,
@@ -631,26 +677,56 @@ async def estimate_task_from_commits(
         projects,
     )
     
+    logger.info(f"[ESTIMATION] Found {len(commits) if commits else 0} commits")
+    if commits:
+        for c in commits[:10]:  # Log first 10 commits
+            logger.info(f"[ESTIMATION]   - Commit: {c.get('short_id', c.get('sha', 'unknown')[:7])} | {c.get('author_name', 'unknown')} | {c.get('title', c.get('message', 'no message'))[:50]}")
+        if len(commits) > 10:
+            logger.info(f"[ESTIMATION]   ... and {len(commits) - 10} more commits")
+    
     if not commits:
-        return None, "No commits found in the task period"
+        reason = "No commits found in the task period"
+        logger.warning(f"[ESTIMATION SKIP] {reason}")
+        logger.info("=" * 60)
+        return None, reason
     
     # AI analysis
+    logger.info(f"[ESTIMATION] Starting AI analysis with {len(commits)} commits")
+    logger.info(f"[ESTIMATION] Action key: {ACTION_KEY}, Max tokens: {MAX_TOKENS}")
     client = AIClient(db)
     try:
-        parsed_response, _ = await client.chat_json(
+        system_prompt = _build_system_prompt()
+        user_prompt = _build_prompt(task, commits, task.started_at, completed_at)
+        logger.info(f"[ESTIMATION] System prompt length: {len(system_prompt)} chars")
+        logger.info(f"[ESTIMATION] User prompt length: {len(user_prompt)} chars")
+        
+        parsed_response, raw_response = await client.chat_json(
             action_key=ACTION_KEY,
             workspace_id=uuid.UUID(str(task.workspace_id)),
             messages=[
-                {"role": "system", "content": _build_system_prompt()},
-                {"role": "user", "content": _build_prompt(task, commits, task.started_at, completed_at)},
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
             ],
             max_tokens=MAX_TOKENS,
         )
         
-        hours, reasoning, _ = _parse_ai_response(parsed_response)
+        logger.info(f"[ESTIMATION] AI response received")
+        logger.info(f"[ESTIMATION] Parsed response: {parsed_response}")
+        
+        hours, reasoning, relevant_count = _parse_ai_response(parsed_response)
+        
+        logger.info(f"[ESTIMATION RESULT] Hours: {hours}")
+        logger.info(f"[ESTIMATION RESULT] Reasoning: {reasoning}")
+        logger.info(f"[ESTIMATION RESULT] Relevant commits: {relevant_count}")
+        logger.info("=" * 60)
+        
         return hours, reasoning
     except Exception as e:
-        return None, f"AI analysis failed: {str(e)}"
+        reason = f"AI analysis failed: {str(e)}"
+        logger.error(f"[ESTIMATION ERROR] {reason}")
+        logger.exception(e)
+        logger.info("=" * 60)
+        return None, reason
 
 
 @router.post(

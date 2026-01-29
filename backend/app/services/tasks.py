@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -17,6 +18,8 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.schemas.task import TaskVerifyResponse
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
+
+logger = logging.getLogger(__name__)
 
 
 TRUSTED_EXTENSIONS = [".py", ".js", ".jsx", ".bsl", ".cs", ".sh"]
@@ -235,6 +238,11 @@ async def update_task(
                 patch["completed_at"] = now
             
             # Trigger time estimation from commits if enabled
+            logger.info(f"[TASK COMPLETION] Task {task.id} completed")
+            logger.info(f"[TASK COMPLETION] estimate_on_completion: {task.estimate_on_completion}")
+            logger.info(f"[TASK COMPLETION] started_at: {task.started_at}")
+            logger.info(f"[TASK COMPLETION] completed_at: {patch.get('completed_at')}")
+            
             if task.estimate_on_completion and task.started_at:
                 # Late import to avoid circular dependency
                 from app.api.v1.routers.edge_estimate_task_completion import (
@@ -242,30 +250,39 @@ async def update_task(
                 )
                 
                 try:
-                    import logging
-                    logger = logging.getLogger(__name__)
                     logger.info(
-                        f"Starting commit-based time estimation for task {task.id}"
+                        f"[TASK ESTIMATION] Starting commit-based time estimation for task {task.id}"
                     )
+                    logger.info(f"[TASK ESTIMATION] Task title: {task.title}")
+                    logger.info(f"[TASK ESTIMATION] Assigned to: {task.assigned_to}")
                     
                     estimated_hours, reasoning = await estimate_task_from_commits(
                         db, task, patch["completed_at"]
                     )
+                    
+                    logger.info(f"[TASK ESTIMATION] Result: estimated_hours={estimated_hours}")
+                    logger.info(f"[TASK ESTIMATION] Result: reasoning={reasoning}")
+                    
                     if estimated_hours is not None:
                         patch["estimated_hours"] = estimated_hours
                         logger.info(
-                            f"Task {task.id} estimated at {estimated_hours} hours"
+                            f"[TASK ESTIMATION SUCCESS] Task {task.id} estimated at {estimated_hours} hours"
                         )
                     else:
                         logger.warning(
-                            f"Task {task.id} estimation returned None: {reasoning}"
+                            f"[TASK ESTIMATION FAILED] Task {task.id} estimation returned None: {reasoning}"
                         )
                 except Exception as e:
                     # Log error but don't fail task completion
-                    import logging
-                    logging.getLogger(__name__).warning(
-                        f"Failed to estimate task hours for task {task.id}: {e}"
+                    logger.error(
+                        f"[TASK ESTIMATION ERROR] Failed to estimate task hours for task {task.id}: {e}"
                     )
+                    logger.exception(e)
+            else:
+                if not task.estimate_on_completion:
+                    logger.info(f"[TASK ESTIMATION SKIP] estimate_on_completion is False for task {task.id}")
+                if not task.started_at:
+                    logger.info(f"[TASK ESTIMATION SKIP] started_at is None for task {task.id}")
         else:
             if "completed_at" not in patch:
                 patch["completed_at"] = None
