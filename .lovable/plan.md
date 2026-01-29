@@ -1,84 +1,217 @@
 
-## Диагностика (что происходит сейчас и почему выглядит как “перезагрузка”)
+# План: Унификация вызова estimate_task_from_commits во всех методах сдачи задач
 
-По сетевым логам запрос на включение флага реально уходит и успешно выполняется:
+## Проблема
 
-- `POST /api/v1/tasks/update` → **200 OK**
-- body: `patch: { estimate_on_completion: true }`
+Логика автоматической оценки времени (`estimate_task_from_commits`) вызывается **только** при ручном методе сдачи "Найду коммит сам", потому что он использует `update_task` из сервисного слоя.
 
-Но сразу после этого UI “откатывается” обратно (чекбокс снова выключен), и пользователь воспринимает это как “страница перезагрузилась и ничего не произошло”.
+Методы "Пусть AI найдет" и "Загрузить файлы" **напрямую** изменяют ORM-модель задачи в background-функциях, обходя `update_task` и не вызывая оценку:
 
-### Корневая причина
-Бэкенд **не возвращает** поля `started_at` и `estimate_on_completion` в ответах `tasks/list`, `tasks/get`, `tasks/update`.
+| Метод сдачи | Где обновляется статус | Оценка вызывается? |
+|-------------|----------------------|-------------------|
+| Найду коммит сам | `tasks.py` → `update_task()` | Да |
+| Пусть AI найдет | `edge_file_finder.py` → `_run_file_finder_job()` (строка 1332) | **Нет** |
+| Загрузить файлы | `edge_file_upload.py` → `_run_file_upload_verification()` (строка 353) | **Нет** |
 
-Это видно прямо в ответе `/tasks/list`: там приходит
-- `"started_at": null`
-- `"estimate_on_completion": null`
+## Решение
 
-При этом в `backend/app/api/v1/routers/tasks.py` функция `_to_response()` действительно **не маппит** эти поля в `TaskResponse`. Pydantic подставляет дефолт `None`, поэтому фронтенд после `fetchTaskStats()` получает `estimate_on_completion = null` и отображает `false`.
-
-### Почему “перезагрузка”
-`fetchTaskStats()` каждый раз делает `setLoading(true)` → компонент показывает большой экран “Загрузка…”. Это похоже на reload, хотя это просто состояние загрузки.
-
----
-
-## Что сделаем (минимальный фикс, чтобы чекбокс реально включался)
-
-### A) Бэкенд: начать возвращать `started_at` и `estimate_on_completion`
-**Файл:** `backend/app/api/v1/routers/tasks.py`
-
-1) В `_to_response(task: Task)` добавить:
-- `started_at=task.started_at`
-- `estimate_on_completion=task.estimate_on_completion`
-
-После этого:
-- `/tasks/list` будет отдавать корректные значения (true/false)
-- UI перестанет “откатываться” после рефреша списка
-- `started_at` начнёт отображаться (у вас в UI он уже выводится, если не null)
-
-### B) Фронтенд: убрать ощущение “перезагрузки” при клике (опционально, но рекомендую)
-**Файл:** `src/components/AdminKPIContent.tsx`
-
-Вариант 1 (самый безопасный):
-- разделить `loading` на:
-  - `initialLoading` (только при первом заходе на вкладку/смене workspace)
-  - `refreshing` (для фоновых обновлений)
-- при клике по чекбоксу вызывать обновление задач **без** `initialLoading=true`, чтобы не показывать полноэкранный спиннер
-
-Вариант 2 (ещё лучше UX):
-- сделать “optimistic update”:
-  - сразу в `setTasks(...)` выставить `estimate_on_completion` в нужное значение
-  - отправить `/tasks/update`
-  - при ошибке откатить значение и показать toast
-  - затем тихо вызвать `fetchTaskStats()` для синхронизации
+Добавить вызов `estimate_task_from_commits` в обе background-функции с теми же условиями:
+- `task.estimate_on_completion == True`
+- `task.started_at is not None`
 
 ---
 
-## Как проверим, что проблема устранена (чек-лист)
+## Изменение 1: edge_file_finder.py
 
-### 1) Проверка API-ответов (главное)
-1. Открыть `/admin/kpi`
-2. Включить “Оценить после сдачи” на задаче со статусом `pending` или `in_progress`
-3. Убедиться, что:
-   - `/tasks/update` → 200
-   - следующий `/tasks/list` возвращает **`estimate_on_completion: true`** для этой задачи (не null)
+### Файл: `backend/app/api/v1/routers/edge_file_finder.py`
+### Место: функция `_run_file_finder_job()`, строки 1329-1343
 
-### 2) Проверка UI-поведения
-- чекбокс остаётся включённым после обновления списка
-- нет “скачка” на полноэкранную загрузку (если сделаем улучшение B)
+**Было:**
+```python
+if job.result and job.result.get("passed"):
+    task.code_review_passed = True
+    task.status = "completed"
+    task.completed_at = now
+    task.updated_at = now
+    task.ai_reasoning_summary = {
+        "type": "file_finder",
+        "files_found": job.result.get("files_found", []),
+        "reasoning": job.result.get("reasoning", ""),
+        "confidence": job.result.get("confidence", 0),
+    }
+    print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
 
-### 3) Регрессия
-- убедиться, что:
-  - список задач продолжает грузиться
-  - изменение `estimated_hours` вручную работает
-  - задачи со статусом `completed` по-прежнему не дают менять чекбокс (сейчас это задано `disabled={task.status === 'completed'}`)
+await db.commit()
+```
+
+**Станет:**
+```python
+if job.result and job.result.get("passed"):
+    task.code_review_passed = True
+    task.status = "completed"
+    task.completed_at = now
+    task.updated_at = now
+    task.ai_reasoning_summary = {
+        "type": "file_finder",
+        "files_found": job.result.get("files_found", []),
+        "reasoning": job.result.get("reasoning", ""),
+        "confidence": job.result.get("confidence", 0),
+    }
+    print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
+    
+    # Trigger time estimation from commits if enabled
+    if task.estimate_on_completion and task.started_at:
+        try:
+            from app.api.v1.routers.edge_estimate_task_completion import (
+                estimate_task_from_commits,
+            )
+            estimated_hours, reasoning = await estimate_task_from_commits(
+                db, task, now
+            )
+            if estimated_hours is not None:
+                task.estimated_hours = estimated_hours
+                print(f"[FILE-FINDER] Task {job.task_id} estimated at {estimated_hours} hours", flush=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to estimate task hours for task {job.task_id}: {e}"
+            )
+
+await db.commit()
+```
 
 ---
 
-## Примечание
-Исправление `type="button"` в `src/components/ui/checkbox.tsx` уже присутствует и корректное, но оно не решает текущую проблему, потому что проблема не в submit/reload формы, а в том, что бэкенд возвращает `estimate_on_completion` как `null`, и UI после рефреша сбрасывается.
+## Изменение 2: edge_file_upload.py
+
+### Файл: `backend/app/api/v1/routers/edge_file_upload.py`
+### Место: функция `_run_file_upload_verification()`, строки 351-364
+
+**Было:**
+```python
+if passed and confidence >= 75:
+    task.code_review_passed = True
+    task.status = "completed"
+    task.completed_at = now
+    task.updated_at = now
+    task.github_repo = repo_name
+    task.commit_sha = commit_sha
+    task.ai_reasoning_summary = {
+        "type": "file_upload",
+        "feedback": feedback,
+        "confidence": confidence,
+        "files": [f["filename"] for f in files_content],
+    }
+    print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
+
+await db.commit()
+```
+
+**Станет:**
+```python
+if passed and confidence >= 75:
+    task.code_review_passed = True
+    task.status = "completed"
+    task.completed_at = now
+    task.updated_at = now
+    task.github_repo = repo_name
+    task.commit_sha = commit_sha
+    task.ai_reasoning_summary = {
+        "type": "file_upload",
+        "feedback": feedback,
+        "confidence": confidence,
+        "files": [f["filename"] for f in files_content],
+    }
+    print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
+    
+    # Trigger time estimation from commits if enabled
+    if task.estimate_on_completion and task.started_at:
+        try:
+            from app.api.v1.routers.edge_estimate_task_completion import (
+                estimate_task_from_commits,
+            )
+            estimated_hours, reasoning = await estimate_task_from_commits(
+                db, task, now
+            )
+            if estimated_hours is not None:
+                task.estimated_hours = estimated_hours
+                print(f"[FILE-UPLOAD] Task {task_id} estimated at {estimated_hours} hours", flush=True)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Failed to estimate task hours for task {task_id}: {e}"
+            )
+
+await db.commit()
+```
 
 ---
 
-## Итог
-После пункта **A (маппинг в `_to_response`)** чекбокс начнёт реально “включаться” и сохраняться в интерфейсе. Пункт **B** убирает ощущение “перезагрузки” и делает UX приятнее, но функционально не обязателен.
+## Логика работы после изменений
+
+```text
+Сотрудник сдаёт задачу любым методом
+           │
+           ▼
+   ┌───────────────────────────────────────┐
+   │ 1. Найду коммит сам                   │ → update_task() → estimate_task_from_commits ✓
+   │ 2. Пусть AI найдет                    │ → _run_file_finder_job() → estimate_task_from_commits ✓
+   │ 3. Загрузить файлы                    │ → _run_file_upload_verification() → estimate_task_from_commits ✓
+   └───────────────────────────────────────┘
+           │
+           ▼
+   Все 3 метода:
+   - Проверяют estimate_on_completion
+   - Проверяют started_at
+   - Вызывают estimate_task_from_commits
+   - Сохраняют estimated_hours
+```
+
+---
+
+## Условия вызова оценки (одинаковые везде)
+
+| Условие | Описание |
+|---------|----------|
+| `task.estimate_on_completion == True` | Флаг включён администратором |
+| `task.started_at is not None` | Задача была в статусе "В работе" |
+| Успешное завершение | Для AI-методов: `confidence >= 75` и `passed == True` |
+
+---
+
+## Обработка ошибок
+
+- Если `estimate_task_from_commits` упадёт — задача всё равно завершится
+- Ошибка логируется с уровнем `warning`
+- `estimated_hours` останется `NULL` если оценка не удалась
+- Не блокирует основной флоу сдачи задачи
+
+---
+
+## Тестирование
+
+### Сценарий 1: AI-поиск с включённой оценкой
+1. Создать задачу с `estimate_on_completion = true`
+2. Назначить сотруднику с Git-активностью
+3. Перевести в "В работе" (установится `started_at`)
+4. Сдать через "Пусть AI найдет"
+5. Проверить: `estimated_hours` заполнен в списке задач
+
+### Сценарий 2: Загрузка файлов с включённой оценкой
+1. Создать задачу с `estimate_on_completion = true`
+2. Перевести в "В работе"
+3. Сдать через "Загрузить файлы"
+4. Проверить: `estimated_hours` заполнен
+
+### Сценарий 3: Ручной выбор коммита (регрессия)
+1. Создать задачу с `estimate_on_completion = true`
+2. Перевести в "В работе"
+3. Сдать через "Найду коммит сам"
+4. Проверить: `estimated_hours` заполнен (уже работает)
+
+### Сценарий 4: Без started_at
+1. Создать задачу с `estimate_on_completion = true`
+2. **Не переводить** в "В работе" (оставить pending)
+3. Сдать любым методом
+4. Проверить: `estimated_hours` пуст (пропуск оценки)
+
