@@ -362,6 +362,24 @@ Files: {', '.join(f['filename'] for f in files_content)}
                         "files": [f["filename"] for f in files_content],
                     }
                     print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
+                    
+                    # Trigger time estimation from commits if enabled
+                    if task.estimate_on_completion and task.started_at:
+                        try:
+                            from app.api.v1.routers.edge_estimate_task_completion import (
+                                estimate_task_from_commits,
+                            )
+                            estimated_hours, reasoning = await estimate_task_from_commits(
+                                db, task, now
+                            )
+                            if estimated_hours is not None:
+                                task.estimated_hours = estimated_hours
+                                print(f"[FILE-UPLOAD] Task {task_id} estimated at {estimated_hours} hours", flush=True)
+                        except Exception as e:
+                            import logging
+                            logging.getLogger(__name__).warning(
+                                f"Failed to estimate task hours for task {task_id}: {e}"
+                            )
                 
                 await db.commit()
 
