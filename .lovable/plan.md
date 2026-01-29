@@ -1,79 +1,84 @@
 
-# Добавление вызова estimate_task_from_commits при завершении задачи
+## Диагностика (что происходит сейчас и почему выглядит как “перезагрузка”)
 
-## ✅ Статус: ВЫПОЛНЕНО
+По сетевым логам запрос на включение флага реально уходит и успешно выполняется:
 
-Функция `estimate_task_from_commits` теперь вызывается при завершении задачи в `update_task`.
+- `POST /api/v1/tasks/update` → **200 OK**
+- body: `patch: { estimate_on_completion: true }`
 
-## Изменения
+Но сразу после этого UI “откатывается” обратно (чекбокс снова выключен), и пользователь воспринимает это как “страница перезагрузилась и ничего не произошло”.
 
-### Файл: `backend/app/services/tasks.py`
+### Корневая причина
+Бэкенд **не возвращает** поля `started_at` и `estimate_on_completion` в ответах `tasks/list`, `tasks/get`, `tasks/update`.
 
-Добавлен вызов `estimate_task_from_commits` при переходе статуса в `completed`:
+Это видно прямо в ответе `/tasks/list`: там приходит
+- `"started_at": null`
+- `"estimate_on_completion": null`
 
-```python
-# When completing task
-if status_value == "completed":
-    if patch.get("completed_at") is None:
-        patch["completed_at"] = now
-    
-    # Trigger time estimation from commits if enabled
-    if task.estimate_on_completion and task.started_at:
-        # Late import to avoid circular dependency
-        from app.api.v1.routers.edge_estimate_task_completion import (
-            estimate_task_from_commits,
-        )
-        
-        try:
-            estimated_hours, reasoning = await estimate_task_from_commits(
-                db, task, patch["completed_at"]
-            )
-            if estimated_hours is not None:
-                patch["estimated_hours"] = estimated_hours
-        except Exception as e:
-            # Log error but don't fail task completion
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to estimate task hours: {e}"
-            )
-```
+При этом в `backend/app/api/v1/routers/tasks.py` функция `_to_response()` действительно **не маппит** эти поля в `TaskResponse`. Pydantic подставляет дефолт `None`, поэтому фронтенд после `fetchTaskStats()` получает `estimate_on_completion = null` и отображает `false`.
 
-## Логика работы
+### Почему “перезагрузка”
+`fetchTaskStats()` каждый раз делает `setLoading(true)` → компонент показывает большой экран “Загрузка…”. Это похоже на reload, хотя это просто состояние загрузки.
 
-```text
-Сотрудник нажимает "Завершить"
-           │
-           ▼
-   update_task вызывается
-   с patch = {status: "completed"}
-           │
-           ▼
-   ┌───────────────────────────────────────┐
-   │ status == "completed"?                │
-   │ estimate_on_completion == true?       │
-   │ started_at не пуст?                   │
-   └───────────────────────────────────────┘
-           │
-       Да  │  Нет → обычное завершение
-           ▼
-   estimate_task_from_commits()
-           │
-           ▼
-   Собрать коммиты за период
-   started_at → completed_at
-           │
-           ▼
-   AI анализ: фильтрация + оценка
-           │
-           ▼
-   Сохранить estimated_hours в task
-           │
-           ▼
-   Задача завершена с оценкой
-```
+---
 
-## Обработка ошибок
+## Что сделаем (минимальный фикс, чтобы чекбокс реально включался)
 
-- Если оценка не удалась — задача всё равно завершится
-- Ошибка логируется, но не блокирует пользователя
-- `estimated_hours` останется пустым если AI не смог оценить
+### A) Бэкенд: начать возвращать `started_at` и `estimate_on_completion`
+**Файл:** `backend/app/api/v1/routers/tasks.py`
+
+1) В `_to_response(task: Task)` добавить:
+- `started_at=task.started_at`
+- `estimate_on_completion=task.estimate_on_completion`
+
+После этого:
+- `/tasks/list` будет отдавать корректные значения (true/false)
+- UI перестанет “откатываться” после рефреша списка
+- `started_at` начнёт отображаться (у вас в UI он уже выводится, если не null)
+
+### B) Фронтенд: убрать ощущение “перезагрузки” при клике (опционально, но рекомендую)
+**Файл:** `src/components/AdminKPIContent.tsx`
+
+Вариант 1 (самый безопасный):
+- разделить `loading` на:
+  - `initialLoading` (только при первом заходе на вкладку/смене workspace)
+  - `refreshing` (для фоновых обновлений)
+- при клике по чекбоксу вызывать обновление задач **без** `initialLoading=true`, чтобы не показывать полноэкранный спиннер
+
+Вариант 2 (ещё лучше UX):
+- сделать “optimistic update”:
+  - сразу в `setTasks(...)` выставить `estimate_on_completion` в нужное значение
+  - отправить `/tasks/update`
+  - при ошибке откатить значение и показать toast
+  - затем тихо вызвать `fetchTaskStats()` для синхронизации
+
+---
+
+## Как проверим, что проблема устранена (чек-лист)
+
+### 1) Проверка API-ответов (главное)
+1. Открыть `/admin/kpi`
+2. Включить “Оценить после сдачи” на задаче со статусом `pending` или `in_progress`
+3. Убедиться, что:
+   - `/tasks/update` → 200
+   - следующий `/tasks/list` возвращает **`estimate_on_completion: true`** для этой задачи (не null)
+
+### 2) Проверка UI-поведения
+- чекбокс остаётся включённым после обновления списка
+- нет “скачка” на полноэкранную загрузку (если сделаем улучшение B)
+
+### 3) Регрессия
+- убедиться, что:
+  - список задач продолжает грузиться
+  - изменение `estimated_hours` вручную работает
+  - задачи со статусом `completed` по-прежнему не дают менять чекбокс (сейчас это задано `disabled={task.status === 'completed'}`)
+
+---
+
+## Примечание
+Исправление `type="button"` в `src/components/ui/checkbox.tsx` уже присутствует и корректное, но оно не решает текущую проблему, потому что проблема не в submit/reload формы, а в том, что бэкенд возвращает `estimate_on_completion` как `null`, и UI после рефреша сбрасывается.
+
+---
+
+## Итог
+После пункта **A (маппинг в `_to_response`)** чекбокс начнёт реально “включаться” и сохраняться в интерфейсе. Пункт **B** убирает ощущение “перезагрузки” и делает UX приятнее, но функционально не обязателен.
