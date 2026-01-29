@@ -256,6 +256,10 @@ async def update_task(
                         logger.info(
                             f"Task {task.id} estimated at {estimated_hours} hours"
                         )
+                    else:
+                        logger.warning(
+                            f"Task {task.id} estimation returned None: {reasoning}"
+                        )
                 except Exception as e:
                     # Log error but don't fail task completion
                     import logging

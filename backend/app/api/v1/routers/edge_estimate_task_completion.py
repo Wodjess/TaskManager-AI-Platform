@@ -600,10 +600,15 @@ async def estimate_task_from_commits(
         select(Profile).where(Profile.user_id == task.assigned_to)
     )
     profile = profile_result.scalars().first()
-    if not profile or not profile.gitlab_username:
-        return None, "Assignee has no git username configured"
+    if not profile:
+        return None, "Assignee profile not found"
     
-    git_username = profile.gitlab_username.lstrip("@")
+    # Fallback to username if gitlab_username is not set
+    raw_git_username = profile.gitlab_username or profile.username
+    if not raw_git_username:
+        return None, "Assignee has no git username configured (neither gitlab_username nor username)"
+    
+    git_username = raw_git_username.lstrip("@")
     
     # Get git provider and projects
     git_service = GitProviderService(db)
