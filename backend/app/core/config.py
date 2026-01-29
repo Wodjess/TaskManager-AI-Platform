@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     chat_about_commits_max_tokens: int = 10000
     verification_start_max_tokens: int = 25000
     verification_continue_max_tokens: int = 25000
-    estimate_task_hours_max_tokens: int = 1000
+    estimate_task_hours_max_tokens: int = 8000
     estimate_commit_hours_max_tokens: int = 10500
     documentation_generation_max_tokens: int = 8000
     summarize_daily_work_max_tokens: int = 4550
