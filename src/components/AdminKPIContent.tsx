@@ -436,6 +436,16 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
 
   const estimateTask = async (task: Task) => {
     if (!currentWorkspaceId) return;
+    
+    if (!task.description) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "У задачи отсутствует описание. Добавьте описание для оценки.",
+      });
+      return;
+    }
+    
     setEstimatingTaskId(task.id);
     
     try {
@@ -445,9 +455,9 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       });
 
       const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
-        title: task.title,
-        description: task.description,
+        taskDescription: task.description,
         taskId: task.id,
+        workspaceId: currentWorkspaceId,
       });
 
       await api.post('/tasks/update', {
