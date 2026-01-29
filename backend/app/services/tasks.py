@@ -233,6 +233,35 @@ async def update_task(
         if status_value == "completed":
             if patch.get("completed_at") is None:
                 patch["completed_at"] = now
+            
+            # Trigger time estimation from commits if enabled
+            if task.estimate_on_completion and task.started_at:
+                # Late import to avoid circular dependency
+                from app.api.v1.routers.edge_estimate_task_completion import (
+                    estimate_task_from_commits,
+                )
+                
+                try:
+                    import logging
+                    logger = logging.getLogger(__name__)
+                    logger.info(
+                        f"Starting commit-based time estimation for task {task.id}"
+                    )
+                    
+                    estimated_hours, reasoning = await estimate_task_from_commits(
+                        db, task, patch["completed_at"]
+                    )
+                    if estimated_hours is not None:
+                        patch["estimated_hours"] = estimated_hours
+                        logger.info(
+                            f"Task {task.id} estimated at {estimated_hours} hours"
+                        )
+                except Exception as e:
+                    # Log error but don't fail task completion
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        f"Failed to estimate task hours for task {task.id}: {e}"
+                    )
         else:
             if "completed_at" not in patch:
                 patch["completed_at"] = None

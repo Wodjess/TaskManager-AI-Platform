@@ -1,38 +1,16 @@
 
 # Добавление вызова estimate_task_from_commits при завершении задачи
 
-## Проблема
+## ✅ Статус: ВЫПОЛНЕНО
 
-Функция `estimate_task_from_commits` реализована в `edge_estimate_task_completion.py` (строки 584-648), но **не вызывается** при завершении задачи в `update_task` (строки 176-246 в `tasks.py`).
-
-## Решение
-
-Добавить вызов оценки при переходе статуса в `completed`, если у задачи включен флаг `estimate_on_completion`.
+Функция `estimate_task_from_commits` теперь вызывается при завершении задачи в `update_task`.
 
 ## Изменения
 
 ### Файл: `backend/app/services/tasks.py`
 
-#### 1. Добавить импорт функции (строка ~20)
+Добавлен вызов `estimate_task_from_commits` при переходе статуса в `completed`:
 
-```python
-# Отложенный импорт внутри функции для избежания циклических зависимостей
-```
-
-#### 2. Изменить `update_task` (строки 233-238)
-
-**Было:**
-```python
-# When completing task
-if status_value == "completed":
-    if patch.get("completed_at") is None:
-        patch["completed_at"] = now
-else:
-    if "completed_at" not in patch:
-        patch["completed_at"] = None
-```
-
-**Станет:**
 ```python
 # When completing task
 if status_value == "completed":
@@ -58,9 +36,6 @@ if status_value == "completed":
             logging.getLogger(__name__).warning(
                 f"Failed to estimate task hours: {e}"
             )
-else:
-    if "completed_at" not in patch:
-        patch["completed_at"] = None
 ```
 
 ## Логика работы
@@ -102,13 +77,3 @@ else:
 - Если оценка не удалась — задача всё равно завершится
 - Ошибка логируется, но не блокирует пользователя
 - `estimated_hours` останется пустым если AI не смог оценить
-
-## Тестовые сценарии
-
-| Сценарий | Ожидаемый результат |
-|----------|---------------------|
-| `estimate_on_completion=true`, `started_at` есть, коммиты есть | estimated_hours заполнен |
-| `estimate_on_completion=true`, `started_at` пуст | Пропуск оценки, задача завершена |
-| `estimate_on_completion=false` | Пропуск оценки, задача завершена |
-| AI вернул ошибку | Задача завершена, estimated_hours=null |
-| Нет коммитов | Задача завершена, estimated_hours=null |
