@@ -1,217 +1,73 @@
 
-# План: Унификация вызова estimate_task_from_commits во всех методах сдачи задач
+# План: Исправление отсутствия оценки задачи из-за отсутствия gitlab_username
 
-## Проблема
+## Диагноз проблемы
 
-Логика автоматической оценки времени (`estimate_task_from_commits`) вызывается **только** при ручном методе сдачи "Найду коммит сам", потому что он использует `update_task` из сервисного слоя.
+Оценка задачи (`estimate_on_completion`) не срабатывает, потому что у работника **не настроен `gitlab_username`** в профиле.
 
-Методы "Пусть AI найдет" и "Загрузить файлы" **напрямую** изменяют ORM-модель задачи в background-функциях, обходя `update_task` и не вызывая оценку:
+**Важно понимать:**
+- `username` — логин пользователя в системе (например `@Administrator`)
+- `gitlab_username` — отдельное поле для Git (GitLab/GitHub) имени пользователя
 
-| Метод сдачи | Где обновляется статус | Оценка вызывается? |
-|-------------|----------------------|-------------------|
-| Найду коммит сам | `tasks.py` → `update_task()` | Да |
-| Пусть AI найдет | `edge_file_finder.py` → `_run_file_finder_job()` (строка 1332) | **Нет** |
-| Загрузить файлы | `edge_file_upload.py` → `_run_file_upload_verification()` (строка 353) | **Нет** |
-
-## Решение
-
-Добавить вызов `estimate_task_from_commits` в обе background-функции с теми же условиями:
-- `task.estimate_on_completion == True`
-- `task.started_at is not None`
+Код проверяет `profile.gitlab_username`, а не `profile.username`.
 
 ---
 
-## Изменение 1: edge_file_finder.py
+## Решение: Фоллбэк на username если gitlab_username не задан
 
-### Файл: `backend/app/api/v1/routers/edge_file_finder.py`
-### Место: функция `_run_file_finder_job()`, строки 1329-1343
+### Изменение 1: Добавить фоллбэк в функции оценки
 
-**Было:**
+**Файл:** `backend/app/api/v1/routers/edge_estimate_task_completion.py`
+
 ```python
-if job.result and job.result.get("passed"):
-    task.code_review_passed = True
-    task.status = "completed"
-    task.completed_at = now
-    task.updated_at = now
-    task.ai_reasoning_summary = {
-        "type": "file_finder",
-        "files_found": job.result.get("files_found", []),
-        "reasoning": job.result.get("reasoning", ""),
-        "confidence": job.result.get("confidence", 0),
-    }
-    print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
+# Строки 603-606, было:
+if not profile or not profile.gitlab_username:
+    return None, "Assignee has no git username configured"
 
-await db.commit()
+git_username = profile.gitlab_username.lstrip("@")
+
+# Станет:
+if not profile:
+    return None, "Assignee profile not found"
+
+# Fallback to username if gitlab_username is not set
+raw_git_username = profile.gitlab_username or profile.username
+if not raw_git_username:
+    return None, "Assignee has no git username configured (neither gitlab_username nor username)"
+
+git_username = raw_git_username.lstrip("@")
 ```
 
-**Станет:**
+### Изменение 2: Добавить логирование причины неудачи
+
+**Файл:** `backend/app/services/tasks.py`
+
+Добавить логирование когда `estimated_hours` равен `None`:
+
 ```python
-if job.result and job.result.get("passed"):
-    task.code_review_passed = True
-    task.status = "completed"
-    task.completed_at = now
-    task.updated_at = now
-    task.ai_reasoning_summary = {
-        "type": "file_finder",
-        "files_found": job.result.get("files_found", []),
-        "reasoning": job.result.get("reasoning", ""),
-        "confidence": job.result.get("confidence", 0),
-    }
-    print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
-    
-    # Trigger time estimation from commits if enabled
-    if task.estimate_on_completion and task.started_at:
-        try:
-            from app.api.v1.routers.edge_estimate_task_completion import (
-                estimate_task_from_commits,
-            )
-            estimated_hours, reasoning = await estimate_task_from_commits(
-                db, task, now
-            )
-            if estimated_hours is not None:
-                task.estimated_hours = estimated_hours
-                print(f"[FILE-FINDER] Task {job.task_id} estimated at {estimated_hours} hours", flush=True)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to estimate task hours for task {job.task_id}: {e}"
-            )
-
-await db.commit()
+# После строки 258, добавить:
+else:
+    logger.warning(
+        f"Task {task.id} estimation returned None: {reasoning}"
+    )
 ```
 
----
+### Изменение 3: (Опционально) Показать предупреждение в UI
 
-## Изменение 2: edge_file_upload.py
+**Файл:** `src/components/AdminKPIContent.tsx`
 
-### Файл: `backend/app/api/v1/routers/edge_file_upload.py`
-### Место: функция `_run_file_upload_verification()`, строки 351-364
-
-**Было:**
-```python
-if passed and confidence >= 75:
-    task.code_review_passed = True
-    task.status = "completed"
-    task.completed_at = now
-    task.updated_at = now
-    task.github_repo = repo_name
-    task.commit_sha = commit_sha
-    task.ai_reasoning_summary = {
-        "type": "file_upload",
-        "feedback": feedback,
-        "confidence": confidence,
-        "files": [f["filename"] for f in files_content],
-    }
-    print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
-
-await db.commit()
-```
-
-**Станет:**
-```python
-if passed and confidence >= 75:
-    task.code_review_passed = True
-    task.status = "completed"
-    task.completed_at = now
-    task.updated_at = now
-    task.github_repo = repo_name
-    task.commit_sha = commit_sha
-    task.ai_reasoning_summary = {
-        "type": "file_upload",
-        "feedback": feedback,
-        "confidence": confidence,
-        "files": [f["filename"] for f in files_content],
-    }
-    print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
-    
-    # Trigger time estimation from commits if enabled
-    if task.estimate_on_completion and task.started_at:
-        try:
-            from app.api.v1.routers.edge_estimate_task_completion import (
-                estimate_task_from_commits,
-            )
-            estimated_hours, reasoning = await estimate_task_from_commits(
-                db, task, now
-            )
-            if estimated_hours is not None:
-                task.estimated_hours = estimated_hours
-                print(f"[FILE-UPLOAD] Task {task_id} estimated at {estimated_hours} hours", flush=True)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(
-                f"Failed to estimate task hours for task {task_id}: {e}"
-            )
-
-await db.commit()
-```
+Добавить индикатор если задача завершена с `estimate_on_completion=true`, но `estimated_hours` пустой.
 
 ---
 
-## Логика работы после изменений
+## Альтернативный вариант
 
-```text
-Сотрудник сдаёт задачу любым методом
-           │
-           ▼
-   ┌───────────────────────────────────────┐
-   │ 1. Найду коммит сам                   │ → update_task() → estimate_task_from_commits ✓
-   │ 2. Пусть AI найдет                    │ → _run_file_finder_job() → estimate_task_from_commits ✓
-   │ 3. Загрузить файлы                    │ → _run_file_upload_verification() → estimate_task_from_commits ✓
-   └───────────────────────────────────────┘
-           │
-           ▼
-   Все 3 метода:
-   - Проверяют estimate_on_completion
-   - Проверяют started_at
-   - Вызывают estimate_task_from_commits
-   - Сохраняют estimated_hours
-```
+Вместо фоллбэка можно автоматически копировать `username` в `gitlab_username` при создании профиля или при включении `estimate_on_completion` флага.
 
 ---
 
-## Условия вызова оценки (одинаковые везде)
+## Рекомендуемый порядок изменений
 
-| Условие | Описание |
-|---------|----------|
-| `task.estimate_on_completion == True` | Флаг включён администратором |
-| `task.started_at is not None` | Задача была в статусе "В работе" |
-| Успешное завершение | Для AI-методов: `confidence >= 75` и `passed == True` |
-
----
-
-## Обработка ошибок
-
-- Если `estimate_task_from_commits` упадёт — задача всё равно завершится
-- Ошибка логируется с уровнем `warning`
-- `estimated_hours` останется `NULL` если оценка не удалась
-- Не блокирует основной флоу сдачи задачи
-
----
-
-## Тестирование
-
-### Сценарий 1: AI-поиск с включённой оценкой
-1. Создать задачу с `estimate_on_completion = true`
-2. Назначить сотруднику с Git-активностью
-3. Перевести в "В работе" (установится `started_at`)
-4. Сдать через "Пусть AI найдет"
-5. Проверить: `estimated_hours` заполнен в списке задач
-
-### Сценарий 2: Загрузка файлов с включённой оценкой
-1. Создать задачу с `estimate_on_completion = true`
-2. Перевести в "В работе"
-3. Сдать через "Загрузить файлы"
-4. Проверить: `estimated_hours` заполнен
-
-### Сценарий 3: Ручной выбор коммита (регрессия)
-1. Создать задачу с `estimate_on_completion = true`
-2. Перевести в "В работе"
-3. Сдать через "Найду коммит сам"
-4. Проверить: `estimated_hours` заполнен (уже работает)
-
-### Сценарий 4: Без started_at
-1. Создать задачу с `estimate_on_completion = true`
-2. **Не переводить** в "В работе" (оставить pending)
-3. Сдать любым методом
-4. Проверить: `estimated_hours` пуст (пропуск оценки)
-
+1. **Добавить фоллбэк на username** — немедленно исправит проблему
+2. **Добавить логирование reasoning** — для диагностики будущих проблем
+3. **(Опционально)** UI-индикатор — визуально покажет проблемы с оценкой
