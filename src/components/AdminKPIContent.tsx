@@ -4,10 +4,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Send, Loader2, Trash2 } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Loader2 } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Table,
   TableBody,
@@ -29,6 +30,8 @@ interface Task {
   deadline?: string;
   completed_at?: string;
   updated_at?: string;
+  started_at?: string;
+  estimate_on_completion?: boolean;
   profiles?: {
     username?: string;
   };
@@ -82,9 +85,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     estimatedTasks: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [estimatingTaskId, setEstimatingTaskId] = useState<string | null>(null);
-  const [estimatingAll, setEstimatingAll] = useState(false);
-  const [estimationProgress, setEstimationProgress] = useState({ current: 0, total: 0 });
+  const [updatingEstimateFlag, setUpdatingEstimateFlag] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>('');
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
@@ -467,132 +468,35 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     }
   };
 
-  const estimateTask = async (task: Task) => {
+  const toggleEstimateOnCompletion = async (taskId: string, enabled: boolean) => {
     if (!currentWorkspaceId) return;
     
-    if (!task.description) {
+    setUpdatingEstimateFlag(taskId);
+    
+    try {
+      await api.post('/tasks/update', {
+        workspace_uuid: currentWorkspaceId,
+        task_id: taskId,
+        patch: { estimate_on_completion: enabled },
+      });
+
+      toast({
+        title: enabled ? "Включена автооценка" : "Отключена автооценка",
+        description: enabled 
+          ? "После завершения задачи время будет оценено автоматически по коммитам" 
+          : "Автоматическая оценка отключена",
+      });
+
+      fetchTaskStats();
+    } catch (error) {
+      console.error('Error updating estimate_on_completion:', error);
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "У задачи отсутствует описание. Добавьте описание для оценки.",
-      });
-      return;
-    }
-    
-    setEstimatingTaskId(task.id);
-    
-    try {
-      toast({
-        title: "Начинаем оценку",
-        description: `Оцениваем задачу "${task.title}"...`,
-      });
-
-      const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
-        taskDescription: task.description,
-        taskId: task.id,
-        workspaceId: currentWorkspaceId,
-      });
-
-      await api.post('/tasks/update', {
-        workspace_uuid: currentWorkspaceId,
-        task_id: task.id,
-        patch: { estimated_hours: data.hours },
-      });
-
-      toast({
-        title: "Оценка завершена",
-        description: `Задача оценена: ${data.hours.toFixed(1)} часов`,
-      });
-
-      // Refresh data
-      fetchTaskStats();
-    } catch (error) {
-      console.error(`Error estimating task ${task.id}:`, error);
-      toast({
-        variant: "destructive",
-        title: "Ошибка оценки",
-        description: "Не удалось оценить задачу. Попробуйте позже.",
+        description: "Не удалось обновить настройку",
       });
     } finally {
-      setEstimatingTaskId(null);
-    }
-  };
-
-  const estimateAllTasks = async () => {
-    if (!currentWorkspaceId) return;
-    // Get current month start and end dates
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-    
-    // Filter tasks: no estimated hours AND completed in current month
-    const tasksToEstimate = tasks.filter(t => {
-      if (t.estimated_hours) return false; // Skip tasks that already have hours
-      if (t.status !== 'completed') return false; // Only completed tasks
-      
-      // Check if completed in current month
-      const completedDate = t.completed_at ? new Date(t.completed_at) : new Date(t.updated_at || '');
-      return completedDate >= monthStart && completedDate <= monthEnd;
-    });
-    
-    if (tasksToEstimate.length === 0) {
-      toast({
-        title: "Все задачи оценены",
-        description: "У всех задач уже есть оценка времени выполнения",
-      });
-      return;
-    }
-
-    setEstimatingAll(true);
-    setEstimationProgress({ current: 0, total: tasksToEstimate.length });
-
-    toast({
-      title: "Начинаем массовую оценку",
-      description: `Оцениваем ${tasksToEstimate.length} задач...`,
-    });
-
-    let successCount = 0;
-    let errorCount = 0;
-
-    for (let i = 0; i < tasksToEstimate.length; i++) {
-      const task = tasksToEstimate[i];
-      setEstimationProgress({ current: i + 1, total: tasksToEstimate.length });
-      
-      try {
-        const data = await api.post<{ hours: number }>('/edge/estimate-task-hours', {
-          title: task.title,
-          description: task.description,
-          taskId: task.id,
-        });
-
-        await api.post('/tasks/update', {
-          workspace_uuid: currentWorkspaceId,
-          task_id: task.id,
-          patch: { estimated_hours: data.hours },
-        });
-
-        successCount++;
-      } catch (error) {
-        console.error(`Error estimating task ${task.id}:`, error);
-        errorCount++;
-      }
-    }
-
-    setEstimatingAll(false);
-    setEstimationProgress({ current: 0, total: 0 });
-
-    if (successCount > 0) {
-      toast({
-        title: "Оценка завершена",
-        description: `Успешно оценено: ${successCount} задач${errorCount > 0 ? `, ошибок: ${errorCount}` : ''}`,
-      });
-      fetchTaskStats();
-    } else {
-      toast({
-        variant: "destructive",
-        title: "Ошибка оценки",
-        description: "Не удалось оценить задачи. Попробуйте позже.",
-      });
+      setUpdatingEstimateFlag(null);
     }
   };
 
@@ -943,23 +847,6 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                   </div>
                 </DialogContent>
               </Dialog>
-              <Button 
-                variant="default"
-                onClick={estimateAllTasks}
-                disabled={estimatingAll || tasks.filter(t => !t.estimated_hours).length === 0}
-              >
-                {estimatingAll ? (
-                  <>
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2" />
-                    Оцениваем {estimationProgress.current}/{estimationProgress.total}...
-                  </>
-                ) : (
-                  <>
-                  <Sparkles className="h-4 w-4 mr-2" />
-                  Оценить все задачи
-                </>
-              )}
-            </Button>
           </div>
         </div>
 
@@ -1057,8 +944,8 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
               <Card>
                 <CardHeader>
                   <CardTitle>Оценка задач</CardTitle>
-                  <CardDescription>
-                    Используйте AI для автоматической оценки или установите время вручную
+              <CardDescription>
+                    Включите автоматическую оценку для задач. После завершения время будет рассчитано по коммитам.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1069,7 +956,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                         <TableHead>Исполнитель</TableHead>
                         <TableHead>Статус</TableHead>
                         <TableHead className="text-right">Оценка (часы)</TableHead>
-                        <TableHead className="text-right">Действия</TableHead>
+                        <TableHead className="text-center">Оценить после сдачи</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1084,6 +971,11 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                                     ? `${task.description.substring(0, 60)}...`
                                     : task.description
                                   }
+                                </p>
+                              )}
+                              {task.started_at && (
+                                <p className="text-xs text-blue-500 mt-1">
+                                  Начато: {new Date(task.started_at).toLocaleString('ru-RU')}
                                 </p>
                               )}
                             </div>
@@ -1156,25 +1048,19 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                               </div>
                             )}
                           </TableCell>
-                          <TableCell className="text-right">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => estimateTask(task)}
-                              disabled={estimatingTaskId === task.id || estimatingAll}
-                            >
-                              {estimatingTaskId === task.id ? (
-                                <>
-                                  <div className="animate-spin rounded-full h-3 w-3 border-b-2 border-primary mr-2" />
-                                  Оцениваем...
-                                </>
-                              ) : (
-                                <>
-                                  <Sparkles className="h-4 w-4 mr-2" />
-                                  Оценить AI
-                                </>
+                          <TableCell className="text-center">
+                            <div className="flex items-center justify-center">
+                              <Checkbox
+                                checked={task.estimate_on_completion || false}
+                                disabled={updatingEstimateFlag === task.id || task.status === 'completed'}
+                                onCheckedChange={(checked) => 
+                                  toggleEstimateOnCompletion(task.id, checked === true)
+                                }
+                              />
+                              {updatingEstimateFlag === task.id && (
+                                <Loader2 className="h-4 w-4 ml-2 animate-spin" />
                               )}
-                            </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}
