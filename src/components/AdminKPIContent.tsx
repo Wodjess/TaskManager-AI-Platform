@@ -1,10 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, BookOpen, Send, Loader2, Trash2 } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Send, Loader2, Trash2 } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import {
@@ -104,11 +105,12 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
   const [editingSafetyScoreUserId, setEditingSafetyScoreUserId] = useState<string | null>(null);
   const [safetyScoreValue, setSafetyScoreValue] = useState<string>('');
   
-  // Knowledge base chat state
-  const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
-  const [chatInput, setChatInput] = useState('');
-  const [chatLoading, setChatLoading] = useState(false);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+  // Working hours state
+  const [workStartHour, setWorkStartHour] = useState<number>(12);
+  const [workEndHour, setWorkEndHour] = useState<number>(20);
+  const [tempWorkStartHour, setTempWorkStartHour] = useState<string>('12');
+  const [tempWorkEndHour, setTempWorkEndHour] = useState<string>('20');
+  const [savingWorkingHours, setSavingWorkingHours] = useState(false);
 
 
   const fetchUsers = async () => {
@@ -174,6 +176,33 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     }
   };
 
+  // Calculate working hours overdue (only counts hours within work schedule)
+  const calculateWorkingHoursOverdueForPenalty = (
+    deadline: Date, 
+    completedAt: Date,
+    workStart: number,
+    workEnd: number
+  ): number => {
+    if (completedAt <= deadline) return 0;
+    
+    let totalWorkingMinutes = 0;
+    const current = new Date(deadline);
+    
+    // Iterate minute by minute
+    while (current < completedAt) {
+      const hour = current.getHours();
+      
+      // If current hour is within working range
+      if (hour >= workStart && hour < workEnd) {
+        totalWorkingMinutes += 1;
+      }
+      
+      current.setMinutes(current.getMinutes() + 1);
+    }
+    
+    return totalWorkingMinutes / 60; // Convert to hours
+  };
+
   // Calculate final hours with overdue penalty and early completion bonus
   const calculateFinalHours = (task: Task, multiplier: number): number => {
     if (!task.estimated_hours) return 0;
@@ -186,9 +215,13 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       const completedAt = new Date(task.completed_at);
       
       if (completedAt > deadline) {
-        // Apply overdue penalty: 5% per overdue hour
-        const overdueMs = completedAt.getTime() - deadline.getTime();
-        const overdueHours = overdueMs / (1000 * 60 * 60);
+        // Apply overdue penalty: 5% per overdue WORKING hour
+        const overdueHours = calculateWorkingHoursOverdueForPenalty(
+          deadline, 
+          completedAt, 
+          workStartHour, 
+          workEndHour
+        );
         const penalty = 0.05 * overdueHours;
         hours = hours * (1 - penalty);
       } else if (completedAt < deadline) {
@@ -657,10 +690,22 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const response = await api.get<{ hours_multiplier: number }>(`/kpi-settings/${currentWorkspaceId}`);
-      const value = response.hours_multiplier ?? 1;
-      setHoursMultiplier(value);
-      setTempMultiplier(value.toString());
+      const response = await api.get<{ 
+        hours_multiplier: number; 
+        work_start_hour: number; 
+        work_end_hour: number;
+      }>(`/kpi-settings/${currentWorkspaceId}`);
+      
+      const multiplier = response.hours_multiplier ?? 1;
+      setHoursMultiplier(multiplier);
+      setTempMultiplier(multiplier.toString());
+      
+      const startHour = response.work_start_hour ?? 12;
+      const endHour = response.work_end_hour ?? 20;
+      setWorkStartHour(startHour);
+      setWorkEndHour(endHour);
+      setTempWorkStartHour(startHour.toString());
+      setTempWorkEndHour(endHour.toString());
     } catch (error) {
       console.error('Error fetching settings:', error);
     }
@@ -678,7 +723,11 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     }
     
     try {
-      await api.post(`/kpi-settings/${currentWorkspaceId}`, { hours_multiplier: value });
+      await api.post(`/kpi-settings/${currentWorkspaceId}`, { 
+        hours_multiplier: value,
+        work_start_hour: workStartHour,
+        work_end_hour: workEndHour,
+      });
 
       setHoursMultiplier(value);
       setSettingsOpen(false);
@@ -729,48 +778,47 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     }
   }, [activeTab, hoursMultiplier, currentWorkspaceId]);
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages]);
 
-  const handleChatSend = async () => {
-    if (!chatInput.trim() || chatLoading) return;
-
-    const userMessage = { role: 'user' as const, content: chatInput };
-    setChatMessages(prev => [...prev, userMessage]);
-    setChatInput("");
-    setChatLoading(true);
-
-    try {
-      const data = await api.post<{ answer: string }>('/edge/tasks-knowledge-chat', {
-        question: chatInput,
-        chatHistory: chatMessages,
-      });
-
-      const assistantMessage = { 
-        role: 'assistant' as const, 
-        content: data.answer 
-      };
-      setChatMessages(prev => [...prev, assistantMessage]);
-    } catch (error) {
-      console.error('Chat error:', error);
+  const saveWorkingHours = async () => {
+    if (!currentWorkspaceId) return;
+    
+    const startHour = parseInt(tempWorkStartHour);
+    const endHour = parseInt(tempWorkEndHour);
+    
+    if (startHour >= endHour) {
       toast({
         variant: "destructive",
         title: "Ошибка",
-        description: "Не удалось отправить сообщение",
+        description: "Начало рабочего дня должно быть раньше конца",
       });
-      setChatMessages(prev => prev.slice(0, -1));
-    } finally {
-      setChatLoading(false);
+      return;
     }
-  };
-
-  const handleClearChat = () => {
-    setChatMessages([]);
-    toast({
-      title: "История очищена",
-      description: "Чат начат заново",
-    });
+    
+    setSavingWorkingHours(true);
+    try {
+      await api.post(`/kpi-settings/${currentWorkspaceId}`, {
+        hours_multiplier: hoursMultiplier,
+        work_start_hour: startHour,
+        work_end_hour: endHour,
+      });
+      
+      setWorkStartHour(startHour);
+      setWorkEndHour(endHour);
+      
+      toast({
+        title: "Рабочее время сохранено",
+        description: `Установлено: ${startHour}:00 — ${endHour}:00`,
+      });
+    } catch (error) {
+      console.error('Error saving working hours:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось сохранить настройки рабочего времени",
+      });
+    } finally {
+      setSavingWorkingHours(false);
+    }
   };
 
   if (loading) {
@@ -999,9 +1047,9 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
               <TabsTrigger value="tasks">Оценка задач</TabsTrigger>
               <TabsTrigger value="employee-kpi">KPI сотрудников</TabsTrigger>
               <TabsTrigger value="safety-score">Балл Безопасности</TabsTrigger>
-              <TabsTrigger value="knowledge-base">
-                <BookOpen className="w-4 h-4 mr-2" />
-                Методичка
+              <TabsTrigger value="working-hours">
+                <Clock className="w-4 h-4 mr-2" />
+                Рабочее время
               </TabsTrigger>
             </TabsList>
             
@@ -1335,95 +1383,94 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
               </Card>
             </TabsContent>
 
-            <TabsContent value="knowledge-base">
+            <TabsContent value="working-hours">
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <BookOpen className="h-5 w-5" />
-                    Методичка по задачам
+                    <Clock className="h-5 w-5" />
+                    Рабочее время
                   </CardTitle>
                   <CardDescription>
-                    AI помощник, который знает все о ваших задачах и может ответить на вопросы
+                    Штрафы за просрочку задач начисляются только в рабочие часы
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
-                  <div className="space-y-4">
-                    <div className="min-h-[300px] max-h-[500px] overflow-y-auto border rounded-lg p-4 bg-background">
-                      {chatMessages.length === 0 ? (
-                        <div className="h-full flex flex-col items-center justify-center text-center text-muted-foreground">
-                          <BookOpen className="h-12 w-12 mb-4 opacity-30" />
-                          <p className="text-lg font-medium mb-2">Методичка готова к работе!</p>
-                          <p className="text-sm max-w-md">
-                            Задайте вопрос о задачах, исполнителях, сроках или прогрессе. 
-                            AI изучит базу задач и даст вам ответ.
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="space-y-4">
-                          {chatMessages.map((msg, idx) => (
-                            <div 
-                              key={idx} 
-                              className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                            >
-                              <div 
-                                className={`max-w-[80%] rounded-lg p-3 ${
-                                  msg.role === 'user' 
-                                    ? 'bg-primary text-primary-foreground' 
-                                    : 'bg-muted'
-                                }`}
-                              >
-                                <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                              </div>
-                            </div>
-                          ))}
-                          {chatLoading && (
-                            <div className="flex items-center gap-2 text-muted-foreground p-4">
-                              <Loader2 className="h-5 w-5 animate-spin" />
-                              <span className="text-sm">Анализирую базу задач...</span>
-                            </div>
-                          )}
-                          <div ref={chatEndRef} />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex gap-2">
-                      <Input
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && !e.shiftKey) {
-                            e.preventDefault();
-                            handleChatSend();
-                          }
-                        }}
-                        placeholder="Например: Кто работал над системой авторизации?"
-                        disabled={chatLoading}
-                        className="flex-1"
-                      />
-                      <Button 
-                        onClick={handleChatSend} 
-                        disabled={!chatInput.trim() || chatLoading}
-                        size="icon"
+                <CardContent className="space-y-6">
+                  <div className="grid grid-cols-2 gap-6">
+                    <div className="space-y-2">
+                      <Label>Начало рабочего дня</Label>
+                      <Select 
+                        value={tempWorkStartHour} 
+                        onValueChange={setTempWorkStartHour}
                       >
-                        {chatLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Send className="h-4 w-4" />
-                        )}
-                      </Button>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Выберите час" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Array.from({ length: 24 }, (_, i) => (
+                            <SelectItem key={i} value={i.toString()}>
+                              {i.toString().padStart(2, '0')}:00
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
-
-                    <div className="bg-muted/50 rounded-lg p-4 space-y-2">
-                      <p className="text-sm font-medium">Что умеет методичка:</p>
-                      <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-                        <li>Находит задачи по описанию или теме</li>
-                        <li>Показывает историю работы каждого сотрудника</li>
-                        <li>Помогает вспомнить детали прошлых решений</li>
-                        <li>Отвечает на вопросы о статусе и прогрессе задач</li>
-                      </ul>
+                    <div className="space-y-2">
+                      <Label>Конец рабочего дня</Label>
+                      <Select 
+                        value={tempWorkEndHour} 
+                        onValueChange={setTempWorkEndHour}
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Выберите час" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Array.from({ length: 24 }, (_, i) => i + 1).map((hour) => (
+                            <SelectItem key={hour} value={hour.toString()}>
+                              {hour.toString().padStart(2, '0')}:00
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
+                  
+                  <div className="bg-muted/50 rounded-lg p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium">Текущий рабочий день:</span>
+                      <span className="text-lg font-bold text-primary">
+                        {workStartHour.toString().padStart(2, '0')}:00 — {workEndHour.toString().padStart(2, '0')}:00
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium">Продолжительность:</span>
+                      <span className="text-lg font-bold">
+                        {workEndHour - workStartHour} часов
+                      </span>
+                    </div>
+                    <div className="border-t pt-3 mt-3">
+                      <p className="text-sm text-muted-foreground">
+                        <strong>Пример:</strong> Если задача просрочена на 2 рабочих часа, 
+                        штраф составит 5% × 2 = 10% от времени задачи.
+                      </p>
+                    </div>
+                  </div>
+                  
+                  <Button 
+                    onClick={saveWorkingHours} 
+                    disabled={savingWorkingHours}
+                  >
+                    {savingWorkingHours ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Сохранение...
+                      </>
+                    ) : (
+                      <>
+                        <Save className="h-4 w-4 mr-2" />
+                        Сохранить
+                      </>
+                    )}
+                  </Button>
                 </CardContent>
               </Card>
             </TabsContent>
