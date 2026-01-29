@@ -55,6 +55,8 @@ def _to_response(task: Task) -> TaskResponse:
         ai_verification_context=task.ai_verification_context,
         ai_full_response=task.ai_full_response,
         verification_history=task.verification_history,
+        started_at=task.started_at,
+        estimate_on_completion=task.estimate_on_completion,
     )
 
 

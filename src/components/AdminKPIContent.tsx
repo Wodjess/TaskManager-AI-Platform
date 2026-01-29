@@ -85,6 +85,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     estimatedTasks: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [updatingEstimateFlag, setUpdatingEstimateFlag] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>('');
@@ -405,11 +406,11 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     }
   };
 
-  const fetchTaskStats = async () => {
+  const fetchTaskStats = async (silent = false) => {
     if (!currentWorkspaceId) return;
 
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const response = await api.post<{ items: Task[] }>('/tasks/list', {
         workspace_uuid: currentWorkspaceId,
         sort: {
@@ -465,6 +466,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       });
     } finally {
       setLoading(false);
+      setIsInitialLoad(false);
     }
   };
 
@@ -472,6 +474,11 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     if (!currentWorkspaceId) return;
     
     setUpdatingEstimateFlag(taskId);
+    
+    // Optimistic update
+    setTasks(prev => prev.map(t => 
+      t.id === taskId ? { ...t, estimate_on_completion: enabled } : t
+    ));
     
     try {
       await api.post('/tasks/update', {
@@ -487,9 +494,14 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
           : "Автоматическая оценка отключена",
       });
 
-      fetchTaskStats();
+      // Silent refresh to sync with server
+      fetchTaskStats(true);
     } catch (error) {
       console.error('Error updating estimate_on_completion:', error);
+      // Rollback on error
+      setTasks(prev => prev.map(t => 
+        t.id === taskId ? { ...t, estimate_on_completion: !enabled } : t
+      ));
       toast({
         variant: "destructive",
         title: "Ошибка",
