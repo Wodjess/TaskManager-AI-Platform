@@ -1,190 +1,154 @@
 
-# План: Автоматическое обновление токенов
+
+# План: Улучшение обработки ошибок push-уведомлений
 
 ## Проблема
 
-Когда access token истекает (через 4 часа), API возвращает 401/403, но клиент:
-1. **НЕ пытается обновить токен** через `/auth/refresh`
-2. Сразу очищает токены и редиректит на `/auth`
-3. Пользователь вынужден логиниться заново
+Ошибка `status=None` означает, что `WebPushException` выбрасывается без объекта `response`. Это происходит при:
+- Сетевых ошибках (таймаут, connection refused, DNS resolution failure)
+- SSL ошибках
+- Других исключениях внутри `requests` библиотеки
 
-## Текущий flow (сломанный)
+## Текущий код
 
-```text
-Запрос → 401 Unauthorized → clearAuthTokens() → Редирект на /auth → Пользователь выкинут
+```python
+except WebPushException as e:
+    status_code = e.response.status_code if e.response else None
+    logger.warning(
+        f"Push notification failed for subscription {subscription.id}: "
+        f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
+    )
 ```
 
-## Ожидаемый flow (правильный)
-
-```text
-Запрос → 401 Unauthorized → /auth/refresh с refresh_token → Новые токены → Повтор запроса → Успех
-                              ↓
-                         Если refresh тоже 401 → clearAuthTokens() → Редирект на /auth
-```
+Проблема: не видно **причины** ошибки, только `status=None`.
 
 ---
 
 ## Изменения
 
-### Файл: `src/integrations/api/client.ts`
+### Файл: `backend/app/services/push_notifications.py`
 
-#### 1. Добавить функцию обновления токенов
+#### 1. Улучшить логирование WebPushException
 
-```typescript
-let isRefreshing = false;
-let refreshPromise: Promise<boolean> | null = null;
+Добавить вывод текста ошибки и response body:
 
-const tryRefreshToken = async (): Promise<boolean> => {
-  // Prevent multiple simultaneous refresh attempts
-  if (isRefreshing && refreshPromise) {
-    return refreshPromise;
-  }
-
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) {
-    return false;
-  }
-
-  isRefreshing = true;
-  refreshPromise = (async () => {
-    try {
-      const response = await fetch(`${API_URL}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-
-      if (!response.ok) {
-        return false;
-      }
-
-      const data = await response.json();
-      setAuthTokens(data.access_token, data.refresh_token);
-      return true;
-    } catch {
-      return false;
-    } finally {
-      isRefreshing = false;
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
-};
+```python
+except WebPushException as e:
+    status_code = e.response.status_code if e.response else None
+    response_text = ""
+    if e.response is not None:
+        try:
+            response_text = e.response.text[:200]
+        except Exception:
+            pass
+    
+    logger.warning(
+        f"Push notification failed for subscription {subscription.id}: "
+        f"status={status_code}, error={str(e)[:100]}, "
+        f"response={response_text}, endpoint={subscription.endpoint[:50]}..."
+    )
 ```
 
-#### 2. Обновить функцию `request` для автоматического обновления токенов
+#### 2. Добавить обработку общих исключений
 
-```typescript
-const request = async <T>(
-  method: string,
-  path: string,
-  body?: unknown,
-  options?: { headers?: HeadersInit },
-  isRetry = false
-): Promise<T> => {
-  const hasBody = body !== undefined && body !== null;
-  const response = await fetch(`${API_URL}${path}`, {
-    method,
-    headers: buildHeaders(options?.headers, hasBody),
-    body: hasBody ? JSON.stringify(body) : undefined,
-  });
+Ловить сетевые ошибки отдельно:
 
-  // Handle 401/403 - try to refresh token and retry
-  if ((response.status === 401 || response.status === 403) && !isRetry) {
-    const refreshed = await tryRefreshToken();
-    if (refreshed) {
-      // Retry the original request with new token
-      return request<T>(method, path, body, options, true);
-    }
-    // Refresh failed - clear tokens and redirect
-    clearAuthTokens();
-    window.location.href = '/auth';
-    throw new Error('Session expired');
-  }
-
-  // If retry also failed with 401/403, give up
-  if (response.status === 401 || response.status === 403) {
-    clearAuthTokens();
-    window.location.href = '/auth';
-    throw new Error('Session expired');
-  }
-
-  if (response.status === 204) {
-    return null as T;
-  }
-
-  return parseResponse<T>(response);
-};
+```python
+except WebPushException as e:
+    # ... обработка WebPushException
+except Exception as e:
+    logger.warning(
+        f"Push notification failed for subscription {subscription.id}: "
+        f"unexpected error={type(e).__name__}: {str(e)[:100]}, "
+        f"endpoint={subscription.endpoint[:50]}..."
+    )
+    # При неизвестных ошибках не удаляем подписку — может быть временная проблема сети
 ```
 
-#### 3. Добавить проверку истечения токена (опционально, для предотвращения лишних запросов)
+#### 3. Добавить timeout для webpush
 
-```typescript
-export const isTokenExpired = (): boolean => {
-  const payload = parseAccessToken();
-  if (!payload?.exp) return true;
-  
-  // Add 30 second buffer
-  return Date.now() >= (payload.exp * 1000) - 30000;
-};
+`pywebpush` поддерживает параметр `timeout`:
+
+```python
+webpush(
+    subscription_info=subscription_info,
+    data=payload,
+    vapid_private_key=private_key,
+    vapid_claims={"sub": email},
+    timeout=10,  # 10 секунд таймаут
+)
 ```
 
 ---
 
-## Дополнительные улучшения
+## Полный обновлённый блок try-except
 
-### Файл: `src/context/AuthContext.tsx`
-
-Добавить периодическую проверку и проактивное обновление токена:
-
-```typescript
-useEffect(() => {
-  const checkAndRefreshToken = async () => {
-    const payload = parseAccessToken();
-    if (!payload?.exp) return;
-    
-    // If token expires in less than 5 minutes, refresh proactively
-    const expiresIn = payload.exp * 1000 - Date.now();
-    if (expiresIn < 5 * 60 * 1000 && expiresIn > 0) {
-      try {
-        const refreshToken = getRefreshToken();
-        if (refreshToken) {
-          const response = await api.post<TokenPair>('/auth/refresh', { 
-            refresh_token: refreshToken 
-          });
-          setAuthTokens(response.access_token, response.refresh_token);
-          syncUserFromStorage();
+```python
+for subscription in subscriptions:
+    subscription_info = {
+        "endpoint": subscription.endpoint,
+        "keys": {
+            "p256dh": subscription.p256dh,
+            "auth": subscription.auth,
         }
-      } catch (error) {
-        console.error('Failed to refresh token:', error);
-      }
     }
-  };
 
-  // Check every minute
-  const interval = setInterval(checkAndRefreshToken, 60 * 1000);
-  return () => clearInterval(interval);
-}, [syncUserFromStorage]);
+    try:
+        webpush(
+            subscription_info=subscription_info,
+            data=payload,
+            vapid_private_key=private_key,
+            vapid_claims={"sub": email},
+            timeout=10,  # Prevent hanging on slow endpoints
+        )
+        sent_count += 1
+        logger.debug(f"Push notification sent to subscription {subscription.id}")
+    except WebPushException as e:
+        status_code = e.response.status_code if e.response else None
+        response_text = ""
+        if e.response is not None:
+            try:
+                response_text = e.response.text[:200]
+            except Exception:
+                pass
+        
+        logger.warning(
+            f"Push failed for {subscription.id}: status={status_code}, "
+            f"error={str(e)[:100]}, response={response_text}"
+        )
+        
+        # If subscription is expired or invalid, mark for deletion
+        if status_code in (404, 410):
+            failed_endpoints.append(subscription.endpoint)
+        # Also delete if we can't get a status but error mentions "unsubscribed" or "expired"
+        elif status_code is None and ("unsubscribed" in str(e).lower() or "expired" in str(e).lower()):
+            failed_endpoints.append(subscription.endpoint)
+            
+    except Exception as e:
+        # Network errors, SSL errors, timeouts, etc.
+        logger.warning(
+            f"Push failed for {subscription.id}: "
+            f"{type(e).__name__}: {str(e)[:150]}"
+        )
+        # Don't delete subscription on transient errors
 ```
 
 ---
 
 ## Сводка изменений
 
-| Файл | Изменение |
-|------|-----------|
-| `src/integrations/api/client.ts` | Добавить `tryRefreshToken()` для автоматического обновления токенов |
-| `src/integrations/api/client.ts` | Обновить `request()` для retry при 401/403 после refresh |
-| `src/integrations/api/client.ts` | Добавить `isTokenExpired()` для проверки срока токена |
-| `src/context/AuthContext.tsx` | Добавить проактивное обновление токена за 5 минут до истечения |
+| Строки | Изменение |
+|--------|-----------|
+| 112-129 | Полностью переписать блок try-except с улучшенным логированием |
+| 113 | Добавить `timeout=10` к вызову `webpush()` |
 
 ---
 
 ## Результат
 
 После изменений:
-- При истечении access token (каждые 4 часа) токен автоматически обновляется
-- Пользователь остаётся залогиненным до истечения refresh token (300 дней)
-- Редирект на `/auth` происходит только если refresh token тоже истёк
-- Проактивное обновление предотвращает прерывание работы пользователя
+- Логи будут содержать **полную информацию** об ошибке (текст ошибки, response body)
+- Сетевые ошибки будут логироваться с типом исключения
+- Подписки будут удаляться только при явных ошибках 404/410 или текстовых признаках expired/unsubscribed
+- Таймаут 10 секунд предотвратит зависание на медленных endpoint'ах
+
