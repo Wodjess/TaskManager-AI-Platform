@@ -4,12 +4,17 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
+import { Slider } from '@/components/ui/slider';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Calendar } from '@/components/ui/calendar';
 import { useToast } from '@/hooks/use-toast';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, AlertTriangle, RefreshCw, CalendarIcon } from 'lucide-react';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import { api } from '@/integrations/api/client';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
+import { format } from 'date-fns';
+import { ru } from 'date-fns/locale';
 
 /**
  * Detect hex-encoded or corrupted text from LLM hallucination.
@@ -133,7 +138,7 @@ const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
 
 interface TaskConfirmationCardProps {
   confirmation: TaskConfirmation;
-  onConfirm: () => void;
+  onConfirm: (priority: number, deadline: string | null) => void;
   onEdit: () => void;
   onRequestRedo: () => void;
   isLoading: boolean;
@@ -142,9 +147,19 @@ interface TaskConfirmationCardProps {
 const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, isLoading }: TaskConfirmationCardProps) => {
   const isCorrupted = isCorruptedText(confirmation.preview.title) || isCorruptedText(confirmation.preview.description);
   
+  const [editablePriority, setEditablePriority] = useState(confirmation.preview.priority);
+  const [editableDeadline, setEditableDeadline] = useState<Date | undefined>(
+    confirmation.preview.deadline ? new Date(confirmation.preview.deadline) : undefined
+  );
+  
+  const handleConfirm = () => {
+    const deadlineISO = editableDeadline ? editableDeadline.toISOString() : null;
+    onConfirm(editablePriority, deadlineISO);
+  };
+  
   return (
     <Card className={`border-2 my-4 ${isCorrupted ? 'border-destructive bg-destructive/5' : 'border-primary bg-primary/5'}`}>
-      <CardHeader className="pb-2">
+      <CardHeader className="pb-3">
         <div className="flex items-center gap-2">
           {isCorrupted ? (
             <>
@@ -164,61 +179,116 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
           </p>
         )}
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-4">
+        {/* Title */}
         <div>
-          <Label className="text-muted-foreground text-xs">Название</Label>
-          <p className={`font-medium ${isCorrupted ? 'text-destructive/80' : ''}`}>{confirmation.preview.title}</p>
+          <Label className="text-muted-foreground text-xs mb-1.5 block">Название</Label>
+          <div className={`p-3 rounded-md border bg-background ${isCorrupted ? 'border-destructive/30' : 'border-border'}`}>
+            <p className={`font-medium ${isCorrupted ? 'text-destructive/80' : ''}`}>{confirmation.preview.title}</p>
+          </div>
         </div>
-        <div className="flex gap-4">
+        
+        {/* Grid: Assignee, Position, Deadline */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <Label className="text-muted-foreground text-xs">Исполнитель</Label>
-            <p>{confirmation.preview.assigned_to_name}</p>
+            <Label className="text-muted-foreground text-xs mb-1.5 block">Исполнитель</Label>
+            <div className="p-3 rounded-md border bg-background border-border min-h-[42px] flex items-center">
+              <span>{confirmation.preview.assigned_to_name}</span>
+            </div>
           </div>
           <div>
-            <Label className="text-muted-foreground text-xs">Приоритет</Label>
-            <p>{confirmation.preview.priority}/10</p>
+            <Label className="text-muted-foreground text-xs mb-1.5 block">Должность</Label>
+            <div className="p-3 rounded-md border bg-background border-border min-h-[42px] flex items-center">
+              {confirmation.preview.assigned_to_job_title ? (
+                <Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </div>
           </div>
-          {confirmation.preview.assigned_to_job_title && (
-            <div>
-              <Label className="text-muted-foreground text-xs">Должность</Label>
-              <p className="mt-1"><Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge></p>
-            </div>
-          )}
-          {confirmation.preview.deadline && (
-            <div>
-              <Label className="text-muted-foreground text-xs">Дедлайн</Label>
-              <p>{new Date(confirmation.preview.deadline).toLocaleDateString('ru-RU')}</p>
-            </div>
-          )}
+          <div>
+            <Label className="text-muted-foreground text-xs mb-1.5 block">Дедлайн</Label>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  className="w-full justify-start text-left font-normal min-h-[42px]"
+                  disabled={confirmation.status !== 'pending'}
+                >
+                  <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
+                  {editableDeadline ? (
+                    format(editableDeadline, 'PPP', { locale: ru })
+                  ) : (
+                    <span className="text-muted-foreground">Не установлен</span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  selected={editableDeadline}
+                  onSelect={setEditableDeadline}
+                  initialFocus
+                  className="pointer-events-auto"
+                />
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
+        
+        {/* Priority Slider */}
         <div>
-          <Label className="text-muted-foreground text-xs">Описание</Label>
-          <div className={`mt-1 p-3 rounded-md max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10' : ''}`}>
+          <Label className="text-muted-foreground text-xs mb-1.5 block">Приоритет</Label>
+          <div className="p-3 rounded-md border bg-background border-border">
+            <div className="flex items-center gap-4">
+              <Slider
+                value={[editablePriority]}
+                onValueChange={(v) => setEditablePriority(v[0])}
+                min={1}
+                max={10}
+                step={1}
+                className="flex-1"
+                disabled={confirmation.status !== 'pending'}
+              />
+              <span className="w-12 text-right font-medium text-sm">{editablePriority}/10</span>
+            </div>
+            <div className="flex justify-between text-xs text-muted-foreground mt-1.5">
+              <span>Низкий</span>
+              <span>Средний</span>
+              <span>Высокий</span>
+            </div>
+          </div>
+        </div>
+        
+        {/* Description */}
+        <div>
+          <Label className="text-muted-foreground text-xs mb-1.5 block">Описание</Label>
+          <div className={`p-3 rounded-md border max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10 border-destructive/30' : 'bg-background border-border'}`}>
             <MarkdownRenderer content={confirmation.preview.description} />
           </div>
         </div>
       </CardContent>
-      <CardFooter className="gap-2 pt-2">
+      <CardFooter className="gap-2 pt-3 border-t justify-end">
         {isCorrupted ? (
           <>
             <Button onClick={onRequestRedo} variant="default">
               <RefreshCw className="h-4 w-4 mr-2" />
               Переделать
             </Button>
-            <Button variant="ghost" onClick={onConfirm} disabled className="text-muted-foreground">
+            <Button variant="ghost" onClick={handleConfirm} disabled className="text-muted-foreground">
               <Check className="h-4 w-4 mr-2" />
               Создать (недоступно)
             </Button>
           </>
         ) : (
           <>
-            <Button onClick={onConfirm} disabled={isLoading || confirmation.status !== 'pending'}>
-              {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
-              Создать задачу
-            </Button>
             <Button variant="outline" onClick={onEdit} disabled={isLoading || confirmation.status !== 'pending'}>
               <Pencil className="h-4 w-4 mr-2" />
               Изменить
+            </Button>
+            <Button onClick={handleConfirm} disabled={isLoading || confirmation.status !== 'pending'}>
+              {isLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
+              Создать задачу
             </Button>
           </>
         )}
@@ -243,13 +313,14 @@ const AdminCreationSpace = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages, currentToolCalls]);
 
-  const handleConfirmTask = async (confirmationId: string) => {
+  const handleConfirmTask = async (confirmationId: string, priority: number, deadline: string | null) => {
     setConfirmingTaskId(confirmationId);
     try {
-      const token = localStorage.getItem('access_token');
       await api.post('/edge/creation-space-confirm-task', {
         confirmation_id: confirmationId,
         workspace_id: currentWorkspaceId,
+        priority,
+        deadline,
       });
       toast({ title: 'Задача создана', description: 'Задача успешно добавлена' });
       setChatMessages(prev => prev.map(msg => {
@@ -491,7 +562,7 @@ const AdminCreationSpace = () => {
                           <TaskConfirmationCard
                             key={confirmation.confirmation_id}
                             confirmation={confirmation}
-                            onConfirm={() => handleConfirmTask(confirmation.confirmation_id)}
+                            onConfirm={(priority, deadline) => handleConfirmTask(confirmation.confirmation_id, priority, deadline)}
                             onEdit={() => handleEditTask(confirmation.confirmation_id)}
                             onRequestRedo={() => handleRequestRedo(confirmation)}
                             isLoading={confirmingTaskId === confirmation.confirmation_id}
