@@ -202,17 +202,39 @@ const CreateTaskDialog = ({
         const RAW_API_URL = import.meta.env.VITE_API_URL || 'https://dev.swifttask.ru/api/v1';
         const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, '');
         
-        const response = await fetch(`${API_URL}/tasks/create-with-attachments`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${getAccessToken()}`,
-          },
-          body: formData,
-        });
+        // Use AbortController for timeout handling (120 seconds for large files)
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 120000);
+        
+        try {
+          const response = await fetch(`${API_URL}/tasks/create-with-attachments`, {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${getAccessToken()}`,
+            },
+            body: formData,
+            signal: controller.signal,
+          });
+          
+          clearTimeout(timeoutId);
 
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => ({}));
-          throw new Error(errorData.detail || 'Failed to create task');
+          if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.detail || 'Ошибка сервера при создании задачи');
+          }
+        } catch (fetchError: any) {
+          clearTimeout(timeoutId);
+          
+          if (fetchError.name === 'AbortError') {
+            throw new Error('Превышено время ожидания (2 минуты). Попробуйте загрузить меньше файлов или файлы меньшего размера.');
+          }
+          
+          // More descriptive network errors
+          if (fetchError.message === 'Failed to fetch') {
+            throw new Error('Ошибка сети. Проверьте подключение к интернету и попробуйте снова.');
+          }
+          
+          throw fetchError;
         }
       } else {
         // No files, use regular endpoint
@@ -242,7 +264,7 @@ const CreateTaskDialog = ({
       console.error('Error creating task:', error);
       toast({
         variant: "destructive",
-        title: "Ошибка",
+        title: "Ошибка создания задачи",
         description: error?.message || "Не удалось создать задачу",
       });
     } finally {

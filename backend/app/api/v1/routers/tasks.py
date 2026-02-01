@@ -281,13 +281,23 @@ async def create_task_with_attachments(
     
     Files are uploaded to the 'Uploaded Files' Git repository.
     """
+    import logging
+    logger = logging.getLogger(__name__)
     from app.services.push_notifications import send_new_task_notification
+
+    # Log incoming request for debugging
+    file_names = [f.filename for f in files if f.filename]
+    logger.info(
+        f"create-with-attachments: workspace={workspace_uuid}, title={title}, "
+        f"files_count={len(file_names)}, files={file_names}"
+    )
 
     # Check workspace membership and admin role
     membership = await WorkspaceMember.fetch_member(
         db, current_user.id, workspace_uuid
     )
     if not membership:
+        logger.warning(f"create-with-attachments: user {current_user.id} not in workspace {workspace_uuid}")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     if membership.role not in ADMIN_ROLES:
         raise HTTPException(
@@ -302,7 +312,27 @@ async def create_task_with_attachments(
             detail=f"Maximum {MAX_FILES} files allowed",
         )
 
-    # Create task first
+    # Validate Git provider BEFORE creating task (if files are attached)
+    has_files = files and len(files) > 0 and files[0].filename
+    if has_files:
+        git_service = GitProviderService(db)
+        try:
+            provider_config = await git_service.get_provider_config(workspace_uuid)
+            logger.info(f"create-with-attachments: using Git provider '{provider_config.provider}'")
+        except HTTPException as e:
+            logger.error(f"create-with-attachments: Git provider not configured - {e.detail}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Для загрузки файлов необходимо настроить Git провайдер (GitLab или GitHub) в настройках workspace",
+            )
+        except Exception as e:
+            logger.error(f"create-with-attachments: Git provider error - {e}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Ошибка Git провайдера: {str(e)}",
+            )
+
+    # Create task
     deadline_dt = None
     if deadline:
         try:
@@ -310,6 +340,7 @@ async def create_task_with_attachments(
         except ValueError:
             pass
 
+    logger.info(f"create-with-attachments: creating task in DB")
     task = await tasks_service.create_task(
         db,
         workspace_id=workspace_uuid,
@@ -323,17 +354,21 @@ async def create_task_with_attachments(
             "estimate_on_completion": estimate_on_completion,
         },
     )
+    logger.info(f"create-with-attachments: task created with id={task.id}")
 
     # Process attachments if any
     attachments = []
-    if files and len(files) > 0 and files[0].filename:
+    if has_files:
+        # git_service was already created during validation
         git_service = GitProviderService(db)
         
         try:
+            logger.info(f"create-with-attachments: finding/creating uploads repository")
             # Find or create the uploads repository
             repo_info = await git_service.find_or_create_uploaded_files_repo(workspace_uuid)
             repo_name = repo_info.get("full_name") or repo_info.get("path_with_namespace")
             default_branch = repo_info.get("default_branch", "main")
+            logger.info(f"create-with-attachments: using repo={repo_name}, branch={default_branch}")
 
             # Read and encode files
             files_to_commit = []
@@ -364,9 +399,11 @@ async def create_task_with_attachments(
                     "uploaded_at": datetime.now(timezone.utc).isoformat(),
                     "repo": repo_name,
                 })
+                logger.info(f"create-with-attachments: prepared file {file.filename} ({len(content)} bytes)")
 
             # Commit files to repository
             if files_to_commit:
+                logger.info(f"create-with-attachments: committing {len(files_to_commit)} files to Git")
                 commit_result = await git_service.commit_files_to_repo(
                     workspace_id=workspace_uuid,
                     repo=repo_name,
@@ -379,13 +416,16 @@ async def create_task_with_attachments(
                 commit_sha = commit_result.get("sha", "")
                 for att in attachments:
                     att["commit_sha"] = commit_sha
+                logger.info(f"create-with-attachments: files committed, sha={commit_sha}")
 
         except HTTPException:
             raise
         except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"Failed to upload attachments: {e}")
-            # Continue without attachments
+            logger.error(f"create-with-attachments: failed to upload attachments - {e}", exc_info=True)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Не удалось загрузить файлы: {str(e)}",
+            )
 
     # Update task with attachments if any
     if attachments:
