@@ -192,13 +192,13 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="text-center">
             <Label className="text-muted-foreground text-xs mb-1.5 block">Исполнитель</Label>
-            <div className="p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center">
+            <div className="px-4 py-3 rounded-md border border-border h-[46px] flex items-center justify-center">
               <span>{confirmation.preview.assigned_to_name}</span>
             </div>
           </div>
           <div className="text-center">
             <Label className="text-muted-foreground text-xs mb-1.5 block">Должность</Label>
-            <div className="p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center">
+            <div className="px-4 py-3 rounded-md border border-border h-[46px] flex items-center justify-center">
               {confirmation.preview.assigned_to_job_title ? (
                 <Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge>
               ) : (
@@ -211,7 +211,7 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
             <Popover>
               <PopoverTrigger asChild>
                 <div 
-                  className={`p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors ${confirmation.status !== 'pending' ? 'opacity-50 pointer-events-none' : ''}`}
+                  className={`px-4 py-3 rounded-md border border-border h-[46px] flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors ${confirmation.status !== 'pending' ? 'opacity-50 pointer-events-none' : ''}`}
                 >
                   <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
                   {editableDeadline ? (
