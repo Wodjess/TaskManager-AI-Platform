@@ -21,6 +21,7 @@ class CreationSpaceChatRequest(BaseModel):
     chat_history: list[ChatHistoryItem] | None = None
     workspace_id: str | None = None
     memory: list[MemoryItem] | None = None
+    session_id: str | None = None  # For linking to uploaded files
 
 
 class TaskPreview(BaseModel):
@@ -53,3 +54,17 @@ class EmployeeInfo(BaseModel):
     job_title: str | None
     open_tasks_count: int
     recent_tasks: list[str]
+
+
+# === File Upload Schemas ===
+
+class UploadedFileInfo(BaseModel):
+    file_id: str
+    filename: str
+    size: int
+    content_preview: str  # First 500 characters
+
+
+class UploadFilesResponse(BaseModel):
+    files: list[UploadedFileInfo]
+    session_id: str
