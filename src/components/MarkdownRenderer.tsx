@@ -36,13 +36,13 @@ const MarkdownTable = ({ children }: { children: React.ReactNode }) => {
         size="sm"
         variant="secondary"
         className={cn(
-          "absolute right-2 top-2 h-7 px-2 gap-1.5 text-xs transition-opacity z-10",
+          "absolute right-2 top-2 h-7 w-7 p-0 transition-opacity z-10",
           isHovered ? "opacity-100" : "opacity-0"
         )}
         onClick={downloadAsExcel}
+        title="Скачать как Excel"
       >
         <Download className="h-3.5 w-3.5" />
-        Excel
       </Button>
       <table ref={tableRef} className="min-w-full border-collapse border border-border text-sm">
         {children}
