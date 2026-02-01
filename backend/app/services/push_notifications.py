@@ -115,18 +115,38 @@ async def send_push_notification(
                 data=payload,
                 vapid_private_key=private_key,
                 vapid_claims={"sub": email},
+                timeout=10,  # Prevent hanging on slow endpoints
             )
             sent_count += 1
             logger.debug(f"Push notification sent to subscription {subscription.id}")
         except WebPushException as e:
             status_code = e.response.status_code if e.response else None
+            response_text = ""
+            if e.response is not None:
+                try:
+                    response_text = e.response.text[:200]
+                except Exception:
+                    pass
+            
             logger.warning(
-                f"Push notification failed for subscription {subscription.id}: "
-                f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
+                f"Push failed for {subscription.id}: status={status_code}, "
+                f"error={str(e)[:100]}, response={response_text}"
             )
+            
             # If subscription is expired or invalid, mark for deletion
             if status_code in (404, 410):
                 failed_endpoints.append(subscription.endpoint)
+            # Also delete if we can't get a status but error mentions "unsubscribed" or "expired"
+            elif status_code is None and ("unsubscribed" in str(e).lower() or "expired" in str(e).lower()):
+                failed_endpoints.append(subscription.endpoint)
+                
+        except Exception as e:
+            # Network errors, SSL errors, timeouts, etc.
+            logger.warning(
+                f"Push failed for {subscription.id}: "
+                f"{type(e).__name__}: {str(e)[:150]}"
+            )
+            # Don't delete subscription on transient errors
 
     # Clean up expired subscriptions
     for endpoint in failed_endpoints:
