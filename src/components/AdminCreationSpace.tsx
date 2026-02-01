@@ -74,6 +74,7 @@ interface ChatMessage {
   content: string;
   toolCalls?: ToolCall[];
   taskConfirmations?: TaskConfirmation[];
+  attachedFiles?: UploadedFile[];
 }
 
 const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
@@ -362,9 +363,14 @@ const AdminCreationSpace = () => {
   const handleChatSend = async () => {
     if (!chatInput.trim() || chatLoading) return;
 
-    const userMessage: ChatMessage = { role: 'user', content: chatInput };
+    const userMessage: ChatMessage = { 
+      role: 'user', 
+      content: chatInput,
+      attachedFiles: uploadedFiles.length > 0 ? [...uploadedFiles] : undefined,
+    };
     setChatMessages(prev => [...prev, userMessage]);
     setChatInput('');
+    setUploadedFiles([]);
     setChatLoading(true);
     setCurrentToolCalls([]);
     setAssistantStarted(false);
@@ -579,8 +585,20 @@ const AdminCreationSpace = () => {
                   <div key={idx}>
                     {/* User message */}
                     {msg.role === 'user' && (
-                      <div className="p-4 rounded-lg bg-primary text-primary-foreground ml-12">
-                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                      <div className="ml-12">
+                        {msg.attachedFiles && msg.attachedFiles.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 mb-2">
+                            {msg.attachedFiles.map(file => (
+                              <Badge key={file.file_id} variant="outline" className="text-xs py-0.5 px-2 bg-background">
+                                <FileText className="h-3 w-3 mr-1" />
+                                {file.filename}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                        <div className="p-4 rounded-lg bg-primary text-primary-foreground">
+                          <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                        </div>
                       </div>
                     )}
                     
