@@ -1,73 +1,149 @@
 
-# План: Исправление отсутствия оценки задачи из-за отсутствия gitlab_username
+# План: Редизайн окна "Создать задачу" в Creation Space
 
-## Диагноз проблемы
+## Текущие проблемы
+- Разная высота элементов, непоследовательные стили
+- Нелогичное расположение кнопок
+- Элементы выходят за границы
+- Нет возможности быстро изменить приоритет и дедлайн из интерфейса
 
-Оценка задачи (`estimate_on_completion`) не срабатывает, потому что у работника **не настроен `gitlab_username`** в профиле.
+## Новый дизайн
 
-**Важно понимать:**
-- `username` — логин пользователя в системе (например `@Administrator`)
-- `gitlab_username` — отдельное поле для Git (GitLab/GitHub) имени пользователя
+### Структура карточки подтверждения задачи
 
-Код проверяет `profile.gitlab_username`, а не `profile.username`.
-
----
-
-## Решение: Фоллбэк на username если gitlab_username не задан
-
-### Изменение 1: Добавить фоллбэк в функции оценки
-
-**Файл:** `backend/app/api/v1/routers/edge_estimate_task_completion.py`
-
-```python
-# Строки 603-606, было:
-if not profile or not profile.gitlab_username:
-    return None, "Assignee has no git username configured"
-
-git_username = profile.gitlab_username.lstrip("@")
-
-# Станет:
-if not profile:
-    return None, "Assignee profile not found"
-
-# Fallback to username if gitlab_username is not set
-raw_git_username = profile.gitlab_username or profile.username
-if not raw_git_username:
-    return None, "Assignee has no git username configured (neither gitlab_username nor username)"
-
-git_username = raw_git_username.lstrip("@")
+```text
+┌─────────────────────────────────────────────────────────────────────┐
+│  ✓ Создать задачу?                                                  │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Название                                                           │
+│  ┌─────────────────────────────────────────────────────────────┐   │
+│  │ Реализовать авторизацию через OAuth                         │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+│  ┌────────────────┐ ┌────────────────┐ ┌────────────────────────┐  │
+│  │ Исполнитель    │ │ Должность      │ │ Дедлайн                │  │
+│  │ Иван Иванов    │ │ [Frontend Dev] │ │ [📅 Выбрать дату...  ]│  │
+│  └────────────────┘ └────────────────┘ └────────────────────────┘  │
+│                                                                     │
+│  Приоритет                                                          │
+│  ◀────────────────────●────────────────────▶  [5/10]               │
+│  Низкий           Средний            Высокий                       │
+│                                                                     │
+│  Описание                                                           │
+│  ┌─────────────────────────────────────────────────────────────┐   │
+│  │ ## Цель                                                     │   │
+│  │ Реализовать OAuth авторизацию...                           │   │
+│  │ ...                                                        │   │
+│  └─────────────────────────────────────────────────────────────┘   │
+│                                                                     │
+├─────────────────────────────────────────────────────────────────────┤
+│                                    [Изменить]  [✓ Создать задачу]  │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
-### Изменение 2: Добавить логирование причины неудачи
+## Ключевые изменения
 
-**Файл:** `backend/app/services/tasks.py`
+### Frontend (AdminCreationSpace.tsx)
 
-Добавить логирование когда `estimated_hours` равен `None`:
+1. **Редизайн TaskConfirmationCard**:
+   - Добавить локальные state для `editablePriority` и `editableDeadline`
+   - Заменить статичный текст приоритета на интерактивный Slider
+   - Заменить статичный текст дедлайна на DatePicker (Popover + Calendar)
+   - Выровнять все элементы в единую сетку
+   - Переместить дедлайн справа от должности
+   - Показывать пустое поле если дедлайн не установлен
+   - Унифицировать стили всех полей
 
-```python
-# После строки 258, добавить:
-else:
-    logger.warning(
-        f"Task {task.id} estimation returned None: {reasoning}"
-    )
+2. **Изменение handleConfirmTask**:
+   - Передавать `priority` и `deadline` из локального state карточки
+   - Обновить API вызов с новыми параметрами
+
+### Backend
+
+3. **Обновить ConfirmTaskRequest** (edge_creation_space.py):
+   - Добавить опциональные поля `priority: int | None` и `deadline: str | None`
+
+4. **Обновить confirm_task_creation** (edge_creation_space.py):
+   - Использовать переданные `priority`/`deadline` если указаны
+   - Fallback к значениям из preview если не переданы
+
+## Технические детали
+
+### Новые импорты в AdminCreationSpace.tsx
+```typescript
+import { Slider } from '@/components/ui/slider';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Calendar } from '@/components/ui/calendar';
+import { CalendarIcon } from 'lucide-react';
+import { format } from 'date-fns';
+import { ru } from 'date-fns/locale';
 ```
 
-### Изменение 3: (Опционально) Показать предупреждение в UI
+### Обновлённый TaskConfirmationCardProps
+```typescript
+interface TaskConfirmationCardProps {
+  confirmation: TaskConfirmation;
+  onConfirm: (priority: number, deadline: string | null) => void;  // Изменено
+  onEdit: () => void;
+  onRequestRedo: () => void;
+  isLoading: boolean;
+}
+```
 
-**Файл:** `src/components/AdminKPIContent.tsx`
+### Структура Slider для приоритета
+```typescript
+<Slider
+  value={[editablePriority]}
+  onValueChange={(v) => setEditablePriority(v[0])}
+  min={1}
+  max={10}
+  step={1}
+  className="flex-1"
+/>
+<span className="w-12 text-right font-medium">{editablePriority}/10</span>
+```
 
-Добавить индикатор если задача завершена с `estimate_on_completion=true`, но `estimated_hours` пустой.
+### Структура DatePicker для дедлайна
+```typescript
+<Popover>
+  <PopoverTrigger asChild>
+    <Button variant="outline" className="w-full justify-start">
+      <CalendarIcon className="mr-2 h-4 w-4" />
+      {editableDeadline ? format(editableDeadline, 'PPP', { locale: ru }) : 'Не установлен'}
+    </Button>
+  </PopoverTrigger>
+  <PopoverContent className="w-auto p-0">
+    <Calendar
+      mode="single"
+      selected={editableDeadline}
+      onSelect={setEditableDeadline}
+      className="pointer-events-auto"
+    />
+  </PopoverContent>
+</Popover>
+```
 
----
+### Изменения в Backend Schema
+```python
+class ConfirmTaskRequest(BaseModel):
+    confirmation_id: str
+    workspace_id: str | None = None
+    priority: int | None = None      # Новое
+    deadline: str | None = None       # Новое
+```
 
-## Альтернативный вариант
+### Изменения в Backend Endpoint
+```python
+# Использовать переданные значения или fallback к preview
+final_priority = payload.priority if payload.priority is not None else preview.get("priority", 5)
+final_deadline = payload.deadline if payload.deadline else preview.get("deadline")
+```
 
-Вместо фоллбэка можно автоматически копировать `username` в `gitlab_username` при создании профиля или при включении `estimate_on_completion` флага.
+## Порядок реализации
 
----
-
-## Рекомендуемый порядок изменений
-
-1. **Добавить фоллбэк на username** — немедленно исправит проблему
-2. **Добавить логирование reasoning** — для диагностики будущих проблем
-3. **(Опционально)** UI-индикатор — визуально покажет проблемы с оценкой
+1. Backend: Обновить `ConfirmTaskRequest` schema
+2. Backend: Обновить `confirm_task_creation` endpoint  
+3. Frontend: Обновить интерфейс `TaskConfirmationCard` с редактируемыми полями
+4. Frontend: Обновить `handleConfirmTask` для передачи параметров
+5. Frontend: Выровнять стили и исправить layout
