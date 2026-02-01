@@ -10,6 +10,7 @@ import SuperAdminPanel from '@/components/SuperAdminPanel';
 import UserLayout from '@/components/UserLayout';
 import UserDashboard from '@/components/UserDashboard';
 import { LogOut, Shield } from 'lucide-react';
+import LoadingScreen from '@/components/LoadingScreen';
 
 const adminPathToTab: Record<string, string> = {
   '/': 'tasks',
@@ -103,14 +104,7 @@ const Index = () => {
   }
 
   if (authLoading || roleLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Загрузка...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   // Super Admin view
