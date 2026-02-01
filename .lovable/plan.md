@@ -1,189 +1,169 @@
 
+# План: Исправление загрузки файлов при создании задачи
 
-# План: Прикрепление файлов при создании задачи
+## Проблема
 
-## Обзор
+При создании задачи с прикреплёнными файлами через `/tasks/create-with-attachments` возникает ошибка "Failed to fetch". Сервер логирует успешный OPTIONS запрос, но POST запрос не появляется в логах.
 
-Добавление возможности админам прикреплять файлы к задачам при создании. Файлы будут загружаться в репозиторий "Uploaded Files" (аналогично существующей системе загрузки при сдаче задач), а исполнители смогут скачивать их из карточки задачи.
+## Анализ
 
-## Архитектурное решение
+После изучения кода установлено:
+
+1. **Логика выбора Git провайдера корректна** - метод `_resolve_provider` первым проверяет GITLAB_TOKEN, затем GITHUB_TOKEN
+2. **Странный лог `/auth/github/redirect`** - это НЕ из нашего кода (поиск по проекту не нашёл такого маршрута)
+3. **Ошибка "Failed to fetch"** указывает на сетевую проблему или таймаут
+
+## Вероятные причины
 
 ```text
-┌─────────────────────────────────────────────────────────────────┐
-│                    CreateTaskDialog                             │
-│  ┌──────────────────┐    ┌──────────────────────────────────┐   │
-│  │ Шаг 1: Название  │───▶│ Шаг 2: Параметры + Файлы         │   │
-│  │ + Описание       │    │  - Приоритет                     │   │
-│  └──────────────────┘    │  - Дедлайн                       │   │
-│                          │  - Исполнитель                   │   │
-│                          │  - 📎 Прикрепить файлы (drag&drop)│   │
-│                          └──────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│              Backend: /tasks/create-with-attachments            │
-│  1. Создать задачу в БД                                         │
-│  2. Загрузить файлы в Git репозиторий (Uploaded Files)          │
-│  3. Сохранить metadata файлов в task.attachments (JSONB)        │
-└─────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                TaskCard: Отображение вложений                   │
-│  📎 Прикрепленные файлы:                                        │
-│  ├── 📄 document.pdf       [⬇ Скачать]                          │
-│  ├── 📊 data.xlsx          [⬇ Скачать]                          │
-│  └── 📝 notes.docx         [⬇ Скачать]                          │
-└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│         Клиент отправляет POST запрос                       │
+└─────────────────────────────────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  OPTIONS запрос проходит (200 OK) - логируется              │
+└─────────────────────────────────────────────────────────────┘
+                           │
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│  POST запрос... НЕ логируется - где-то обрывается          │
+│                                                             │
+│  Возможные причины:                                         │
+│  1. Таймаут на стороне reverse proxy (nginx)               │
+│  2. Большой размер файла превышает лимит                   │
+│  3. Ошибка в middleware до FastAPI                         │
+│  4. Ошибка при валидации multipart/form-data               │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-## Этапы реализации
+## Этапы исправления
 
-### Этап 1: База данных — новое поле attachments
+### Этап 1: Добавить логирование в endpoint
 
-Добавить JSONB поле `attachments` в таблицу `tasks` для хранения метаданных прикрепленных файлов.
+Добавить детальное логирование в начале endpoint для отслеживания входящих запросов.
 
-**Структура данных:**
-```json
-[
-  {
-    "filename": "document.pdf",
-    "path": "task-attachments/{task_id}/{filename}",
-    "size": 102400,
-    "uploaded_at": "2026-02-01T10:00:00Z",
-    "commit_sha": "abc123...",
-    "repo": "owner/uploaded-files"
+**Файл:** `backend/app/api/v1/routers/tasks.py`
+
+**Изменения:**
+- Добавить логирование сразу после входа в функцию
+- Логировать информацию о файлах (количество, размеры, имена)
+- Логировать workspace_uuid для отладки
+
+---
+
+### Этап 2: Улучшить обработку ошибок Git провайдера
+
+Добавить явную проверку и информативные сообщения об ошибках при отсутствии Git провайдера.
+
+**Файл:** `backend/app/api/v1/routers/tasks.py`
+
+**Изменения:**
+- Проверять наличие Git провайдера ДО попытки загрузки файлов
+- Возвращать понятное сообщение об ошибке, если провайдер не настроен
+- Не глотать HTTPException при загрузке файлов
+
+---
+
+### Этап 3: Добавить таймаут и retry на фронтенде
+
+Добавить обработку таймаутов и более информативные сообщения об ошибках.
+
+**Файл:** `src/components/CreateTaskDialog.tsx`
+
+**Изменения:**
+- Использовать AbortController для управления таймаутом (60 секунд)
+- Показывать более детальные сообщения об ошибках
+- Добавить информацию о прогрессе загрузки
+
+---
+
+### Этап 4: Проверка конфигурации сервера
+
+Проверить и при необходимости увеличить лимиты на сервере.
+
+**Файлы:**
+- nginx.conf или docker-compose.yml (если есть)
+- uvicorn параметры запуска
+
+**Проверить:**
+- `client_max_body_size` в nginx (должен быть минимум 100MB)
+- Таймауты proxy_read_timeout, proxy_send_timeout
+
+---
+
+## Техническое решение
+
+### Backend: Улучшенная обработка ошибок
+
+```python
+@router.post("/create-with-attachments", response_model=TaskResponse)
+async def create_task_with_attachments(
+    # ... параметры ...
+) -> TaskResponse:
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    # Логируем входящий запрос
+    logger.info(f"create-with-attachments: workspace={workspace_uuid}, title={title}, files_count={len(files)}")
+    
+    # ... проверка membership ...
+    
+    # Проверяем наличие Git провайдера ДО создания задачи
+    if files and len(files) > 0 and files[0].filename:
+        git_service = GitProviderService(db)
+        try:
+            provider = await git_service.get_provider_config(workspace_uuid)
+            logger.info(f"Using git provider: {provider.provider}")
+        except HTTPException as e:
+            logger.error(f"Git provider not configured: {e.detail}")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Для загрузки файлов необходимо настроить Git провайдер (GitLab или GitHub) в настройках workspace"
+            )
+    
+    # ... остальная логика ...
+```
+
+### Frontend: Добавление таймаута
+
+```typescript
+const handleCreate = async () => {
+  // ... валидация ...
+  
+  if (files.length > 0) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 60000); // 60 сек
+    
+    try {
+      const response = await fetch(`${API_URL}/tasks/create-with-attachments`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${getAccessToken()}` },
+        body: formData,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || 'Ошибка сервера');
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') {
+        throw new Error('Превышено время ожидания. Попробуйте загрузить меньше файлов.');
+      }
+      throw error;
+    }
   }
-]
+};
 ```
-
-**Файлы:**
-- `backend/app/db/models/task.py` — добавить `attachments: Mapped[list | None]`
 
 ---
 
-### Этап 2: Backend — новый endpoint для загрузки файлов
+## Результат
 
-Создать endpoint для загрузки файлов при создании задачи.
-
-**Новый endpoint:**
-```
-POST /tasks/create-with-attachments
-Content-Type: multipart/form-data
-
-Fields:
-- workspace_uuid: string
-- title: string
-- description: string (optional)
-- priority: int
-- deadline: datetime (optional)
-- assigned_to: string (optional)
-- files: File[] (multiple files)
-```
-
-**Логика:**
-1. Валидация файлов (max 10 файлов, max 50MB каждый)
-2. Создание задачи в БД
-3. Поиск/создание репозитория "Uploaded Files" (используем существующий `find_or_create_uploaded_files_repo`)
-4. Коммит файлов в репозиторий (используем существующий `commit_files_to_repo`)
-5. Сохранение metadata в `task.attachments`
-
-**Файлы:**
-- `backend/app/api/v1/routers/tasks.py` — новый endpoint `create_with_attachments`
-- `backend/app/schemas/task.py` — обновить схемы
-
----
-
-### Этап 3: Backend — endpoint для скачивания файлов
-
-Создать endpoint для скачивания прикрепленных файлов.
-
-**Новый endpoint:**
-```
-POST /tasks/download-attachment
-{
-  "workspace_uuid": string,
-  "task_id": string,
-  "filename": string
-}
-```
-
-**Логика:**
-1. Проверить доступ пользователя к задаче
-2. Найти файл в `task.attachments`
-3. Получить содержимое из Git репозитория (используем `get_file_content_raw`)
-4. Вернуть файл как StreamingResponse
-
-**Файлы:**
-- `backend/app/api/v1/routers/tasks.py` — endpoint `download_attachment`
-
----
-
-### Этап 4: Frontend — UI загрузки в CreateTaskDialog
-
-Добавить drag-and-drop зону для загрузки файлов на втором шаге диалога создания задачи.
-
-**Компоненты:**
-- Drag-and-drop зона (переиспользуем стиль из TaskSubmissionWizard)
-- Список выбранных файлов с возможностью удаления
-- Индикатор загрузки
-
-**Файлы:**
-- `src/components/CreateTaskDialog.tsx` — добавить UI загрузки файлов
-
----
-
-### Этап 5: Frontend — отображение вложений в TaskCard
-
-Добавить секцию "Прикрепленные файлы" в карточку задачи.
-
-**UI:**
-- Иконка 📎 с названием файла
-- Кнопка скачивания для каждого файла
-- Показывать размер файла
-
-**Файлы:**
-- `src/components/TaskCard.tsx` — добавить секцию вложений
-- Добавить функцию скачивания файла через API
-
----
-
-### Этап 6: Обновление схем и API клиента
-
-Обновить типы и схемы для поддержки attachments.
-
-**Файлы:**
-- `backend/app/schemas/task.py` — добавить `attachments` в `TaskResponse`, `TaskUpdatePatch`
-- `src/integrations/api/client.ts` — добавить методы для работы с вложениями
-
----
-
-## Технические детали
-
-### Безопасность
-- Проверка workspace membership для всех операций
-- Валидация размера файлов (max 50MB)
-- Валидация количества файлов (max 10)
-
-### Ограничения
-- Максимум 10 файлов на задачу
-- Максимум 50MB на файл
-- Поддерживаемые форматы: любые (PDF, DOCX, XLSX, изображения, архивы и т.д.)
-
-### Переиспользуемый код
-- `GitProviderService.find_or_create_uploaded_files_repo()` — поиск/создание репозитория
-- `GitProviderService.commit_files_to_repo()` — коммит файлов
-- `GitProviderService.get_file_content_raw()` — получение содержимого файла
-- UI drag-and-drop из `TaskSubmissionWizard.tsx`
-
-### Путь хранения файлов в репозитории
-```
-uploaded-files/
-└── task-attachments/
-    └── {task_id}/
-        ├── document.pdf
-        ├── data.xlsx
-        └── notes.docx
-```
-
+После внедрения:
+- Ошибки Git провайдера будут явно сообщаться пользователю
+- Логи сервера покажут точное место ошибки
+- Пользователь увидит понятное сообщение вместо "Failed to fetch"
+- Таймауты будут корректно обрабатываться
