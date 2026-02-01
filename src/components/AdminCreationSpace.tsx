@@ -9,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { useToast } from '@/hooks/use-toast';
 import { useWorkspace } from '@/hooks/useWorkspace';
-import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, AlertTriangle, RefreshCw, CalendarIcon } from 'lucide-react';
+import { Sparkles, Send, Loader2, Trash2, CheckCircle2, XCircle, Search, ChevronDown, ChevronUp, Check, Pencil, AlertTriangle, RefreshCw, CalendarIcon, Paperclip, FileText, X } from 'lucide-react';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
 import { api } from '@/integrations/api/client';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
@@ -89,6 +89,9 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
       search_old_tasks: 'Поиск задач',
       web_search: 'Поиск в интернете',
       save_to_memory: 'Сохранение в память',
+      view_user_files: 'Просмотр загруженных файлов',
+      list_repos: 'Список репозиториев',
+      get_employee_commits: 'Коммиты сотрудника',
     };
     return labels[name] || name;
   };
@@ -290,6 +293,13 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
   );
 };
 
+interface UploadedFile {
+  file_id: string;
+  filename: string;
+  size: number;
+  content_preview: string;
+}
+
 const AdminCreationSpace = () => {
   const { toast } = useToast();
   const { currentWorkspaceId } = useWorkspace();
@@ -300,7 +310,11 @@ const AdminCreationSpace = () => {
   const [memory, setMemory] = useState<MemoryItem[]>([]);
   const [confirmingTaskId, setConfirmingTaskId] = useState<string | null>(null);
   const [assistantStarted, setAssistantStarted] = useState(false);
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -362,12 +376,13 @@ const AdminCreationSpace = () => {
       const response = await fetch(`${baseUrl}/edge/creation-space-chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({
-        question: chatInput,
-        chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
-        workspace_id: currentWorkspaceId,
-        memory: memory,
-      }),
+        body: JSON.stringify({
+          question: chatInput,
+          chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
+          workspace_id: currentWorkspaceId,
+          memory: memory,
+          session_id: sessionId,
+        }),
       });
 
       if (!response.ok) throw new Error('Failed to send message');
@@ -467,7 +482,54 @@ const AdminCreationSpace = () => {
     setChatMessages([]);
     setCurrentToolCalls([]);
     setMemory([]);
+    setUploadedFiles([]);
+    setSessionId(null);
     toast({ title: 'История очищена', description: 'Чат начат заново' });
+  };
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    
+    setUploading(true);
+    try {
+      const token = localStorage.getItem('access_token');
+      const baseUrl = import.meta.env.VITE_API_URL || '';
+      
+      const formData = new FormData();
+      Array.from(files).forEach(f => formData.append('files', f));
+      if (sessionId) formData.append('session_id', sessionId);
+      
+      const response = await fetch(`${baseUrl}/edge/creation-space-upload-files`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` },
+        body: formData,
+      });
+      
+      if (!response.ok) {
+        throw new Error('Upload failed');
+      }
+      
+      const data = await response.json();
+      
+      setUploadedFiles(prev => [...prev, ...data.files]);
+      if (!sessionId) setSessionId(data.session_id);
+      
+      toast({ 
+        title: 'Файлы загружены', 
+        description: `${files.length} файл(ов) добавлено` 
+      });
+    } catch (error) {
+      console.error('Upload error:', error);
+      toast({ variant: 'destructive', title: 'Ошибка загрузки', description: 'Не удалось загрузить файлы' });
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const removeFile = (fileId: string) => {
+    setUploadedFiles(prev => prev.filter(f => f.file_id !== fileId));
   };
 
   return (
@@ -577,12 +639,50 @@ const AdminCreationSpace = () => {
             </div>
           )}
         </div>
+        
+        {/* Uploaded files display */}
+        {uploadedFiles.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-3">
+            {uploadedFiles.map(file => (
+              <Badge key={file.file_id} variant="secondary" className="flex items-center gap-1.5 py-1 px-2">
+                <FileText className="h-3 w-3" />
+                <span className="max-w-[150px] truncate">{file.filename}</span>
+                <button 
+                  onClick={() => removeFile(file.file_id)}
+                  className="hover:text-destructive transition-colors ml-1"
+                  disabled={chatLoading}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </Badge>
+            ))}
+          </div>
+        )}
+        
+        {/* Input area with file upload */}
         <div className="flex gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.docx,.xlsx,.xls,.txt,.md,.csv,.json"
+            className="hidden"
+            onChange={handleFileSelect}
+          />
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading || chatLoading}
+            title="Прикрепить файлы (PDF, Word, Excel, текст)"
+          >
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+          </Button>
           <Input
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !chatLoading) { e.preventDefault(); handleChatSend(); } }}
-            placeholder="Опишите задачу..."
+            placeholder={uploadedFiles.length > 0 ? "Спросите что-нибудь о загруженных файлах..." : "Опишите задачу..."}
             className="flex-1"
           />
           <Button onClick={handleChatSend} disabled={chatLoading || !chatInput.trim()}>

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import io
 import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, AsyncGenerator
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,6 +27,8 @@ from app.schemas.edge_creation_space import (
     CreationSpaceChatRequest,
     MemoryItem,
     TaskPreview,
+    UploadedFileInfo,
+    UploadFilesResponse,
 )
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService
@@ -37,9 +40,17 @@ router = APIRouter(prefix="/edge", tags=["edge-creation-space"])
 ACTION_KEY = "creation_space"
 MAX_TOKENS = 10096
 MAX_TOOL_ITERATIONS = 50
+MAX_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+MAX_FILES_PER_UPLOAD = 10
+SESSION_TTL_HOURS = 2
+MAX_FILE_CONTENT_CHARS = 8000
 
 # In-memory storage for pending task confirmations (in production use Redis)
 _pending_confirmations: dict[str, dict[str, Any]] = {}
+
+# In-memory storage for uploaded files per session
+# Structure: {session_id: {file_id: {filename, content, size, uploaded_at}}}
+_uploaded_files: dict[str, dict[str, dict[str, Any]]] = {}
 
 # === TOOLS ===
 
@@ -282,6 +293,24 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     },
 }
 
+VIEW_USER_FILES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "view_user_files",
+        "description": "Просмотреть файлы, которые пользователь загрузил в чат. Можно получить список файлов или содержимое конкретного файла. Используй для анализа прикреплённых документов.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_id": {
+                    "type": "string",
+                    "description": "ID файла для просмотра содержимого. Если не указан, вернёт список всех загруженных файлов.",
+                },
+            },
+            "required": [],
+        },
+    },
+}
+
 ALL_TOOLS = [
     LIST_EMPLOYEES_TOOL,
     GET_EMPLOYEE_TASKS_TOOL,
@@ -295,6 +324,7 @@ ALL_TOOLS = [
     SEARCH_OLD_TASKS_TOOL,
     WEB_SEARCH_TOOL,
     SAVE_TO_MEMORY_TOOL,
+    VIEW_USER_FILES_TOOL,
 ]
 
 
@@ -335,7 +365,7 @@ def _is_corrupted_text(text: str) -> bool:
     return False
 
 
-def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
+def _build_system_prompt(memory: list[MemoryItem] | None, session_id: str | None = None) -> str:
     memory_section = ""
     if memory:
         memory_section = "\n\n=== ТВОИ ЗАМЕТКИ ИЗ АНАЛИЗА ===\n"
@@ -345,6 +375,16 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
                 memory_section += f"  Файлы: {', '.join(item.related_files)}\n"
             if item.related_employees:
                 memory_section += f"  Сотрудники: {', '.join(item.related_employees)}\n"
+
+    # Check for uploaded files
+    files_section = ""
+    if session_id and session_id in _uploaded_files:
+        files = _uploaded_files[session_id]
+        if files:
+            files_section = "\n\n=== ЗАГРУЖЕННЫЕ ПОЛЬЗОВАТЕЛЕМ ФАЙЛЫ ===\n"
+            files_section += "Пользователь прикрепил файлы к чату. Используй view_user_files чтобы просмотреть их содержимое.\n"
+            for fid, info in files.items():
+                files_section += f"• [{fid}] {info['filename']} ({info['size'] // 1024}KB)\n"
 
     return f"""Ты - ассистент для руководителей и администраторов.
 Твоя задача - помочь сформулировать и распределить задачи между сотрудниками.
@@ -366,6 +406,7 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
 - После получения больших результатов используй save_to_memory
 - При ошибке rate limit от GitHub/GitLab - сообщи пользователю и предложи подождать 1-2 минуты
 - Чтобы быстро разобраться в архитектуре, можно использовать семантический поиск. Это самый простой вариант
+- Если пользователь загрузил файлы, ОБЯЗАТЕЛЬНО используй view_user_files для их анализа
 
 ДОСТУПНЫЕ ИНСТРУМЕНТЫ:
 - list_employees: Список сотрудников с загрузкой и git_username (ВЫЗОВИ ПЕРВЫМ!)
@@ -380,6 +421,7 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
 - web_search: Поиск в интернете (grounding)
 - search_old_tasks: Поиск по завершённым задачам (user_id опционален, но должен быть UUID)
 - save_to_memory: Сохранить важную информацию для анализа
+- view_user_files: Просмотреть загруженные пользователем файлы (PDF, Word, Excel, текст)
 
 СТИЛЬ И ДЕТАЛИЗАЦИЯ ЗАДАЧ:
 - Пиши ПОДРОБНЫЕ и КОНКРЕТНЫЕ задачи с чёткими шагами выполнения
@@ -396,7 +438,7 @@ def _build_system_prompt(memory: list[MemoryItem] | None) -> str:
   * Примеры кода или ссылки на аналогичные решения в проекте
 - Посмотри на существующие задачи через search_old_tasks или get_employee_tasks для понимания стиля
 - Задача должна быть достаточно детальной, чтобы разработчик мог сразу приступить к работе без дополнительных вопросов
-{memory_section}"""
+{memory_section}{files_section}"""
 
 
 async def _get_user_and_payload(
@@ -1071,12 +1113,49 @@ def _execute_save_to_memory(args: dict) -> tuple[str, dict]:
     )
 
 
+def _execute_view_user_files(session_id: str | None, file_id: str | None = None) -> str:
+    """View uploaded files or get specific file content."""
+    if not session_id or session_id not in _uploaded_files:
+        return "Пользователь не загружал файлы в этот чат."
+    
+    session_files = _uploaded_files[session_id]
+    
+    if not session_files:
+        return "Пользователь не загружал файлы в этот чат."
+    
+    if file_id:
+        file_info = session_files.get(file_id)
+        if not file_info:
+            return f"Файл с ID {file_id} не найден."
+        
+        content = file_info["content"]
+        # Limit to MAX_FILE_CONTENT_CHARS characters
+        if len(content) > MAX_FILE_CONTENT_CHARS:
+            content = content[:MAX_FILE_CONTENT_CHARS] + "\n... [содержимое обрезано]"
+        
+        return f"""📄 Файл: {file_info['filename']}
+Размер: {file_info['size'] // 1024}KB
+
+Содержимое:
+{content}"""
+    
+    # Return list of all files
+    result = "📎 Загруженные пользователем файлы:\n\n"
+    for fid, info in session_files.items():
+        preview = info["content"][:200] + "..." if len(info["content"]) > 200 else info["content"]
+        result += f"• [{fid}] {info['filename']} ({info['size'] // 1024}KB)\n"
+        result += f"  Превью: {preview}\n\n"
+    
+    return result
+
+
 async def _execute_tool(
     db: AsyncSession,
     workspace_id: str,
     client: AIClient,
     tool_name: str,
     tool_args: dict,
+    session_id: str | None = None,
 ) -> tuple[str, dict | None]:
     """Execute a tool and return result + optional event."""
     if tool_name == "list_employees":
@@ -1159,6 +1238,13 @@ async def _execute_tool(
     if tool_name == "save_to_memory":
         return _execute_save_to_memory(tool_args)
 
+    if tool_name == "view_user_files":
+        result = _execute_view_user_files(
+            session_id,
+            tool_args.get("file_id"),
+        )
+        return result, None
+
     return f"Unknown tool: {tool_name}", None
 
 
@@ -1168,6 +1254,7 @@ async def _stream_with_tools(
     client: AIClient,
     initial_messages: list[dict],
     memory: list[MemoryItem] | None,
+    session_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Stream chat with tool calling support."""
     model_name, provider, endpoint, headers = await client.get_provider_config(
@@ -1241,7 +1328,7 @@ async def _stream_with_tools(
                 yield f"data: {json.dumps({'type': 'tool_call', 'name': tool_name, 'query': tool_args.get('query', '')})}\n\n"
 
                 result, event = await _execute_tool(
-                    db, workspace_id, client, tool_name, tool_args
+                    db, workspace_id, client, tool_name, tool_args, session_id
                 )
 
                 if event:
@@ -1349,7 +1436,7 @@ async def _stream_with_tools(
                             yield f"data: {json.dumps({'type': 'tool_call_update', 'name': tc['name'], 'query': tool_args.get('query', '')})}\n\n"
 
                             result, event = await _execute_tool(
-                                db, workspace_id, client, tc["name"], tool_args
+                                db, workspace_id, client, tc["name"], tool_args, session_id
                             )
 
                             if event:
@@ -1590,7 +1677,7 @@ async def creation_space_chat(
     client = AIClient(db)
 
     messages = [
-        {"role": "system", "content": _build_system_prompt(payload.memory)},
+        {"role": "system", "content": _build_system_prompt(payload.memory, payload.session_id)},
         *[
             {"role": item.role, "content": item.content}
             for item in (payload.chat_history or [])
@@ -1599,7 +1686,7 @@ async def creation_space_chat(
     ]
 
     return StreamingResponse(
-        _stream_with_tools(db, workspace_uuid, client, messages, payload.memory),
+        _stream_with_tools(db, workspace_uuid, client, messages, payload.memory, payload.session_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1686,3 +1773,183 @@ async def confirm_task_creation(
         print(f"[CREATION-SPACE] Push notification error: {e}", flush=True)
 
     return {"status": "created", "task_id": str(task.id)}
+
+
+# === File Upload Functions ===
+
+def _parse_pdf(content: bytes) -> str:
+    """Extract text from PDF file."""
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(io.BytesIO(content))
+        text_parts = []
+        for page_num, page in enumerate(reader.pages[:50]):  # Max 50 pages
+            text = page.extract_text() or ""
+            if text.strip():
+                text_parts.append(f"--- Страница {page_num + 1} ---\n{text}")
+        return "\n\n".join(text_parts)
+    except Exception as e:
+        return f"[Ошибка чтения PDF: {str(e)}]"
+
+
+def _parse_docx(content: bytes) -> str:
+    """Extract text from Word document."""
+    try:
+        from docx import Document
+        doc = Document(io.BytesIO(content))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        return "\n\n".join(paragraphs)
+    except Exception as e:
+        return f"[Ошибка чтения DOCX: {str(e)}]"
+
+
+def _parse_xlsx(content: bytes) -> str:
+    """Extract text from Excel file."""
+    try:
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        text_parts = []
+        for sheet_name in list(wb.sheetnames)[:5]:  # Max 5 sheets
+            sheet = wb[sheet_name]
+            rows = []
+            for row_num, row in enumerate(sheet.iter_rows(values_only=True)):
+                if row_num >= 300:  # Max 300 rows per sheet
+                    rows.append("... [остальные строки обрезаны]")
+                    break
+                row_text = " | ".join(str(cell) if cell is not None else "" for cell in row)
+                if row_text.strip():
+                    rows.append(row_text)
+            if rows:
+                text_parts.append(f"--- Лист: {sheet_name} ---\n" + "\n".join(rows))
+        return "\n\n".join(text_parts)
+    except Exception as e:
+        return f"[Ошибка чтения Excel: {str(e)}]"
+
+
+def _parse_text(content: bytes, filename: str) -> str:
+    """Extract text from text files."""
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            return content.decode("cp1251")
+        except UnicodeDecodeError:
+            return f"[Ошибка декодирования текстового файла {filename}]"
+
+
+def _cleanup_old_sessions():
+    """Remove sessions older than SESSION_TTL_HOURS."""
+    now = datetime.utcnow()
+    cutoff = now - timedelta(hours=SESSION_TTL_HOURS)
+    expired_sessions = [
+        sid for sid, files in _uploaded_files.items()
+        if files and all(
+            datetime.fromisoformat(f.get("uploaded_at", "2000-01-01")) < cutoff
+            for f in files.values()
+        )
+    ]
+    for sid in expired_sessions:
+        del _uploaded_files[sid]
+
+
+@router.post("/creation-space-upload-files")
+async def upload_files_for_chat(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    session_id: str = Form(None),
+    db: AsyncSession = Depends(get_db),
+) -> UploadFilesResponse:
+    """Upload files for Creation Space chat context."""
+    # Validate auth
+    auth_header = request.headers.get("Authorization") or ""
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    token = auth_header.removeprefix("Bearer ").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+        )
+    
+    # Verify token
+    try:
+        payload = decode_token(token)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+        ) from exc
+    
+    if payload.get("type") != "access":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token type"
+        )
+    
+    # Cleanup old sessions periodically
+    _cleanup_old_sessions()
+    
+    # Check file count
+    if len(files) > MAX_FILES_PER_UPLOAD:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Maximum {MAX_FILES_PER_UPLOAD} files allowed per upload"
+        )
+    
+    # Create or get session
+    if not session_id:
+        session_id = str(uuid.uuid4())
+    
+    if session_id not in _uploaded_files:
+        _uploaded_files[session_id] = {}
+    
+    uploaded_files_info: list[UploadedFileInfo] = []
+    
+    for file in files:
+        # Check file size
+        content = await file.read()
+        if len(content) > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File {file.filename} exceeds maximum size of 50MB"
+            )
+        
+        # Determine file type and parse
+        filename = file.filename or "unknown"
+        ext = filename.lower().split(".")[-1] if "." in filename else ""
+        
+        if ext == "pdf":
+            text_content = _parse_pdf(content)
+        elif ext == "docx":
+            text_content = _parse_docx(content)
+        elif ext in ("xlsx", "xls"):
+            text_content = _parse_xlsx(content)
+        elif ext in ("txt", "md", "csv", "json", "xml", "html", "css", "js", "py", "ts", "tsx"):
+            text_content = _parse_text(content, filename)
+        else:
+            text_content = f"[Неподдерживаемый формат файла: {ext}]"
+        
+        # Generate file ID
+        file_id = f"file_{len(_uploaded_files[session_id]) + 1}"
+        
+        # Store file info
+        _uploaded_files[session_id][file_id] = {
+            "filename": filename,
+            "content": text_content,
+            "size": len(content),
+            "uploaded_at": datetime.utcnow().isoformat(),
+        }
+        
+        # Create preview
+        preview = text_content[:500] if text_content else "[Нет содержимого]"
+        
+        uploaded_files_info.append(UploadedFileInfo(
+            file_id=file_id,
+            filename=filename,
+            size=len(content),
+            content_preview=preview,
+        ))
+    
+    return UploadFilesResponse(
+        files=uploaded_files_info,
+        session_id=session_id,
+    )
