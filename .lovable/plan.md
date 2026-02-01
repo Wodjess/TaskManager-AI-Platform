@@ -1,26 +1,56 @@
 
 
-# План: Улучшение обработки ошибок push-уведомлений
+# План: Исправление ошибки 403 BadJwtToken для Safari Push
 
-## Проблема
+## Диагностика проблемы
 
-Ошибка `status=None` означает, что `WebPushException` выбрасывается без объекта `response`. Это происходит при:
-- Сетевых ошибках (таймаут, connection refused, DNS resolution failure)
-- SSL ошибках
-- Других исключениях внутри `requests` библиотеки
+Ошибка `403 Forbidden: {"reason":"BadJwtToken"}` при отправке push-уведомлений на Safari (web.push.apple.com) означает, что Apple отклоняет JWT токен, используемый для VAPID-аутентификации.
 
-## Текущий код
+### Возможные причины
+
+1. **Некорректный формат private key** — Apple требует EC-ключ с кривой P-256 (prime256v1)
+2. **Проблемы с системным временем (clock drift)** — JWT содержит `exp` claim, основанный на текущем времени сервера
+3. **Отсутствие или некорректный `sub` claim** — Apple требует `mailto:email@domain.com` формат
+4. **Неправильный алгоритм подписи** — должен быть ES256
+
+### Текущий код
 
 ```python
-except WebPushException as e:
-    status_code = e.response.status_code if e.response else None
-    logger.warning(
-        f"Push notification failed for subscription {subscription.id}: "
-        f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
-    )
+webpush(
+    subscription_info=subscription_info,
+    data=payload,
+    vapid_private_key=private_key,  # Путь к PEM файлу
+    vapid_claims={"sub": email},    # email в формате mailto:...
+)
 ```
 
-Проблема: не видно **причины** ошибки, только `status=None`.
+### Анализ
+
+Судя по логам, `pywebpush` корректно формирует `aud` (автоматически из endpoint) и `exp` claims. Проблема может быть в:
+
+1. **Генерации private key** — текущий ключ может быть неправильного формата
+2. **Clock drift** — если время на сервере отличается от NTP, `exp` может быть в прошлом для Apple
+
+---
+
+## Решение
+
+### 1. Добавить диагностическое логирование VAPID
+
+Добавить логирование информации о VAPID-ключах и JWT-claims для отладки.
+
+### 2. Перегенерировать VAPID ключи
+
+Создать новую пару ключей командой:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout -out private_key.pem
+openssl ec -in private_key.pem -pubout -out public_key.pem
+```
+
+### 3. Добавить явные `exp` и `aud` claims
+
+Вместо полагания на автогенерацию pywebpush, задать их явно для большего контроля.
 
 ---
 
@@ -28,127 +58,104 @@ except WebPushException as e:
 
 ### Файл: `backend/app/services/push_notifications.py`
 
-#### 1. Улучшить логирование WebPushException
-
-Добавить вывод текста ошибки и response body:
+#### 1. Добавить диагностическое логирование
 
 ```python
-except WebPushException as e:
-    status_code = e.response.status_code if e.response else None
-    response_text = ""
-    if e.response is not None:
-        try:
-            response_text = e.response.text[:200]
-        except Exception:
-            pass
+def get_vapid_keys() -> tuple[str | None, str | None, str]:
+    """Get VAPID keys from PEM files in backend/ directory."""
+    # ... existing code ...
     
-    logger.warning(
-        f"Push notification failed for subscription {subscription.id}: "
-        f"status={status_code}, error={str(e)[:100]}, "
-        f"response={response_text}, endpoint={subscription.endpoint[:50]}..."
-    )
+    # Логировать для отладки
+    if public_key:
+        logger.info(f"VAPID public key loaded, length: {len(public_key)} chars")
+    if private_key:
+        logger.info(f"VAPID private key path: {private_key}")
+    logger.info(f"VAPID email: {email}")
+    
+    return public_key, private_key, email
 ```
 
-#### 2. Добавить обработку общих исключений
-
-Ловить сетевые ошибки отдельно:
+#### 2. Обновить вызов webpush с явными claims
 
 ```python
-except WebPushException as e:
-    # ... обработка WebPushException
-except Exception as e:
-    logger.warning(
-        f"Push notification failed for subscription {subscription.id}: "
-        f"unexpected error={type(e).__name__}: {str(e)[:100]}, "
-        f"endpoint={subscription.endpoint[:50]}..."
-    )
-    # При неизвестных ошибках не удаляем подписку — может быть временная проблема сети
-```
+import time
+from urllib.parse import urlparse
 
-#### 3. Добавить timeout для webpush
-
-`pywebpush` поддерживает параметр `timeout`:
-
-```python
-webpush(
-    subscription_info=subscription_info,
-    data=payload,
-    vapid_private_key=private_key,
-    vapid_claims={"sub": email},
-    timeout=10,  # 10 секунд таймаут
-)
-```
-
----
-
-## Полный обновлённый блок try-except
-
-```python
+# В функции send_push_notification, для каждой подписки:
 for subscription in subscriptions:
-    subscription_info = {
-        "endpoint": subscription.endpoint,
-        "keys": {
-            "p256dh": subscription.p256dh,
-            "auth": subscription.auth,
-        }
+    # Формируем aud из endpoint
+    parsed_url = urlparse(subscription.endpoint)
+    aud = f"{parsed_url.scheme}://{parsed_url.netloc}"
+    
+    # Явно задаём exp (12 часов от текущего времени)
+    exp = int(time.time()) + (12 * 60 * 60)
+    
+    vapid_claims = {
+        "sub": email,
+        "aud": aud,
+        "exp": exp,
     }
-
+    
     try:
         webpush(
             subscription_info=subscription_info,
             data=payload,
             vapid_private_key=private_key,
-            vapid_claims={"sub": email},
-            timeout=10,  # Prevent hanging on slow endpoints
+            vapid_claims=vapid_claims,
+            timeout=10,
         )
-        sent_count += 1
-        logger.debug(f"Push notification sent to subscription {subscription.id}")
-    except WebPushException as e:
-        status_code = e.response.status_code if e.response else None
-        response_text = ""
-        if e.response is not None:
-            try:
-                response_text = e.response.text[:200]
-            except Exception:
-                pass
-        
-        logger.warning(
-            f"Push failed for {subscription.id}: status={status_code}, "
-            f"error={str(e)[:100]}, response={response_text}"
-        )
-        
-        # If subscription is expired or invalid, mark for deletion
-        if status_code in (404, 410):
-            failed_endpoints.append(subscription.endpoint)
-        # Also delete if we can't get a status but error mentions "unsubscribed" or "expired"
-        elif status_code is None and ("unsubscribed" in str(e).lower() or "expired" in str(e).lower()):
-            failed_endpoints.append(subscription.endpoint)
-            
-    except Exception as e:
-        # Network errors, SSL errors, timeouts, etc.
-        logger.warning(
-            f"Push failed for {subscription.id}: "
-            f"{type(e).__name__}: {str(e)[:150]}"
-        )
-        # Don't delete subscription on transient errors
 ```
+
+#### 3. Добавить логирование для Safari-специфичных ошибок
+
+```python
+except WebPushException as e:
+    # ... existing logging ...
+    
+    # Дополнительное логирование для Safari/Apple
+    if "web.push.apple.com" in subscription.endpoint:
+        logger.warning(
+            f"Safari push failed. Endpoint: {subscription.endpoint[:80]}, "
+            f"VAPID email: {email}, aud: {aud}"
+        )
+```
+
+---
+
+## Дополнительно: Проверка ключей
+
+Чтобы проверить, что ключи правильного формата, можно запустить:
+
+```bash
+openssl ec -in private_key.pem -text -noout
+```
+
+Должно показать: `ASN1 OID: prime256v1` и `NIST CURVE: P-256`
 
 ---
 
 ## Сводка изменений
 
-| Строки | Изменение |
-|--------|-----------|
-| 112-129 | Полностью переписать блок try-except с улучшенным логированием |
-| 113 | Добавить `timeout=10` к вызову `webpush()` |
+| Файл | Изменение |
+|------|-----------|
+| `backend/app/services/push_notifications.py` | Добавить явные `aud` и `exp` claims |
+| `backend/app/services/push_notifications.py` | Улучшить диагностическое логирование |
+| `backend/app/services/push_notifications.py` | Добавить Safari-специфичное логирование |
+
+---
+
+## Возможные дополнительные шаги (если не поможет)
+
+1. **Перегенерировать VAPID ключи** — текущие ключи могли быть сгенерированы неправильно
+2. **Проверить NTP sync** на сервере — рассинхронизация времени может вызывать `BadJwtToken`
+3. **Проверить версию pywebpush** — убедиться, что используется актуальная версия
 
 ---
 
 ## Результат
 
 После изменений:
-- Логи будут содержать **полную информацию** об ошибке (текст ошибки, response body)
-- Сетевые ошибки будут логироваться с типом исключения
-- Подписки будут удаляться только при явных ошибках 404/410 или текстовых признаках expired/unsubscribed
-- Таймаут 10 секунд предотвратит зависание на медленных endpoint'ах
+- JWT будет содержать явные `aud` и `exp` claims
+- Логи будут содержать больше информации для отладки Safari-ошибок
+- При повторении ошибки можно будет точнее диагностировать причину
 
