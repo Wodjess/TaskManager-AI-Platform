@@ -1,109 +1,171 @@
 
-# План: Исправление ошибки 410 Gone при push-уведомлениях
+# План: Автоматическое обновление токенов
 
-## Диагностика проблемы
+## Проблема
 
-Ошибка `410 Gone: push subscription has unsubscribed or expired` возникает, когда:
-1. Браузер отзывает push-подписку (очистка кэша, истечение срока, переустановка браузера)
-2. Сервер пытается отправить уведомление на устаревший endpoint
-3. Push-сервис (FCM/Mozilla) возвращает 410 Gone
+Когда access token истекает (через 4 часа), API возвращает 401/403, но клиент:
+1. **НЕ пытается обновить токен** через `/auth/refresh`
+2. Сразу очищает токены и редиректит на `/auth`
+3. Пользователь вынужден логиниться заново
 
-## Текущее поведение
+## Текущий flow (сломанный)
 
-Код уже обрабатывает ошибку 410 и удаляет невалидные подписки **после** неудачной отправки. Но проблема в том, что:
-- Старые подписки остаются в БД и генерируют ошибки при каждой отправке
-- При новой подписке старые подписки того же пользователя не очищаются
+```text
+Запрос → 401 Unauthorized → clearAuthTokens() → Редирект на /auth → Пользователь выкинут
+```
 
-## Решение
+## Ожидаемый flow (правильный)
 
-### 1. Улучшить очистку при подписке
-
-При создании новой подписки удалять старые подписки того же пользователя (кроме текущего endpoint).
-
-### 2. Добавить endpoint для очистки устаревших подписок
-
-Добавить возможность проверить и очистить все невалидные подписки.
+```text
+Запрос → 401 Unauthorized → /auth/refresh с refresh_token → Новые токены → Повтор запроса → Успех
+                              ↓
+                         Если refresh тоже 401 → clearAuthTokens() → Редирект на /auth
+```
 
 ---
 
 ## Изменения
 
-### Файл: `backend/app/db/models/push_subscription.py`
+### Файл: `src/integrations/api/client.ts`
 
-#### Добавить метод удаления старых подписок
+#### 1. Добавить функцию обновления токенов
 
-```python
-@classmethod
-async def delete_other_subscriptions(
-    cls, db: AsyncSession, user_id: UUID, keep_endpoint: str
-) -> int:
-    """Delete all subscriptions for user except the specified endpoint."""
-    from sqlalchemy import delete
-    
-    result = await db.execute(
-        delete(cls).where(
-            cls.user_id == user_id,
-            cls.endpoint != keep_endpoint
-        )
-    )
-    await db.commit()
-    return result.rowcount
+```typescript
+let isRefreshing = false;
+let refreshPromise: Promise<boolean> | null = null;
+
+const tryRefreshToken = async (): Promise<boolean> => {
+  // Prevent multiple simultaneous refresh attempts
+  if (isRefreshing && refreshPromise) {
+    return refreshPromise;
+  }
+
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    return false;
+  }
+
+  isRefreshing = true;
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = await response.json();
+      setAuthTokens(data.access_token, data.refresh_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      isRefreshing = false;
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+};
 ```
 
-### Файл: `backend/app/api/v1/routers/push_notifications.py`
+#### 2. Обновить функцию `request` для автоматического обновления токенов
 
-#### Обновить endpoint `/subscribe`
+```typescript
+const request = async <T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: { headers?: HeadersInit },
+  isRetry = false
+): Promise<T> => {
+  const hasBody = body !== undefined && body !== null;
+  const response = await fetch(`${API_URL}${path}`, {
+    method,
+    headers: buildHeaders(options?.headers, hasBody),
+    body: hasBody ? JSON.stringify(body) : undefined,
+  });
 
-При подписке удалять старые подписки того же пользователя:
+  // Handle 401/403 - try to refresh token and retry
+  if ((response.status === 401 || response.status === 403) && !isRetry) {
+    const refreshed = await tryRefreshToken();
+    if (refreshed) {
+      // Retry the original request with new token
+      return request<T>(method, path, body, options, true);
+    }
+    // Refresh failed - clear tokens and redirect
+    clearAuthTokens();
+    window.location.href = '/auth';
+    throw new Error('Session expired');
+  }
 
-```python
-@router.post("/subscribe", response_model=PushSubscriptionResponse)
-async def subscribe(
-    payload: PushSubscriptionCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(get_current_user),
-) -> PushSubscriptionResponse:
-    """Subscribe to push notifications."""
-    # Create or update subscription
-    await PushSubscription.create_subscription(
-        db=db,
-        user_id=current_user.id,
-        endpoint=payload.endpoint,
-        p256dh=payload.p256dh,
-        auth=payload.auth,
-    )
-    
-    # Clean up old subscriptions for this user (different endpoints)
-    deleted_count = await PushSubscription.delete_other_subscriptions(
-        db=db,
-        user_id=current_user.id,
-        keep_endpoint=payload.endpoint,
-    )
-    if deleted_count > 0:
-        logger.info(f"Cleaned up {deleted_count} old subscriptions for user {current_user.id}")
-    
-    return PushSubscriptionResponse(
-        success=True,
-        message="Подписка на уведомления активирована",
-    )
+  // If retry also failed with 401/403, give up
+  if (response.status === 401 || response.status === 403) {
+    clearAuthTokens();
+    window.location.href = '/auth';
+    throw new Error('Session expired');
+  }
+
+  if (response.status === 204) {
+    return null as T;
+  }
+
+  return parseResponse<T>(response);
+};
 ```
 
-### Файл: `backend/app/services/push_notifications.py`
+#### 3. Добавить проверку истечения токена (опционально, для предотвращения лишних запросов)
 
-#### Улучшить логирование и обработку ошибок
+```typescript
+export const isTokenExpired = (): boolean => {
+  const payload = parseAccessToken();
+  if (!payload?.exp) return true;
+  
+  // Add 30 second buffer
+  return Date.now() >= (payload.exp * 1000) - 30000;
+};
+```
 
-Добавить более информативное логирование:
+---
 
-```python
-except WebPushException as e:
-    status_code = e.response.status_code if e.response else None
-    logger.warning(
-        f"Push notification failed for subscription {subscription.id}: "
-        f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
-    )
-    # If subscription is expired or invalid, mark for deletion
-    if status_code in (404, 410):
-        failed_endpoints.append(subscription.endpoint)
+## Дополнительные улучшения
+
+### Файл: `src/context/AuthContext.tsx`
+
+Добавить периодическую проверку и проактивное обновление токена:
+
+```typescript
+useEffect(() => {
+  const checkAndRefreshToken = async () => {
+    const payload = parseAccessToken();
+    if (!payload?.exp) return;
+    
+    // If token expires in less than 5 minutes, refresh proactively
+    const expiresIn = payload.exp * 1000 - Date.now();
+    if (expiresIn < 5 * 60 * 1000 && expiresIn > 0) {
+      try {
+        const refreshToken = getRefreshToken();
+        if (refreshToken) {
+          const response = await api.post<TokenPair>('/auth/refresh', { 
+            refresh_token: refreshToken 
+          });
+          setAuthTokens(response.access_token, response.refresh_token);
+          syncUserFromStorage();
+        }
+      } catch (error) {
+        console.error('Failed to refresh token:', error);
+      }
+    }
+  };
+
+  // Check every minute
+  const interval = setInterval(checkAndRefreshToken, 60 * 1000);
+  return () => clearInterval(interval);
+}, [syncUserFromStorage]);
 ```
 
 ---
@@ -112,15 +174,17 @@ except WebPushException as e:
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/db/models/push_subscription.py` | Добавить метод `delete_other_subscriptions` |
-| `backend/app/api/v1/routers/push_notifications.py` | Вызывать очистку старых подписок при `/subscribe` |
-| `backend/app/services/push_notifications.py` | Улучшить логирование ошибок |
+| `src/integrations/api/client.ts` | Добавить `tryRefreshToken()` для автоматического обновления токенов |
+| `src/integrations/api/client.ts` | Обновить `request()` для retry при 401/403 после refresh |
+| `src/integrations/api/client.ts` | Добавить `isTokenExpired()` для проверки срока токена |
+| `src/context/AuthContext.tsx` | Добавить проактивное обновление токена за 5 минут до истечения |
 
 ---
 
 ## Результат
 
 После изменений:
-- При каждой новой подписке старые endpoint'ы пользователя удаляются
-- Ошибки 410 Gone будут возникать только один раз (до следующей подписки)
-- Логи будут более информативными для отладки
+- При истечении access token (каждые 4 часа) токен автоматически обновляется
+- Пользователь остаётся залогиненным до истечения refresh token (300 дней)
+- Редирект на `/auth` происходит только если refresh token тоже истёк
+- Проактивное обновление предотвращает прерывание работы пользователя
