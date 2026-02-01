@@ -42,6 +42,8 @@ class TaskConfirmationEvent(BaseModel):
 class ConfirmTaskRequest(BaseModel):
     confirmation_id: str
     workspace_id: str | None = None
+    priority: int | None = None
+    deadline: str | None = None
 
 
 class EmployeeInfo(BaseModel):
