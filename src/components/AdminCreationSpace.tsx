@@ -210,18 +210,16 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
             <Label className="text-muted-foreground text-xs mb-1.5 block">Дедлайн</Label>
             <Popover>
               <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  className="w-full justify-center text-center font-normal min-h-[42px]"
-                  disabled={confirmation.status !== 'pending'}
+                <div 
+                  className={`p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors ${confirmation.status !== 'pending' ? 'opacity-50 pointer-events-none' : ''}`}
                 >
                   <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
                   {editableDeadline ? (
-                    format(editableDeadline, 'PPP', { locale: ru })
+                    <span>{format(editableDeadline, 'PPP', { locale: ru })}</span>
                   ) : (
                     <span className="text-muted-foreground">Не установлен</span>
                   )}
-                </Button>
+                </div>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="center">
                 <Calendar
