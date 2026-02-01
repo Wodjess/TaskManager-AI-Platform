@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, clearAuthTokens, parseAccessToken, setAuthTokens } from '@/integrations/api/client';
+import { api, clearAuthTokens, getRefreshToken, parseAccessToken, setAuthTokens } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { subscribeToPushNotifications, getNotificationPermission } from '@/utils/notifications';
 
@@ -62,6 +62,39 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
+  }, [syncUserFromStorage]);
+
+  // Proactive token refresh - check every minute and refresh if expiring soon
+  useEffect(() => {
+    const checkAndRefreshToken = async () => {
+      const payload = parseAccessToken();
+      if (!payload?.exp) return;
+      
+      // If token expires in less than 5 minutes, refresh proactively
+      const expiresIn = payload.exp * 1000 - Date.now();
+      if (expiresIn < 5 * 60 * 1000 && expiresIn > 0) {
+        try {
+          const refreshToken = getRefreshToken();
+          if (refreshToken) {
+            const response = await api.post<TokenPair>('/auth/refresh', { 
+              refresh_token: refreshToken 
+            });
+            setAuthTokens(response.access_token, response.refresh_token);
+            syncUserFromStorage();
+            console.log('Token refreshed proactively');
+          }
+        } catch (error) {
+          console.error('Failed to refresh token proactively:', error);
+        }
+      }
+    };
+
+    // Check immediately on mount
+    checkAndRefreshToken();
+    
+    // Check every minute
+    const interval = setInterval(checkAndRefreshToken, 60 * 1000);
+    return () => clearInterval(interval);
   }, [syncUserFromStorage]);
 
   // Subscribe to push notifications after successful auth if permission granted

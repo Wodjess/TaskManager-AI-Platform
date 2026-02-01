@@ -16,6 +16,10 @@ const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, '');
 const ACCESS_TOKEN_KEY = 'access_token';
 const REFRESH_TOKEN_KEY = 'refresh_token';
 
+// Token refresh state to prevent multiple simultaneous refresh attempts
+let isRefreshing = false;
+let refreshPromise: Promise<boolean> | null = null;
+
 export const getAccessToken = (): string | null => {
   return localStorage.getItem(ACCESS_TOKEN_KEY);
 };
@@ -49,6 +53,52 @@ export const parseAccessToken = (): AccessTokenPayload | null => {
     console.error('Failed to parse access token:', error);
     return null;
   }
+};
+
+export const isTokenExpired = (): boolean => {
+  const payload = parseAccessToken();
+  if (!payload?.exp) return true;
+  
+  // Add 30 second buffer
+  return Date.now() >= (payload.exp * 1000) - 30000;
+};
+
+const tryRefreshToken = async (): Promise<boolean> => {
+  // Prevent multiple simultaneous refresh attempts
+  if (isRefreshing && refreshPromise) {
+    return refreshPromise;
+  }
+
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    return false;
+  }
+
+  isRefreshing = true;
+  refreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = await response.json();
+      setAuthTokens(data.access_token, data.refresh_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      isRefreshing = false;
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
 };
 
 const buildHeaders = (extraHeaders?: HeadersInit, hasBody?: boolean) => {
@@ -86,7 +136,8 @@ const request = async <T>(
   method: string,
   path: string,
   body?: unknown,
-  options?: { headers?: HeadersInit }
+  options?: { headers?: HeadersInit },
+  isRetry = false
 ): Promise<T> => {
   const hasBody = body !== undefined && body !== null;
   const response = await fetch(`${API_URL}${path}`, {
@@ -95,10 +146,24 @@ const request = async <T>(
     body: hasBody ? JSON.stringify(body) : undefined,
   });
 
-  if (response.status === 401) {
+  // Handle 401/403 - try to refresh token and retry
+  if ((response.status === 401 || response.status === 403) && !isRetry) {
+    const refreshed = await tryRefreshToken();
+    if (refreshed) {
+      // Retry the original request with new token
+      return request<T>(method, path, body, options, true);
+    }
+    // Refresh failed - clear tokens and redirect
     clearAuthTokens();
     window.location.href = '/auth';
-    throw new Error('Unauthorized');
+    throw new Error('Session expired');
+  }
+
+  // If retry also failed with 401/403, give up
+  if (response.status === 401 || response.status === 403) {
+    clearAuthTokens();
+    window.location.href = '/auth';
+    throw new Error('Session expired');
   }
 
   if (response.status === 204) {
