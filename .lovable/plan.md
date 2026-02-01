@@ -1,174 +1,115 @@
 
-# План: Исправление багов перед деплоем на прод
+# План: Прикрепление файлов к сообщению пользователя
 
-## Обзор проблем
+## Проблема
 
-| # | Проблема | Критичность | Файл |
-|---|----------|-------------|------|
-| 1 | `session_id` не передаётся в `_stream_responses_api` | **Критическая** | `edge_creation_space.py` |
-| 2 | `session_id` не передаётся в `_execute_tool` внутри Responses API | **Критическая** | `edge_creation_space.py` |
-| 3 | Отсутствует workspace_id валидация в upload endpoint | Средняя | `edge_creation_space.py` |
+Сейчас загруженные файлы отображаются в области ввода (над input) и **не связаны** с конкретным сообщением. После отправки сообщения файлы остаются в том же месте, хотя логически они должны быть привязаны к отправленному сообщению.
 
----
+## Решение
 
-## Проблема 1: Отсутствует session_id в _stream_responses_api
+Связать файлы с конкретным сообщением пользователя и отображать их под этим сообщением.
 
-### Текущий код (строки 1516-1525):
-```python
-async def _stream_responses_api(
-    db: AsyncSession,
-    workspace_id: str,
-    client: AIClient,
-    endpoint: str,
-    headers: dict,
-    payload: dict,
-    messages: list[dict],
-    iteration: int,
-) -> AsyncGenerator[str, None]:
+## Изменения
+
+### Файл: `src/components/AdminCreationSpace.tsx`
+
+#### 1. Обновить интерфейс ChatMessage
+
+Добавить поле `attachedFiles` для хранения прикреплённых файлов:
+
+```typescript
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  toolCalls?: ToolCall[];
+  taskConfirmations?: TaskConfirmation[];
+  attachedFiles?: UploadedFile[];  // NEW: файлы, прикреплённые к сообщению
+}
 ```
 
-### Проблема:
-Функция `_stream_responses_api` не принимает параметр `session_id`, но он нужен для доступа к загруженным файлам.
+#### 2. Изменить логику отправки сообщения
 
-### Решение:
-Добавить `session_id: str | None = None` в сигнатуру функции.
+В функции `handleChatSend`:
+- Прикрепить текущие `uploadedFiles` к сообщению пользователя
+- Очистить `uploadedFiles` после отправки (но оставить `sessionId` для backend)
 
----
+```typescript
+const handleChatSend = async () => {
+  if (!chatInput.trim() || chatLoading) return;
 
-## Проблема 2: session_id не передаётся в _execute_tool
-
-### Текущий код (строки 1624-1626):
-```python
-result, event = await _execute_tool(
-    db, workspace_id, client, fc["name"], tool_args
-)
+  const userMessage: ChatMessage = { 
+    role: 'user', 
+    content: chatInput,
+    attachedFiles: uploadedFiles.length > 0 ? [...uploadedFiles] : undefined,  // NEW
+  };
+  setChatMessages(prev => [...prev, userMessage]);
+  setChatInput('');
+  setUploadedFiles([]);  // NEW: очистить после прикрепления к сообщению
+  // ... остальной код
+};
 ```
 
-### Проблема:
-При вызове `_execute_tool` внутри `_stream_responses_api` параметр `session_id` не передаётся. Это означает, что когда AI использует модель с Responses API (например, `gpt-5.1-codex-max`) и вызывает `view_user_files`, инструмент вернёт "Пользователь не загружал файлы", хотя файлы есть.
+#### 3. Отображать файлы под сообщением пользователя
 
-### Решение:
-Передать `session_id` в вызов `_execute_tool`.
+Изменить рендеринг user-сообщения:
 
----
-
-## Проблема 3: session_id не передаётся в вызов _stream_responses_api
-
-### Текущий код (строки 1353-1355):
-```python
-async for event_str in _stream_responses_api(
-    db, workspace_id, client, endpoint, headers, payload, messages, iteration
-):
+```tsx
+{msg.role === 'user' && (
+  <div className="ml-12">
+    {/* Прикреплённые файлы */}
+    {msg.attachedFiles && msg.attachedFiles.length > 0 && (
+      <div className="flex flex-wrap gap-1.5 mb-2">
+        {msg.attachedFiles.map(file => (
+          <Badge key={file.file_id} variant="outline" className="text-xs py-0.5 px-2">
+            <FileText className="h-3 w-3 mr-1" />
+            {file.filename}
+          </Badge>
+        ))}
+      </div>
+    )}
+    {/* Само сообщение */}
+    <div className="p-4 rounded-lg bg-primary text-primary-foreground">
+      <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+    </div>
+  </div>
+)}
 ```
 
-### Проблема:
-Вызов `_stream_responses_api` из `_stream_with_tools` не передаёт `session_id`.
+#### 4. Обновить область ввода
 
-### Решение:
-Добавить `session_id` в вызов.
+Показывать файлы в зоне ввода **только если есть незакреплённые файлы** (до отправки).
 
----
+Код остаётся тот же, но теперь файлы автоматически очищаются при отправке.
 
-## Конкретные изменения
+## Визуальный результат
 
-### Файл: `backend/app/api/v1/routers/edge_creation_space.py`
-
-#### Изменение 1: Добавить session_id в сигнатуру _stream_responses_api
-
-**Строка 1516-1525** — добавить параметр:
-
-```python
-async def _stream_responses_api(
-    db: AsyncSession,
-    workspace_id: str,
-    client: AIClient,
-    endpoint: str,
-    headers: dict,
-    payload: dict,
-    messages: list[dict],
-    iteration: int,
-    session_id: str | None = None,  # <-- ДОБАВИТЬ
-) -> AsyncGenerator[str, None]:
+**До (текущее поведение):**
+```
+┌─────────────────────────────────────────┐
+│ [Сообщение пользователя]                │
+│ [Ответ AI]                              │
+│                                         │
+│ [📎 file.xlsx] ← файл болтается внизу   │
+│ [_________________] [Отправить]         │
+└─────────────────────────────────────────┘
 ```
 
-#### Изменение 2: Передать session_id в _execute_tool
-
-**Строка 1624-1626** — добавить session_id:
-
-```python
-result, event = await _execute_tool(
-    db, workspace_id, client, fc["name"], tool_args, session_id  # <-- ДОБАВИТЬ
-)
+**После (ожидаемое поведение):**
 ```
-
-#### Изменение 3: Передать session_id при вызове _stream_responses_api
-
-**Строка 1353-1355** — добавить session_id:
-
-```python
-async for event_str in _stream_responses_api(
-    db, workspace_id, client, endpoint, headers, payload, messages, iteration, session_id  # <-- ДОБАВИТЬ
-):
+┌─────────────────────────────────────────┐
+│ 📎 file.xlsx   ← прикреплено к сообщению│
+│ [Сообщение пользователя]                │
+│ [Ответ AI]                              │
+│                                         │
+│ [_________________] [Отправить]         │
+└─────────────────────────────────────────┘
 ```
-
----
-
-## Схема исправления
-
-```text
-_stream_with_tools(db, workspace_uuid, client, messages, memory, session_id)
-        │
-        ├─── Chat Completions API (OpenAI/DeepSeek)
-        │           │
-        │           └─── _execute_tool(..., session_id) ✓ Уже работает
-        │
-        ├─── Google API
-        │           │
-        │           └─── _execute_tool(..., session_id) ✓ Уже работает (строка 1331)
-        │
-        └─── Responses API (gpt-5.1-codex-max)
-                    │
-                    └─── _stream_responses_api(..., session_id) ✗ НЕ ПЕРЕДАЁТСЯ
-                                │
-                                └─── _execute_tool(...) ✗ session_id ОТСУТСТВУЕТ
-```
-
-**После исправления:**
-```text
-_stream_with_tools(db, workspace_uuid, client, messages, memory, session_id)
-        │
-        └─── Responses API
-                    │
-                    └─── _stream_responses_api(..., session_id) ✓ ПЕРЕДАЁТСЯ
-                                │
-                                └─── _execute_tool(..., session_id) ✓ ПЕРЕДАЁТСЯ
-```
-
----
 
 ## Сводка изменений
 
 | Строки | Изменение |
 |--------|-----------|
-| 1516-1525 | Добавить `session_id: str \| None = None` в сигнатуру `_stream_responses_api` |
-| 1353-1355 | Передать `session_id` в вызов `_stream_responses_api` |
-| 1624-1626 | Передать `session_id` в вызов `_execute_tool` внутри `_stream_responses_api` |
-
----
-
-## После исправления
-
-Функциональность загрузки файлов будет работать для всех моделей:
-- Chat Completions API (OpenAI, DeepSeek, Anthropic)
-- Google Gemini API
-- OpenAI Responses API (gpt-5.1-codex-max и подобные)
-
----
-
-## Проверка перед деплоем
-
-После внесения изменений рекомендуется:
-1. Перезапустить Docker-контейнер: `docker compose up --build -d`
-2. Загрузить тестовый файл в Creation Space
-3. Попросить AI: "Опиши содержимое загруженного файла"
-4. Проверить что AI использует инструмент `view_user_files` и возвращает содержимое
+| 72-77 | Добавить `attachedFiles?: UploadedFile[]` в интерфейс `ChatMessage` |
+| 365-366 | Прикрепить `uploadedFiles` к `userMessage` при создании |
+| 367 | Добавить `setUploadedFiles([])` после `setChatInput('')` |
+| 581-585 | Обернуть user-сообщение в контейнер и добавить рендеринг прикреплённых файлов |
