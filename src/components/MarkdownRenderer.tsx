@@ -14,6 +14,43 @@ interface MarkdownRendererProps {
   isStreaming?: boolean;
 }
 
+// Separate component for table with download button (to use hooks properly)
+const MarkdownTable = ({ children }: { children: React.ReactNode }) => {
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [isHovered, setIsHovered] = useState(false);
+  
+  const downloadAsExcel = () => {
+    if (!tableRef.current) return;
+    
+    const workbook = XLSX.utils.table_to_book(tableRef.current, { sheet: 'Sheet1' });
+    XLSX.writeFile(workbook, 'table.xlsx');
+  };
+  
+  return (
+    <div 
+      className="relative overflow-x-auto my-4 not-prose"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      <Button
+        size="sm"
+        variant="secondary"
+        className={cn(
+          "absolute right-2 top-2 h-7 px-2 gap-1.5 text-xs transition-opacity z-10",
+          isHovered ? "opacity-100" : "opacity-0"
+        )}
+        onClick={downloadAsExcel}
+      >
+        <Download className="h-3.5 w-3.5" />
+        Excel
+      </Button>
+      <table ref={tableRef} className="min-w-full border-collapse border border-border text-sm">
+        {children}
+      </table>
+    </div>
+  );
+};
+
 const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownRendererProps) => {
   const [copiedBlocks, setCopiedBlocks] = useState<Set<string>>(new Set());
 
@@ -135,41 +172,7 @@ const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownR
         ),
         
         // Tables with proper styling and download button
-        table: ({ children }) => {
-          const tableRef = useRef<HTMLTableElement>(null);
-          const [isHovered, setIsHovered] = useState(false);
-          
-          const downloadAsExcel = () => {
-            if (!tableRef.current) return;
-            
-            const workbook = XLSX.utils.table_to_book(tableRef.current, { sheet: 'Sheet1' });
-            XLSX.writeFile(workbook, 'table.xlsx');
-          };
-          
-          return (
-            <div 
-              className="relative overflow-x-auto my-4 not-prose group"
-              onMouseEnter={() => setIsHovered(true)}
-              onMouseLeave={() => setIsHovered(false)}
-            >
-              <Button
-                size="sm"
-                variant="secondary"
-                className={cn(
-                  "absolute right-2 top-2 h-7 px-2 gap-1.5 text-xs transition-opacity z-10",
-                  isHovered ? "opacity-100" : "opacity-0"
-                )}
-                onClick={downloadAsExcel}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Excel
-              </Button>
-              <table ref={tableRef} className="min-w-full border-collapse border border-border text-sm">
-                {children}
-              </table>
-            </div>
-          );
-        },
+        table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
         
         thead: ({ children }) => (
           <thead className="bg-muted/50">{children}</thead>
