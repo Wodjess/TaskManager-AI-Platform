@@ -183,22 +183,22 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
         {/* Title */}
         <div>
           <Label className="text-muted-foreground text-xs mb-1.5 block">Название</Label>
-          <div className={`p-3 rounded-md border bg-background ${isCorrupted ? 'border-destructive/30' : 'border-border'}`}>
+          <div className={`p-3 rounded-md border ${isCorrupted ? 'border-destructive/30' : 'border-border'}`}>
             <p className={`font-medium ${isCorrupted ? 'text-destructive/80' : ''}`}>{confirmation.preview.title}</p>
           </div>
         </div>
         
         {/* Grid: Assignee, Position, Deadline */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
+          <div className="text-center">
             <Label className="text-muted-foreground text-xs mb-1.5 block">Исполнитель</Label>
-            <div className="p-3 rounded-md border bg-background border-border min-h-[42px] flex items-center">
+            <div className="p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center">
               <span>{confirmation.preview.assigned_to_name}</span>
             </div>
           </div>
-          <div>
+          <div className="text-center">
             <Label className="text-muted-foreground text-xs mb-1.5 block">Должность</Label>
-            <div className="p-3 rounded-md border bg-background border-border min-h-[42px] flex items-center">
+            <div className="p-3 rounded-md border border-border min-h-[42px] flex items-center justify-center">
               {confirmation.preview.assigned_to_job_title ? (
                 <Badge variant="outline">{confirmation.preview.assigned_to_job_title}</Badge>
               ) : (
@@ -206,13 +206,13 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
               )}
             </div>
           </div>
-          <div>
+          <div className="text-center">
             <Label className="text-muted-foreground text-xs mb-1.5 block">Дедлайн</Label>
             <Popover>
               <PopoverTrigger asChild>
                 <Button
                   variant="outline"
-                  className="w-full justify-start text-left font-normal min-h-[42px]"
+                  className="w-full justify-center text-center font-normal min-h-[42px]"
                   disabled={confirmation.status !== 'pending'}
                 >
                   <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
@@ -223,7 +223,7 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
                   )}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
+              <PopoverContent className="w-auto p-0" align="center">
                 <Calendar
                   mode="single"
                   selected={editableDeadline}
@@ -238,32 +238,27 @@ const TaskConfirmationCard = ({ confirmation, onConfirm, onEdit, onRequestRedo, 
         
         {/* Priority Slider */}
         <div>
-          <Label className="text-muted-foreground text-xs mb-1.5 block">Приоритет</Label>
-          <div className="p-3 rounded-md border bg-background border-border">
-            <div className="flex items-center gap-4">
-              <Slider
-                value={[editablePriority]}
-                onValueChange={(v) => setEditablePriority(v[0])}
-                min={1}
-                max={10}
-                step={1}
-                className="flex-1"
-                disabled={confirmation.status !== 'pending'}
-              />
-              <span className="w-12 text-right font-medium text-sm">{editablePriority}/10</span>
-            </div>
-            <div className="flex justify-between text-xs text-muted-foreground mt-1.5">
-              <span>Низкий</span>
-              <span>Средний</span>
-              <span>Высокий</span>
-            </div>
+          <Label className="text-muted-foreground text-xs mb-2 block">Приоритет: {editablePriority}</Label>
+          <Slider
+            value={[editablePriority]}
+            onValueChange={(v) => setEditablePriority(v[0])}
+            min={1}
+            max={10}
+            step={1}
+            className="w-full"
+            disabled={confirmation.status !== 'pending'}
+          />
+          <div className="flex justify-between text-xs text-muted-foreground mt-1.5">
+            <span>Низкий</span>
+            <span>Средний</span>
+            <span>Высокий</span>
           </div>
         </div>
         
         {/* Description */}
         <div>
           <Label className="text-muted-foreground text-xs mb-1.5 block">Описание</Label>
-          <div className={`p-3 rounded-md border max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10 border-destructive/30' : 'bg-background border-border'}`}>
+          <div className={`p-3 rounded-md border max-h-48 overflow-y-auto ${isCorrupted ? 'bg-destructive/10 border-destructive/30' : 'border-border'}`}>
             <MarkdownRenderer content={confirmation.preview.description} />
           </div>
         </div>
