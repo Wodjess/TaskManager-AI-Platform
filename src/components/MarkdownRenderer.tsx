@@ -2,10 +2,11 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { cn } from '@/lib/utils';
+import * as XLSX from 'xlsx';
 
 interface MarkdownRendererProps {
   content: string;
@@ -133,14 +134,42 @@ const MarkdownRenderer = ({ content, className, isStreaming = false }: MarkdownR
           </a>
         ),
         
-        // Tables with proper styling
-        table: ({ children }) => (
-          <div className="overflow-x-auto my-4 not-prose">
-            <table className="min-w-full border-collapse border border-border text-sm">
-              {children}
-            </table>
-          </div>
-        ),
+        // Tables with proper styling and download button
+        table: ({ children }) => {
+          const tableRef = useRef<HTMLTableElement>(null);
+          const [isHovered, setIsHovered] = useState(false);
+          
+          const downloadAsExcel = () => {
+            if (!tableRef.current) return;
+            
+            const workbook = XLSX.utils.table_to_book(tableRef.current, { sheet: 'Sheet1' });
+            XLSX.writeFile(workbook, 'table.xlsx');
+          };
+          
+          return (
+            <div 
+              className="relative overflow-x-auto my-4 not-prose group"
+              onMouseEnter={() => setIsHovered(true)}
+              onMouseLeave={() => setIsHovered(false)}
+            >
+              <Button
+                size="sm"
+                variant="secondary"
+                className={cn(
+                  "absolute right-2 top-2 h-7 px-2 gap-1.5 text-xs transition-opacity z-10",
+                  isHovered ? "opacity-100" : "opacity-0"
+                )}
+                onClick={downloadAsExcel}
+              >
+                <Download className="h-3.5 w-3.5" />
+                Excel
+              </Button>
+              <table ref={tableRef} className="min-w-full border-collapse border border-border text-sm">
+                {children}
+              </table>
+            </div>
+          );
+        },
         
         thead: ({ children }) => (
           <thead className="bg-muted/50">{children}</thead>
