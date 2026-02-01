@@ -1,14 +1,23 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2 } from 'lucide-react';
+import { Calendar, User, CheckCircle2, Clock, Play, AlertTriangle, CalendarDays, Edit, Trash2, Paperclip, Download, FileText, File } from 'lucide-react';
 import TaskDescription from './TaskDescription';
 import TaskCanvas from './TaskCanvas';
 import { useState, useEffect, useRef } from 'react';
 import TaskSubmissionWizard from './TaskSubmissionWizard';
 import { TaskVerificationChat } from './TaskVerificationChat';
-import { api, parseAccessToken } from '@/integrations/api/client';
+import { api, parseAccessToken, getAccessToken } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
+
+interface TaskAttachment {
+  filename: string;
+  path: string;
+  size: number;
+  uploaded_at: string;
+  commit_sha: string;
+  repo: string;
+}
 
 interface Task {
   id: string;
@@ -29,6 +38,7 @@ interface Task {
   last_ai_verification_by?: string | null;
   verification_history?: any[];
   ai_verification_context?: string | null;
+  attachments?: TaskAttachment[];
 }
 
 interface TaskCardProps {
@@ -43,6 +53,21 @@ interface TaskCardProps {
   currentUserId?: string;
 }
 
+const getFileIcon = (filename: string) => {
+  const ext = filename.split('.').pop()?.toLowerCase();
+  if (['pdf'].includes(ext || '')) return <FileText className="w-4 h-4 text-red-400" />;
+  if (['doc', 'docx'].includes(ext || '')) return <FileText className="w-4 h-4 text-blue-400" />;
+  if (['xls', 'xlsx'].includes(ext || '')) return <FileText className="w-4 h-4 text-green-400" />;
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext || '')) return <FileText className="w-4 h-4 text-purple-400" />;
+  return <File className="w-4 h-4 text-muted-foreground" />;
+};
+
+const formatFileSize = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
 const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdated, showAssignee = false, isAdmin = false, currentUsername = 'user', currentUserId = '' }: TaskCardProps) => {
   const [commitSelectorOpen, setCommitSelectorOpen] = useState(false);
   const [isCheckingActiveJob, setIsCheckingActiveJob] = useState(false);
@@ -52,6 +77,7 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
     toolLog?: any[];
   } | null>(null);
   const [shouldRefreshTaskOnClose, setShouldRefreshTaskOnClose] = useState(false);
+  const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
   const { toast } = useToast();
 
@@ -85,6 +111,61 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
       }
     } catch (error) {
       console.error('Failed to refresh task:', error);
+    }
+  };
+
+  const handleDownloadAttachment = async (filename: string) => {
+    const workspaceId = parseAccessToken()?.workspace_id;
+    if (!workspaceId) {
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось определить рабочее пространство",
+      });
+      return;
+    }
+
+    setDownloadingFile(filename);
+    try {
+      const RAW_API_URL = import.meta.env.VITE_API_URL || 'https://dev.swifttask.ru/api/v1';
+      const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, '');
+      
+      const response = await fetch(`${API_URL}/tasks/download-attachment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${getAccessToken()}`,
+        },
+        body: JSON.stringify({
+          workspace_uuid: workspaceId,
+          task_id: task.id,
+          filename: filename,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || 'Failed to download file');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error: any) {
+      console.error('Failed to download attachment:', error);
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: error?.message || "Не удалось скачать файл",
+      });
+    } finally {
+      setDownloadingFile(null);
     }
   };
   
@@ -291,6 +372,45 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
                   canvasEdges={task.canvas_edges || []}
                   isEditable={false}
                 />
+              </div>
+            )}
+            {/* Attachments Section */}
+            {task.attachments && task.attachments.length > 0 && (
+              <div className="mt-4">
+                <h4 className="text-sm font-medium mb-2 flex items-center gap-1.5">
+                  <Paperclip className="w-4 h-4" />
+                  Прикрепленные файлы ({task.attachments.length})
+                </h4>
+                <div className="space-y-1.5">
+                  {task.attachments.map((attachment, index) => (
+                    <div 
+                      key={`${attachment.filename}-${index}`}
+                      className="flex items-center justify-between p-2 bg-muted/50 rounded-lg"
+                    >
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {getFileIcon(attachment.filename)}
+                        <span className="text-sm truncate">{attachment.filename}</span>
+                        <span className="text-xs text-muted-foreground shrink-0">
+                          ({formatFileSize(attachment.size)})
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 w-7 p-0 shrink-0"
+                        onClick={() => handleDownloadAttachment(attachment.filename)}
+                        disabled={downloadingFile === attachment.filename}
+                        title="Скачать файл"
+                      >
+                        {downloadingFile === attachment.filename ? (
+                          <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Download className="w-4 h-4" />
+                        )}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

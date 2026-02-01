@@ -33,6 +33,8 @@ class TaskResponse(BaseModel):
     verification_history: list | None = None
     started_at: datetime | None = None
     estimate_on_completion: bool | None = None
+    attachments: list | None = None
+
 
 
 class TaskCreateRequest(BaseModel):
@@ -68,6 +70,8 @@ class TaskUpdatePatch(BaseModel):
     verification_history: list | None = None
     started_at: datetime | None = None
     estimate_on_completion: bool | None = None
+    attachments: list | None = None
+
 
 
 class TaskUpdateRequest(BaseModel):
@@ -144,4 +148,20 @@ class TaskVerifyResponse(BaseModel):
     confidence: float
     feedback: str
     issues: list[str]
+    commitInfo: TaskVerifyCommitInfo
+
+
+class TaskDownloadAttachmentRequest(BaseModel):
+    workspace_uuid: str
+    task_id: str
+    filename: str
+
+
+class TaskAttachment(BaseModel):
+    filename: str
+    path: str
+    size: int
+    uploaded_at: str
+    commit_sha: str
+    repo: str
     commitInfo: TaskVerifyCommitInfo

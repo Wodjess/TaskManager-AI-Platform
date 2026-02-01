@@ -54,3 +54,6 @@ class Task(Base):
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     estimate_on_completion: Mapped[bool] = mapped_column(Boolean, default=False)
+    attachments: Mapped[list | None] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
