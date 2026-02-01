@@ -1,172 +1,173 @@
 
-# План: Переделать загрузку файлов по аналогии с рабочей реализацией
+# План: Исправление оценки часов при загрузке файлов
 
 ## Проблема
 
-В `CreateTaskDialog` загрузка файлов реализована **синхронно** через endpoint `/tasks/create-with-attachments`, который пытается за один HTTP-запрос:
-1. Создать задачу
-2. Загрузить файлы в Git
-3. Вернуть результат
+При сдаче задачи через "Загрузить файлы напрямую" система не может оценить часы, потому что:
 
-Это приводит к таймаутам nginx (> 60 сек для больших файлов).
-
-## Рабочее решение
-
-В `TaskSubmissionWizard` → "Загрузить файлы напрямую" используется **асинхронный паттерн**:
+1. Файлы коммитятся в Git от имени **владельца GITLAB_TOKEN** (обычно администратор)
+2. Функция `estimate_task_from_commits` ищет коммиты по **git_username исполнителя** (`task.assigned_to`)
+3. Коммит от администратора не совпадает с username исполнителя → "No commits found in the task period"
 
 ```text
-┌─────────────────┐      POST /edge/start-file-upload     ┌─────────────────┐
-│    Клиент       │ ──────────────────────────────────────▶│    Backend      │
-│                 │      (multipart/form-data)            │                 │
-│                 │◀────────────────────────────────────── │  Создаёт job    │
-│                 │      { jobId: "xxx" }                 │  Запускает BG   │
-│                 │      HTTP 202 Accepted                │                 │
-└────────┬────────┘                                       └────────┬────────┘
-         │                                                         │
-         │  ┌─────────────────────────────────────────────────────┐│
-         │  │ Background Task:                                    ││
-         │  │ 1. Сохраняет файлы                                  ││
-         │  │ 2. Коммитит в Git                                   ││
-         │  │ 3. Обновляет job.status = "completed"               ││
-         └──┤                                                     ├┘
-            └─────────────────────────────────────────────────────┘
-         │
-         │  POST /edge/check-file-upload { jobId }
-         ├──────────────────────────────────────────────────────────▶
-         │◀───────────────────────────────────────────────────────── { status: "processing" }
-         │  ... poll every 1 sec ...
-         ├──────────────────────────────────────────────────────────▶
-         │◀───────────────────────────────────────────────────────── { status: "completed" }
+Исполнитель (user)          Администратор (admin)
+    │                              │
+    │  Загружает файлы             │
+    └──────────────────────────────▶
+                                   │
+                             GitLab API
+                             commit от admin
+                                   │
+                                   ▼
+                           sha: fc9e30e1...
+                           author: admin ◄──── НЕ СОВПАДАЕТ
+                                   │
+                                   ▼
+                          estimate_task_from_commits()
+                          ищет коммиты от: user ◄──── ИЩЕТ ЭТО
+                                   │
+                                   ▼
+                          "No commits found"
 ```
 
 ## Решение
 
-Использовать **тот же подход** для прикрепления файлов при создании задачи:
-
-### Вариант A (Рекомендуемый): Создать отдельный endpoint для attachments
-
-1. Создать задачу обычным POST `/tasks/create` (быстро)
-2. Если есть файлы → вызвать новый endpoint `/tasks/upload-attachments` (асинхронный)
-3. Поллить статус через `/tasks/check-attachment-upload`
-
-### Вариант B: Переиспользовать существующую инфраструктуру
-
-Использовать существующие endpoints:
-- `/edge/start-file-upload` — уже умеет загружать файлы в Git
-- Модифицировать, чтобы сохранял metadata в `task.attachments`
+Для задач, сданных через file upload, **не использовать поиск коммитов по автору**, а напрямую использовать `commit_sha` из задачи.
 
 ---
 
-## Этап 1: Backend — Создать асинхронный endpoint для attachments
+## Этап 1: Модифицировать логику в edge_file_upload.py
 
-### Новые файлы/изменения
+### Изменение подхода к оценке
 
-**Файл:** `backend/app/api/v1/routers/tasks.py`
+Вместо вызова `estimate_task_from_commits()` (которая ищет коммиты по автору), для file upload:
 
-Добавить endpoints:
-- `POST /tasks/upload-attachments` — принимает файлы, создаёт job, возвращает jobId
-- `POST /tasks/check-attachment-upload` — возвращает статус job
+1. Использовать `task.commit_sha` — мы уже знаем какой коммит содержит файлы
+2. Получить diff этого конкретного коммита
+3. Передать в AI для оценки времени на основе содержимого загруженных файлов
 
-**Логика:**
-1. Endpoint возвращает `HTTP 202 + jobId` за < 1 секунду
-2. Background task:
-   - Загружает файлы в Git (используя `GitProviderService`)
-   - Обновляет `task.attachments` (JSONB)
-   - Обновляет статус job
+### Файл: `backend/app/api/v1/routers/edge_file_upload.py`
 
----
+Заменить блок вызова estimation (строки 367-382) на новую логику:
 
-## Этап 2: Новая модель для job tracking
-
-Можно использовать существующую таблицу `file_upload_jobs` или создать новую `attachment_upload_jobs`.
-
-**Рекомендация:** Переиспользовать `FileUploadJob` с дополнительным полем или просто использовать тот же подход.
-
----
-
-## Этап 3: Frontend — Изменить логику CreateTaskDialog
-
-**Файл:** `src/components/CreateTaskDialog.tsx`
-
-Изменить `handleCreate`:
-
-```typescript
-const handleCreate = async () => {
-  // 1. Создать задачу (быстро, без файлов)
-  const taskResponse = await api.post('/tasks/create', {
-    workspace_uuid: workspace.id,
-    title,
-    description,
-    priority: parseInt(priority),
-    deadline: deadline ? new Date(deadline).toISOString() : null,
-    assigned_to: assignedTo || null,
-  });
-
-  const taskId = taskResponse.id;
-
-  // 2. Если есть файлы — загрузить асинхронно
-  if (files.length > 0) {
-    setStep(2); // Показать "Загрузка файлов..."
-    
-    const formData = new FormData();
-    formData.append('task_id', taskId);
-    files.forEach(f => formData.append('files', f));
-
-    const uploadResponse = await fetch('/api/v1/tasks/upload-attachments', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
-      body: formData,
-    });
-    
-    const { jobId } = await uploadResponse.json();
-    
-    // 3. Поллить статус
-    await pollAttachmentUpload(jobId);
-  }
-  
-  // 4. Показать успех
-  setStep(3);
-};
+```python
+# Trigger time estimation for file upload tasks
+if task.estimate_on_completion and task.started_at:
+    try:
+        # For file uploads, we estimate based on the uploaded files content
+        # rather than searching for commits by author
+        await estimate_file_upload_task(
+            db, 
+            task, 
+            files_info,  # Already extracted file contents
+            task.started_at,
+            now
+        )
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            f"Failed to estimate task hours for task {task_id}: {e}"
+        )
 ```
 
 ---
 
-## Этап 4: UI для отображения прогресса загрузки
+## Этап 2: Создать специализированную функцию оценки для file upload
 
-Добавить промежуточный step с индикатором загрузки файлов (аналогично `file-upload-verification` в TaskSubmissionWizard).
+### Новая функция: `estimate_file_upload_task`
 
----
+Добавить в `edge_file_upload.py` или вынести в отдельный модуль:
 
-## Итоговая архитектура
+```python
+async def estimate_file_upload_task(
+    db: AsyncSession,
+    task: Task,
+    files_info: list[dict],  # [{filename, size, content}]
+    started_at: datetime,
+    completed_at: datetime,
+) -> tuple[float | None, str | None]:
+    """
+    Estimate time for file upload tasks based on file contents.
+    
+    Unlike commit-based estimation, this uses the actual uploaded files
+    since the commit is made by the system, not the assignee.
+    """
+    workspace_id = str(task.workspace_id)
+    
+    # Calculate elapsed time
+    elapsed_hours = (completed_at - started_at).total_seconds() / 3600
+    
+    # Build prompt with file contents
+    files_summary = []
+    for f in files_info:
+        files_summary.append(f"- {f['filename']} ({f['size']} байт)")
+        files_summary.append(f"  Содержимое: {f['content'][:500]}...")
+    
+    prompt = f"""Оцени время выполнения задачи на основе загруженных файлов.
 
-```text
-CreateTaskDialog
-    │
-    ├── Шаг 1: Название + Описание
-    │
-    ├── Шаг 2: Параметры + Выбор файлов
-    │
-    ├── [Нажатие "Создать"]
-    │       │
-    │       ├── POST /tasks/create → создаёт задачу (< 1 сек)
-    │       │
-    │       └── POST /tasks/upload-attachments → возвращает jobId (< 1 сек)
-    │               │
-    │               └── Background: загрузка в Git + обновление task.attachments
-    │
-    ├── Шаг 3: Индикатор загрузки файлов (polling)
-    │
-    └── Шаг 4: Успех
+ЗАДАЧА:
+Название: {task.title}
+Описание: {task.description or 'Нет описания'}
+
+ПЕРИОД РАБОТЫ:
+Начало: {started_at.isoformat()}
+Завершение: {completed_at.isoformat()}
+Прошло времени: {elapsed_hours:.1f} часов
+
+ЗАГРУЖЕННЫЕ ФАЙЛЫ:
+{chr(10).join(files_summary)}
+
+ТВОЯ ЗАДАЧА:
+Оцени, сколько реально часов потребовалось на создание этих файлов/документов.
+Учитывай сложность содержимого и объём работы.
+
+Ответь в формате JSON:
+{{
+    "hours": <число>,
+    "reasoning": "Объяснение оценки"
+}}
+"""
+
+    client = AIClient(db)
+    payload, _ = await client.chat_json(
+        action_key="file_upload_estimation",
+        workspace_id=workspace_id,
+        messages=[
+            {"role": "system", "content": "Ты эксперт по оценке трудозатрат."},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=2000,
+    )
+    
+    hours = payload.get("hours")
+    reasoning = payload.get("reasoning")
+    
+    if hours is not None:
+        task.estimated_hours = float(hours)
+        task.ai_reasoning_summary = {
+            **task.ai_reasoning_summary or {},
+            "estimation": {
+                "hours": hours,
+                "reasoning": reasoning,
+                "method": "file_upload",
+            }
+        }
+        await db.commit()
+        logger.info(f"[FILE-UPLOAD] Task {task.id} estimated at {hours} hours")
+    
+    return hours, reasoning
 ```
 
 ---
 
-## Преимущества
+## Альтернативный вариант: Расширить поиск коммитов
 
-1. **Никаких таймаутов** — HTTP запросы < 1 сек
-2. **Надёжность** — если загрузка файлов упадёт, задача уже создана
-3. **Консистентность** — тот же паттерн, что в "Загрузить файлы напрямую"
-4. **UX** — пользователь видит прогресс загрузки
+Если нужно сохранить единый подход к estimation, можно модифицировать `_collect_commits_for_period`:
+
+1. Добавить параметр `include_commit_sha: str | None`
+2. Если передан `include_commit_sha` — включить этот коммит независимо от автора
+3. В `edge_file_upload.py` передавать `task.commit_sha`
+
+Но первый вариант (специализированная функция) проще и логичнее для file upload сценария.
 
 ---
 
@@ -174,12 +175,13 @@ CreateTaskDialog
 
 | Файл | Изменения |
 |------|-----------|
-| `backend/app/api/v1/routers/tasks.py` | Добавить `upload-attachments`, `check-attachment-upload`, background task |
-| `backend/app/schemas/task.py` | Добавить схемы для новых endpoints |
-| `src/components/CreateTaskDialog.tsx` | Разделить создание и загрузку, добавить polling и step загрузки |
+| `backend/app/api/v1/routers/edge_file_upload.py` | Заменить вызов `estimate_task_from_commits` на новую функцию `estimate_file_upload_task` |
 
 ---
 
-## Удаление старого кода
+## Преимущества решения
 
-Удалить endpoint `/tasks/create-with-attachments` — он больше не нужен (или оставить как fallback для маленьких файлов).
+1. **Логичность**: File upload оценивается по содержимому файлов, а не по коммитам
+2. **Независимость**: Не зависит от того, кто владеет GITLAB_TOKEN
+3. **Точность**: AI видит реальное содержимое файлов, а не только diff коммита
+4. **Простота**: Не требует изменений в общей логике commit-based estimation
