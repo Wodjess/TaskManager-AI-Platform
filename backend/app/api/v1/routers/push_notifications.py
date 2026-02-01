@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +16,8 @@ from app.schemas.push_notification import (
     VapidPublicKeyResponse,
 )
 from app.services.push_notifications import get_vapid_keys
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/push", tags=["push-notifications"])
 
@@ -32,6 +36,7 @@ async def subscribe(
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> PushSubscriptionResponse:
     """Subscribe to push notifications."""
+    # Create or update subscription
     await PushSubscription.create_subscription(
         db=db,
         user_id=current_user.id,
@@ -39,6 +44,16 @@ async def subscribe(
         p256dh=payload.p256dh,
         auth=payload.auth,
     )
+
+    # Clean up old subscriptions for this user (different endpoints)
+    deleted_count = await PushSubscription.delete_other_subscriptions(
+        db=db,
+        user_id=current_user.id,
+        keep_endpoint=payload.endpoint,
+    )
+    if deleted_count > 0:
+        logger.info(f"Cleaned up {deleted_count} old subscriptions for user {current_user.id}")
+
     return PushSubscriptionResponse(
         success=True,
         message="Подписка на уведомления активирована",
