@@ -6,7 +6,9 @@ import base64
 import json
 import logging
 import os
+import time
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import UUID
 
 from cryptography.hazmat.backends import default_backend
@@ -62,6 +64,13 @@ def get_vapid_keys() -> tuple[str | None, str | None, str]:
     if not email.startswith("mailto:"):
         email = f"mailto:{email}"
     
+    # Diagnostic logging
+    if public_key:
+        logger.debug(f"VAPID public key loaded, length: {len(public_key)} chars")
+    if private_key:
+        logger.debug(f"VAPID private key path: {private_key}")
+    logger.debug(f"VAPID email: {email}")
+    
     return public_key, private_key, email
 
 
@@ -108,13 +117,24 @@ async def send_push_notification(
                 "auth": subscription.auth,
             }
         }
+        
+        # Build explicit VAPID claims for better Safari/Apple compatibility
+        parsed_url = urlparse(subscription.endpoint)
+        aud = f"{parsed_url.scheme}://{parsed_url.netloc}"
+        exp = int(time.time()) + (12 * 60 * 60)  # 12 hours from now
+        
+        vapid_claims = {
+            "sub": email,
+            "aud": aud,
+            "exp": exp,
+        }
 
         try:
             webpush(
                 subscription_info=subscription_info,
                 data=payload,
                 vapid_private_key=private_key,
-                vapid_claims={"sub": email},
+                vapid_claims=vapid_claims,
                 timeout=10,  # Prevent hanging on slow endpoints
             )
             sent_count += 1
@@ -132,6 +152,13 @@ async def send_push_notification(
                 f"Push failed for {subscription.id}: status={status_code}, "
                 f"error={str(e)[:100]}, response={response_text}"
             )
+            
+            # Additional logging for Safari/Apple endpoints
+            if "web.push.apple.com" in subscription.endpoint:
+                logger.warning(
+                    f"Safari push failed. aud={aud}, exp={exp}, "
+                    f"email={email}, endpoint={subscription.endpoint[:80]}"
+                )
             
             # If subscription is expired or invalid, mark for deletion
             if status_code in (404, 410):
