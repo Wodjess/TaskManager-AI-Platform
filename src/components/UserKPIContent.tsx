@@ -51,12 +51,17 @@ const UserKPIContent = ({ profile, isAdmin }: UserKPIContentProps) => {
   });
   const [loading, setLoading] = useState(true);
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
+  const [showSalary, setShowSalary] = useState<boolean>(true);
 
   const fetchSettings = async () => {
     if (!currentWorkspaceId) return;
     try {
-      const response = await api.get<{ hours_multiplier: number }>(`/kpi-settings/${currentWorkspaceId}`);
+      const response = await api.get<{ 
+        hours_multiplier: number;
+        show_salary: boolean;
+      }>(`/kpi-settings/${currentWorkspaceId}`);
       setHoursMultiplier(response.hours_multiplier ?? 1);
+      setShowSalary(response.show_salary ?? true);
     } catch (error) {
       console.error('Error fetching settings:', error);
     }
@@ -298,69 +303,71 @@ const UserKPIContent = ({ profile, isAdmin }: UserKPIContentProps) => {
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-1">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <div>
-              <CardTitle>Расчёт зарплаты</CardTitle>
-              <CardDescription className="mt-1.5">
-                За {new Date().toLocaleDateString('ru-RU', {
-                month: 'long',
-                year: 'numeric'
-              })}
-              </CardDescription>
-            </div>
-            <RussianRuble className="h-5 w-5 text-green-500" />
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground">Выполнено задач</p>
-              <p className="text-lg font-bold">{stats.completed}</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs text-muted-foreground">Всего часов</p>
-              <p className="text-lg font-semibold">{stats.totalEstimatedHours.toFixed(1)} ч</p>
-            </div>
-            
-            {/* Show penalty and bonus if they exist */}
-            {(profile?.penalty_percentage > 0 || profile?.bonus_percentage > 0) && (
-              <div className="pt-2 space-y-2 border-t">
-                {profile?.penalty_percentage > 0 && (
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-red-500">Штраф ({profile.penalty_percentage}%):</span>
-                    <span className="font-medium text-red-500">
-                      -{(stats.totalEstimatedHours / ((1 - profile.penalty_percentage / 100) * (1 + (profile.bonus_percentage || 0) / 100)) * profile.penalty_percentage / 100).toFixed(1)} ч
-                    </span>
-                  </div>
-                )}
-                {profile?.bonus_percentage > 0 && (
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-green-600">Награда (+{profile.bonus_percentage}%):</span>
-                    <span className="font-medium text-green-600">
-                      +{(stats.totalEstimatedHours / ((1 - (profile.penalty_percentage || 0) / 100) * (1 + profile.bonus_percentage / 100)) * (1 - (profile.penalty_percentage || 0) / 100) * profile.bonus_percentage / 100).toFixed(1)} ч
-                    </span>
-                  </div>
-                )}
+      {showSalary && (
+        <div className="grid gap-4 md:grid-cols-1">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+              <div>
+                <CardTitle>Расчёт зарплаты</CardTitle>
+                <CardDescription className="mt-1.5">
+                  За {new Date().toLocaleDateString('ru-RU', {
+                  month: 'long',
+                  year: 'numeric'
+                })}
+                </CardDescription>
               </div>
-            )}
-            
-            <div className="pt-3 border-t">
-              <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
-              <p className="text-2xl font-bold text-green-600">
-                {stats.estimatedSalary.toLocaleString('ru-RU', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-              })} ₽
-              </p>
-            </div>
-            {profile?.salary === 0 && (
-              <p className="text-xs text-yellow-600 mt-2">
-                ⚠️ Администратор еще не установил вашу зарплату
-              </p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+              <RussianRuble className="h-5 w-5 text-green-500" />
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">Выполнено задач</p>
+                <p className="text-lg font-bold">{stats.completed}</p>
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">Всего часов</p>
+                <p className="text-lg font-semibold">{stats.totalEstimatedHours.toFixed(1)} ч</p>
+              </div>
+              
+              {/* Show penalty and bonus if they exist */}
+              {(profile?.penalty_percentage > 0 || profile?.bonus_percentage > 0) && (
+                <div className="pt-2 space-y-2 border-t">
+                  {profile?.penalty_percentage > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-red-500">Штраф ({profile.penalty_percentage}%):</span>
+                      <span className="font-medium text-red-500">
+                        -{(stats.totalEstimatedHours / ((1 - profile.penalty_percentage / 100) * (1 + (profile.bonus_percentage || 0) / 100)) * profile.penalty_percentage / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                  {profile?.bonus_percentage > 0 && (
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-green-600">Награда (+{profile.bonus_percentage}%):</span>
+                      <span className="font-medium text-green-600">
+                        +{(stats.totalEstimatedHours / ((1 - (profile.penalty_percentage || 0) / 100) * (1 + profile.bonus_percentage / 100)) * (1 - (profile.penalty_percentage || 0) / 100) * profile.bonus_percentage / 100).toFixed(1)} ч
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+              
+              <div className="pt-3 border-t">
+                <p className="text-xs text-muted-foreground mb-1">Ожидаемая зарплата</p>
+                <p className="text-2xl font-bold text-green-600">
+                  {stats.estimatedSalary.toLocaleString('ru-RU', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2
+                })} ₽
+                </p>
+              </div>
+              {profile?.salary === 0 && (
+                <p className="text-xs text-yellow-600 mt-2">
+                  ⚠️ Администратор еще не установил вашу зарплату
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 };

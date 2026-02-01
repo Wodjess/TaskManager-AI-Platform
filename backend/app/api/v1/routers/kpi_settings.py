@@ -50,12 +50,14 @@ async def get_kpi_settings(
             hours_multiplier=1.0,
             work_start_hour=12,
             work_end_hour=20,
+            show_salary=True,
         )
     return KPISettingsResponse(
         workspace_id=workspace_id,
         hours_multiplier=setting.hours_multiplier or 1.0,
         work_start_hour=setting.work_start_hour if setting.work_start_hour is not None else 12,
         work_end_hour=setting.work_end_hour if setting.work_end_hour is not None else 20,
+        show_salary=setting.show_salary if setting.show_salary is not None else True,
     )
 
 
@@ -76,12 +78,14 @@ async def upsert_kpi_settings(
         setting.hours_multiplier = payload.hours_multiplier
         setting.work_start_hour = payload.work_start_hour
         setting.work_end_hour = payload.work_end_hour
+        setting.show_salary = payload.show_salary
     else:
         setting = KPISetting(
             workspace_id=workspace_id,
             hours_multiplier=payload.hours_multiplier,
             work_start_hour=payload.work_start_hour,
             work_end_hour=payload.work_end_hour,
+            show_salary=payload.show_salary,
         )
         db.add(setting)
 
@@ -92,4 +96,5 @@ async def upsert_kpi_settings(
         hours_multiplier=setting.hours_multiplier,
         work_start_hour=setting.work_start_hour,
         work_end_hour=setting.work_end_hour,
+        show_salary=setting.show_salary,
     )

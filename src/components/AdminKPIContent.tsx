@@ -4,11 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Loader2 } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -113,6 +114,10 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
   const [tempWorkStartHour, setTempWorkStartHour] = useState<string>('12');
   const [tempWorkEndHour, setTempWorkEndHour] = useState<string>('20');
   const [savingWorkingHours, setSavingWorkingHours] = useState(false);
+  
+  // Show salary toggle + Month selector
+  const [showSalary, setShowSalary] = useState<boolean>(true);
+  const [selectedMonth, setSelectedMonth] = useState<Date>(new Date());
 
 
   const fetchUsers = async () => {
@@ -261,10 +266,9 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
 
       const tasksData = taskResponse.items.filter((task) => task.assigned_to);
 
-      // Get current month start and end dates for filtering
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      // Use selectedMonth for filtering instead of current date
+      const monthStart = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
+      const monthEnd = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0, 23, 59, 59);
 
       // Calculate KPIs for each employee
       const kpis: EmployeeKPI[] = (usersData || []).map(user => {
@@ -322,10 +326,9 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     if (!currentWorkspaceId) return;
 
     try {
-      // Get current month start and end dates for filtering
-      const now = new Date();
-      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      // Use selectedMonth for filtering instead of current date
+      const monthStart = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
+      const monthEnd = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0, 23, 59, 59);
 
       const response = await api.post<{ items: Task[] }>('/tasks/list', {
         workspace_uuid: currentWorkspaceId,
@@ -610,6 +613,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
         hours_multiplier: number; 
         work_start_hour: number; 
         work_end_hour: number;
+        show_salary: boolean;
       }>(`/kpi-settings/${currentWorkspaceId}`);
       
       const multiplier = response.hours_multiplier ?? 1;
@@ -622,6 +626,8 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       setWorkEndHour(endHour);
       setTempWorkStartHour(startHour.toString());
       setTempWorkEndHour(endHour.toString());
+      
+      setShowSalary(response.show_salary ?? true);
     } catch (error) {
       console.error('Error fetching settings:', error);
     }
@@ -692,7 +698,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     if (activeTab === 'employee-kpi' && currentWorkspaceId) {
       fetchEmployeeKPIs();
     }
-  }, [activeTab, hoursMultiplier, currentWorkspaceId]);
+  }, [activeTab, hoursMultiplier, currentWorkspaceId, selectedMonth]);
 
 
   const saveWorkingHours = async () => {
@@ -716,6 +722,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
         hours_multiplier: hoursMultiplier,
         work_start_hour: startHour,
         work_end_hour: endHour,
+        show_salary: showSalary,
       });
       
       setWorkStartHour(startHour);
@@ -735,6 +742,58 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
     } finally {
       setSavingWorkingHours(false);
     }
+  };
+  
+  const toggleShowSalary = async (checked: boolean) => {
+    if (!currentWorkspaceId) return;
+    
+    setShowSalary(checked);
+    
+    try {
+      await api.post(`/kpi-settings/${currentWorkspaceId}`, {
+        hours_multiplier: hoursMultiplier,
+        work_start_hour: workStartHour,
+        work_end_hour: workEndHour,
+        show_salary: checked,
+      });
+      
+      toast({
+        title: checked ? "Отображение зарплат включено" : "Отображение зарплат отключено",
+        description: checked 
+          ? "Зарплаты теперь видны в KPI" 
+          : "В KPI отображаются только часы работы",
+      });
+    } catch (error) {
+      console.error('Error saving show_salary:', error);
+      setShowSalary(!checked); // rollback
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: "Не удалось сохранить настройку",
+      });
+    }
+  };
+
+  const formatMonthYear = (date: Date) => {
+    return date.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+  };
+
+  const goToPreviousMonth = () => {
+    setSelectedMonth(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  };
+
+  const goToNextMonth = () => {
+    const now = new Date();
+    const nextMonth = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 1);
+    if (nextMonth <= now) {
+      setSelectedMonth(nextMonth);
+    }
+  };
+
+  const isCurrentMonth = () => {
+    const now = new Date();
+    return selectedMonth.getMonth() === now.getMonth() && 
+           selectedMonth.getFullYear() === now.getFullYear();
   };
 
   if (loading) {
@@ -1085,27 +1144,53 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
             <TabsContent value="employee-kpi">
               <Card>
                 <CardHeader>
-                  <CardTitle>KPI сотрудников</CardTitle>
-                  <CardDescription>
-                    Ожидаемые зарплаты сотрудников за текущий месяц
-                  </CardDescription>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <CardTitle>KPI сотрудников</CardTitle>
+                      <CardDescription className="flex items-center gap-2 mt-2">
+                        {showSalary ? "Ожидаемые зарплаты за" : "Отработанные часы за"}
+                        <div className="flex items-center gap-1">
+                          <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            onClick={goToPreviousMonth}
+                            className="h-7 w-7 p-0"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                          </Button>
+                          <span className="font-medium text-foreground min-w-[140px] text-center">
+                            {formatMonthYear(selectedMonth)}
+                          </span>
+                          <Button 
+                            variant="ghost" 
+                            size="sm" 
+                            onClick={goToNextMonth}
+                            disabled={isCurrentMonth()}
+                            className="h-7 w-7 p-0"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </CardDescription>
+                    </div>
+                  </div>
                 </CardHeader>
                 <CardContent>
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead>Сотрудник</TableHead>
-                        <TableHead className="text-right">Базовая ЗП</TableHead>
-                        <TableHead className="text-right">Стоимость часа</TableHead>
+                        {showSalary && <TableHead className="text-right">Базовая ЗП</TableHead>}
+                        {showSalary && <TableHead className="text-right">Стоимость часа</TableHead>}
                         <TableHead className="text-right">Выполнено задач</TableHead>
                         <TableHead className="text-right">Часов отработано</TableHead>
-                        <TableHead className="text-right">Ожидаемая ЗП</TableHead>
+                        {showSalary && <TableHead className="text-right">Ожидаемая ЗП</TableHead>}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {employeeKPIs.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center text-muted-foreground">
+                          <TableCell colSpan={showSalary ? 6 : 3} className="text-center text-muted-foreground">
                             Нет данных о выполненных задачах за этот месяц
                           </TableCell>
                         </TableRow>
@@ -1122,16 +1207,20 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                                 <span className="font-medium">{kpi.username}</span>
                               </div>
                             </TableCell>
-                            <TableCell className="text-right">
-                              <span className="text-sm">
-                                {kpi.salary.toLocaleString('ru-RU')} ₽
-                              </span>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <span className="text-sm text-muted-foreground">
-                                {(kpi.salary / 160).toFixed(2)} ₽/ч
-                              </span>
-                            </TableCell>
+                            {showSalary && (
+                              <TableCell className="text-right">
+                                <span className="text-sm">
+                                  {kpi.salary.toLocaleString('ru-RU')} ₽
+                                </span>
+                              </TableCell>
+                            )}
+                            {showSalary && (
+                              <TableCell className="text-right">
+                                <span className="text-sm text-muted-foreground">
+                                  {(kpi.salary / 160).toFixed(2)} ₽/ч
+                                </span>
+                              </TableCell>
+                            )}
                             <TableCell className="text-right">
                               <Badge variant="secondary">
                                 {kpi.completedTasksCount}
@@ -1142,31 +1231,35 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                                 {kpi.totalHours.toFixed(1)} ч
                               </span>
                             </TableCell>
-                            <TableCell className="text-right">
-                              <div className="flex items-center justify-end gap-2">
-                                <Coins className="h-4 w-4 text-green-500" />
-                                <span className="font-bold text-lg text-green-600">
-                                  {kpi.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
-                                </span>
-                              </div>
-                            </TableCell>
+                            {showSalary && (
+                              <TableCell className="text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  <Coins className="h-4 w-4 text-green-500" />
+                                  <span className="font-bold text-lg text-green-600">
+                                    {kpi.expectedSalary.toLocaleString('ru-RU', { maximumFractionDigits: 0 })} ₽
+                                  </span>
+                                </div>
+                              </TableCell>
+                            )}
                           </TableRow>
                         ))
                       )}
                     </TableBody>
                   </Table>
-                  <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
-                    <p className="text-sm text-muted-foreground">
-                      <strong>Примечание:</strong> Ожидаемая зарплата рассчитывается на основе выполненных задач за текущий месяц. 
-                      Формула: (Часы × Множитель {hoursMultiplier} × (1 - Штраф%) × (1 + Награда%)) × (Базовая ЗП / 160 часов)
-                    </p>
-                    <p className="text-sm text-red-500">
-                      <strong>Штраф за просрочку:</strong> Если задача закрыта после дедлайна, часы уменьшаются на 5% за каждый просроченный час
-                    </p>
-                    <p className="text-sm text-green-600">
-                      <strong>Награда за раннее закрытие:</strong> Если задача закрыта раньше срока, часы увеличиваются на 0.5% за каждый час (макс. 50%)
-                    </p>
-                  </div>
+                  {showSalary && (
+                    <div className="mt-4 p-4 bg-muted/50 rounded-lg space-y-2">
+                      <p className="text-sm text-muted-foreground">
+                        <strong>Примечание:</strong> Ожидаемая зарплата рассчитывается на основе выполненных задач за выбранный месяц. 
+                        Формула: (Часы × Множитель {hoursMultiplier} × (1 - Штраф%) × (1 + Награда%)) × (Базовая ЗП / 160 часов)
+                      </p>
+                      <p className="text-sm text-red-500">
+                        <strong>Штраф за просрочку:</strong> Если задача закрыта после дедлайна, часы уменьшаются на 5% за каждый просроченный час
+                      </p>
+                      <p className="text-sm text-green-600">
+                        <strong>Награда за раннее закрытие:</strong> Если задача закрыта раньше срока, часы увеличиваются на 0.5% за каждый час (макс. 50%)
+                      </p>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1286,49 +1379,69 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Clock className="h-5 w-5" />
-                    Рабочее время
+                    Настройки KPI
                   </CardTitle>
                   <CardDescription>
-                    Штрафы за просрочку задач начисляются только в рабочие часы
+                    Рабочее время и отображение зарплат
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
-                  <div className="grid grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <Label>Начало рабочего дня</Label>
-                      <Select 
-                        value={tempWorkStartHour} 
-                        onValueChange={setTempWorkStartHour}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Выберите час" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 24 }, (_, i) => (
-                            <SelectItem key={i} value={i.toString()}>
-                              {i.toString().padStart(2, '0')}:00
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                  {/* Show Salary Toggle */}
+                  <div className="flex items-center justify-between p-4 border rounded-lg">
+                    <div className="space-y-0.5">
+                      <Label className="text-base font-medium">Считать зарплату?</Label>
+                      <p className="text-sm text-muted-foreground">
+                        Когда отключено, в KPI отображаются только часы работы без денежных расчётов
+                      </p>
                     </div>
-                    <div className="space-y-2">
-                      <Label>Конец рабочего дня</Label>
-                      <Select 
-                        value={tempWorkEndHour} 
-                        onValueChange={setTempWorkEndHour}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Выберите час" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 24 }, (_, i) => i + 1).map((hour) => (
-                            <SelectItem key={hour} value={hour.toString()}>
-                              {hour.toString().padStart(2, '0')}:00
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                    <Switch
+                      checked={showSalary}
+                      onCheckedChange={toggleShowSalary}
+                    />
+                  </div>
+                  
+                  <div className="border-t pt-6">
+                    <h4 className="text-sm font-medium mb-4">Рабочее время</h4>
+                    <p className="text-sm text-muted-foreground mb-4">
+                      Штрафы за просрочку задач начисляются только в рабочие часы
+                    </p>
+                    <div className="grid grid-cols-2 gap-6">
+                      <div className="space-y-2">
+                        <Label>Начало рабочего дня</Label>
+                        <Select 
+                          value={tempWorkStartHour} 
+                          onValueChange={setTempWorkStartHour}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Выберите час" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Array.from({ length: 24 }, (_, i) => (
+                              <SelectItem key={i} value={i.toString()}>
+                                {i.toString().padStart(2, '0')}:00
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Конец рабочего дня</Label>
+                        <Select 
+                          value={tempWorkEndHour} 
+                          onValueChange={setTempWorkEndHour}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Выберите час" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {Array.from({ length: 24 }, (_, i) => i + 1).map((hour) => (
+                              <SelectItem key={hour} value={hour.toString()}>
+                                {hour.toString().padStart(2, '0')}:00
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
                   </div>
                   
@@ -1365,7 +1478,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                     ) : (
                       <>
                         <Save className="h-4 w-4 mr-2" />
-                        Сохранить
+                        Сохранить рабочее время
                       </>
                     )}
                   </Button>
