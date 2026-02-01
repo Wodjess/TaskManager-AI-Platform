@@ -27,6 +27,73 @@
 </head>
 
   <body>
+    <!-- Initial loader shown before React mounts -->
+    <div id="initial-loader" style="
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: hsl(220 15% 6%);
+      z-index: 9999;
+      transition: opacity 0.3s ease-out;
+    ">
+      <div style="text-align: center;">
+        <h1 style="
+          font-size: 2.25rem;
+          font-weight: 700;
+          letter-spacing: -0.025em;
+          color: hsl(210 20% 93%);
+          margin: 0 0 1.5rem 0;
+          font-family: system-ui, -apple-system, sans-serif;
+        ">SwiftTask</h1>
+        <p style="
+          font-size: 1.125rem;
+          color: hsl(215 10% 50%);
+          margin: 0 0 1.5rem 0;
+          font-family: system-ui, -apple-system, sans-serif;
+        ">Подождите, идёт загрузка вашего пространства...</p>
+        <div style="
+          width: 12rem;
+          height: 0.25rem;
+          background: hsl(220 12% 12%);
+          border-radius: 9999px;
+          overflow: hidden;
+          margin: 0 auto;
+        ">
+          <div style="
+            height: 100%;
+            background: hsl(210 15% 80% / 0.6);
+            border-radius: 9999px;
+            animation: initial-loading-bar 1.5s ease-in-out infinite;
+          "></div>
+        </div>
+      </div>
+    </div>
+    <style>
+      @keyframes initial-loading-bar {
+        0% { width: 0%; margin-left: 0; }
+        50% { width: 50%; margin-left: 25%; }
+        100% { width: 0%; margin-left: 100%; }
+      }
+    </style>
+    <script>
+      // Remove initial loader when React app mounts
+      window.addEventListener('DOMContentLoaded', () => {
+        const checkRoot = setInterval(() => {
+          const root = document.getElementById('root');
+          if (root && root.children.length > 0) {
+            const loader = document.getElementById('initial-loader');
+            if (loader) {
+              loader.style.opacity = '0';
+              setTimeout(() => loader.remove(), 300);
+            }
+            clearInterval(checkRoot);
+          }
+        }, 50);
+      });
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
