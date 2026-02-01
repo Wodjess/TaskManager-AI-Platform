@@ -165,3 +165,39 @@ class TaskAttachment(BaseModel):
     commit_sha: str
     repo: str
     commitInfo: TaskVerifyCommitInfo
+
+
+class StartAttachmentUploadResponse(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+    task_id: str = Field(..., alias="taskId")
+    status: str
+    message: str | None = None
+
+    class Config:
+        populate_by_name = True
+
+
+class CheckAttachmentUploadRequest(BaseModel):
+    job_id: str = Field(..., alias="jobId")
+
+    class Config:
+        populate_by_name = True
+
+
+class AttachmentUploadResult(BaseModel):
+    success: bool
+    commit_sha: str | None = Field(None, alias="commitSha")
+    repo: str | None = None
+    files_uploaded: int = Field(0, alias="filesUploaded")
+
+    class Config:
+        populate_by_name = True
+
+
+class CheckAttachmentUploadResponse(BaseModel):
+    status: str
+    result: AttachmentUploadResult | None = None
+    error_message: str | None = Field(None, alias="errorMessage")
+
+    class Config:
+        populate_by_name = True
