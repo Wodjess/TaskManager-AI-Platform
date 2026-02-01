@@ -1,155 +1,61 @@
 
+# План: Исправление ошибки "Invalid passed field" при оценке задачи
 
-# План: Экран загрузки SwiftTask
+## Диагностика
 
-## Текущее состояние
-
-Сейчас при загрузке показывается простой spinner:
-
-```
-┌─────────────────────────────────────┐
-│                                     │
-│              ⟳ (spinner)            │
-│            Загрузка...              │
-│                                     │
-└─────────────────────────────────────┘
-```
-
-## Предлагаемый дизайн
-
-Брендированный экран загрузки с анимацией:
+Ошибка происходит в функции `_estimate_file_upload_task`:
 
 ```
-┌─────────────────────────────────────┐
-│                                     │
-│                                     │
-│            SwiftTask                │
-│              (лого)                 │
-│                                     │
-│    Подождите, идёт загрузка         │
-│       вашего пространства...        │
-│                                     │
-│          ════════════════           │
-│          (progress bar)             │
-│                                     │
-└─────────────────────────────────────┘
+Failed to estimate task hours for task 223c7cc8-...: 502: Invalid "passed" field
 ```
+
+**Причина**: Метод `client.chat_json()` используется для AI-запроса, который возвращает `{hours, reasoning}`. Но `chat_json` вызывает парсер `_parse_json_content`, который проверяет наличие полей `passed`, `confidence`, `feedback` — это структура для верификации кода, а не для оценки часов.
+
+## Решение
+
+Заменить `chat_json` на `chat_json_payload` — этот метод использует `_parse_json_any_content`, который просто парсит любой JSON без валидации структуры.
 
 ---
 
 ## Изменения
 
-### 1. Создать компонент LoadingScreen
+### Файл: `backend/app/api/v1/routers/edge_file_upload.py`
 
-**Файл:** `src/components/LoadingScreen.tsx`
+**Строки 266-275** — заменить вызов метода:
 
-Отдельный компонент для экрана загрузки с:
-- Название "SwiftTask" крупным шрифтом
-- Текст "Подождите, идёт загрузка вашего пространства..."
-- Плавная анимация появления (fade-in)
-- Анимированный progress bar или пульсирующий индикатор
+```python
+# Было:
+client = AIClient(db)
+payload, _ = await client.chat_json(
+    action_key="file_upload_estimation",
+    workspace_id=workspace_id,
+    messages=[...],
+    max_tokens=2000,
+)
 
-### 2. Обновить Index.tsx
-
-Заменить текущий блок загрузки на новый компонент.
-
-### 3. Добавить начальную загрузку в index.html (опционально)
-
-Для самого первого открытия (до загрузки React) можно добавить статичный экран загрузки в HTML, который исчезнет после монтирования приложения.
-
----
-
-## Техническая реализация
-
-### Компонент LoadingScreen
-
-```typescript
-const LoadingScreen = () => {
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-background">
-      <div className="text-center space-y-6 animate-fade-in">
-        {/* Logo / Brand Name */}
-        <h1 className="text-4xl font-bold tracking-tight">
-          SwiftTask
-        </h1>
-        
-        {/* Loading message */}
-        <p className="text-muted-foreground text-lg">
-          Подождите, идёт загрузка вашего пространства...
-        </p>
-        
-        {/* Animated progress indicator */}
-        <div className="w-48 h-1 bg-muted rounded-full overflow-hidden mx-auto">
-          <div className="h-full bg-primary/60 rounded-full animate-loading-bar" />
-        </div>
-      </div>
-    </div>
-  );
-};
-```
-
-### CSS анимации (index.css)
-
-```css
-@keyframes loading-bar {
-  0% { width: 0%; margin-left: 0; }
-  50% { width: 50%; margin-left: 25%; }
-  100% { width: 0%; margin-left: 100%; }
-}
-
-.animate-loading-bar {
-  animation: loading-bar 1.5s ease-in-out infinite;
-}
-
-@keyframes fade-in {
-  from { opacity: 0; transform: translateY(10px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.animate-fade-in {
-  animation: fade-in 0.5s ease-out forwards;
-}
-```
-
-### Начальная загрузка в index.html
-
-Добавить в `<body>` перед `<div id="root">`:
-
-```html
-<div id="initial-loader" style="...">
-  <div>SwiftTask</div>
-  <div>Подождите, идёт загрузка вашего пространства...</div>
-</div>
-
-<script>
-  // Remove initial loader when React mounts
-  window.addEventListener('load', () => {
-    const loader = document.getElementById('initial-loader');
-    if (loader) {
-      loader.style.opacity = '0';
-      setTimeout(() => loader.remove(), 300);
-    }
-  });
-</script>
+# Станет:
+client = AIClient(db)
+payload = await client.chat_json_payload(
+    action_key="file_upload_estimation",
+    workspace_id=workspace_id,
+    messages=[...],
+    max_tokens=2000,
+)
 ```
 
 ---
 
-## Сводка изменений
+## Сводка
 
-| Файл | Изменение |
-|------|-----------|
-| `src/components/LoadingScreen.tsx` | Создать новый компонент экрана загрузки |
-| `src/pages/Index.tsx` | Заменить текущий spinner на LoadingScreen |
-| `src/index.css` | Добавить анимации для loading bar и fade-in |
-| `index.html` | Добавить начальный loader для первой загрузки |
+| Файл | Строки | Изменение |
+|------|--------|-----------|
+| `backend/app/api/v1/routers/edge_file_upload.py` | 267-275 | Заменить `chat_json` на `chat_json_payload` |
 
 ---
 
 ## Результат
 
-- При первом открытии (до загрузки React) показывается брендированный экран
-- После загрузки React показывается анимированный компонент
-- Плавные переходы между состояниями
-- Профессиональный вид и улучшенный UX
-
+После исправления:
+- AI-оценка часов будет работать корректно
+- Ответ `{hours, reasoning}` будет парситься без валидации структуры верификации
+- Задача будет успешно завершена с автоматической оценкой времени
