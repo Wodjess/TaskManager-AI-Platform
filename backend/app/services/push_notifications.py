@@ -119,9 +119,13 @@ async def send_push_notification(
             sent_count += 1
             logger.debug(f"Push notification sent to subscription {subscription.id}")
         except WebPushException as e:
-            logger.error(f"Failed to send push notification: {e}")
+            status_code = e.response.status_code if e.response else None
+            logger.warning(
+                f"Push notification failed for subscription {subscription.id}: "
+                f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
+            )
             # If subscription is expired or invalid, mark for deletion
-            if e.response and e.response.status_code in (404, 410):
+            if status_code in (404, 410):
                 failed_endpoints.append(subscription.endpoint)
 
     # Clean up expired subscriptions

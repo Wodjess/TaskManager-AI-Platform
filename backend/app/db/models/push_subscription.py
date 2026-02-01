@@ -95,3 +95,19 @@ class PushSubscription(Base):
             await db.commit()
             return True
         return False
+
+    @classmethod
+    async def delete_other_subscriptions(
+        cls, db: AsyncSession, user_id: UUID, keep_endpoint: str
+    ) -> int:
+        """Delete all subscriptions for user except the specified endpoint."""
+        from sqlalchemy import delete
+
+        result = await db.execute(
+            delete(cls).where(
+                cls.user_id == user_id,
+                cls.endpoint != keep_endpoint
+            )
+        )
+        await db.commit()
+        return result.rowcount
