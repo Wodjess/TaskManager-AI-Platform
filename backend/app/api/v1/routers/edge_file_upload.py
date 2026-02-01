@@ -264,7 +264,7 @@ async def _estimate_file_upload_task(
 """
 
     client = AIClient(db)
-    payload, _ = await client.chat_json(
+    payload = await client.chat_json_payload(
         action_key="file_upload_estimation",
         workspace_id=workspace_id,
         messages=[
