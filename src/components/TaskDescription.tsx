@@ -1,12 +1,50 @@
 import { useState, useMemo, useRef, useEffect, Children, isValidElement, cloneElement } from 'react';
 import { Button } from '@/components/ui/button';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Download } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import * as XLSX from 'xlsx';
+
+// Separate component for table with download button
+const DownloadableTable = ({ children }: { children: React.ReactNode }) => {
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [isHovered, setIsHovered] = useState(false);
+  
+  const downloadAsExcel = () => {
+    if (!tableRef.current) return;
+    
+    const workbook = XLSX.utils.table_to_book(tableRef.current, { sheet: 'Sheet1' });
+    XLSX.writeFile(workbook, 'table.xlsx');
+  };
+  
+  return (
+    <div 
+      className="relative overflow-x-auto my-4 not-prose"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+    >
+      <Button
+        size="sm"
+        variant="secondary"
+        className={cn(
+          "absolute right-2 top-2 h-7 px-2 gap-1.5 text-xs transition-opacity z-10",
+          isHovered ? "opacity-100" : "opacity-0"
+        )}
+        onClick={downloadAsExcel}
+      >
+        <Download className="h-3.5 w-3.5" />
+        Excel
+      </Button>
+      <table ref={tableRef} className="min-w-full border-collapse border border-border rounded-lg overflow-hidden">
+        {children}
+      </table>
+    </div>
+  );
+};
 
 interface TaskDescriptionProps {
   description: string;
@@ -161,13 +199,7 @@ const TaskDescription = ({
               {children}
             </a>
           ),
-          table: ({ children }) => (
-            <div className="overflow-x-auto my-4 not-prose">
-              <table className="min-w-full border-collapse border border-border rounded-lg overflow-hidden">
-                {children}
-              </table>
-            </div>
-          ),
+          table: ({ children }) => <DownloadableTable>{children}</DownloadableTable>,
           thead: ({ children }) => (
             <thead className="bg-muted/50">{children}</thead>
           ),
