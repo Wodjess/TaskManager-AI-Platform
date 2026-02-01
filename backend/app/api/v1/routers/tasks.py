@@ -1,18 +1,26 @@
 import base64
+import uuid as uuid_module
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, get_current_user
+from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.file_upload_job import FileUploadJob
 from app.db.models.task import Task
 from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
+from app.db.session import SessionLocal
 from app.schemas.task import (
+    AttachmentUploadResult,
+    CheckAttachmentUploadRequest,
+    CheckAttachmentUploadResponse,
+    StartAttachmentUploadResponse,
     TaskCreateRequest,
     TaskDeleteRequest,
     TaskDownloadAttachmentRequest,
@@ -544,3 +552,287 @@ async def download_attachment(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to download attachment",
         )
+
+
+# ==================== Async Attachment Upload ====================
+
+async def _run_attachment_upload(
+    job_id: uuid_module.UUID,
+    workspace_id: str,
+    task_id: uuid_module.UUID,
+    task_title: str,
+    files_content: list[dict],  # [{filename, content_bytes, size}]
+):
+    """Background task for uploading attachments to Git repository."""
+    async with SessionLocal() as db:
+        try:
+            job = await db.get(FileUploadJob, job_id)
+            if not job:
+                return
+
+            job.status = "processing"
+            job.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+            print(f"[ATTACHMENT-UPLOAD] Starting upload for job {job_id}", flush=True)
+
+            now = datetime.now(timezone.utc)
+            commit_sha = None
+            repo_name = None
+            attachments = []
+
+            try:
+                git_service = GitProviderService(db)
+                repo_info = await git_service.find_or_create_uploaded_files_repo(workspace_id)
+                repo_name = repo_info.get("full_name") or repo_info.get("path_with_namespace")
+                default_branch = repo_info.get("default_branch", "main")
+                
+                # Prepare files for commit
+                commit_files = []
+                for f in files_content:
+                    file_path = f"task-attachments/{task_id}/{f['filename']}"
+                    content_b64 = base64.b64encode(f["content_bytes"]).decode("utf-8")
+                    commit_files.append({
+                        "path": file_path,
+                        "content_b64": content_b64,
+                        "encoding": "base64",
+                    })
+                    
+                    attachments.append({
+                        "filename": f["filename"],
+                        "path": file_path,
+                        "size": f["size"],
+                        "uploaded_at": now.isoformat(),
+                        "repo": repo_name,
+                    })
+                
+                commit_message = f"Add attachments for task: {task_title}"
+                
+                commit_result = await git_service.commit_files_to_repo(
+                    workspace_id=workspace_id,
+                    repo=repo_name,
+                    files=commit_files,
+                    commit_message=commit_message,
+                    branch=default_branch,
+                )
+                commit_sha = commit_result.get("sha") or commit_result.get("id")
+                
+                # Add commit_sha to all attachments
+                for att in attachments:
+                    att["commit_sha"] = commit_sha
+                
+                print(f"[ATTACHMENT-UPLOAD] Files committed: {commit_sha}", flush=True)
+                    
+            except Exception as e:
+                print(f"[ATTACHMENT-UPLOAD] Failed to commit files: {e}", flush=True)
+                raise
+
+            # Update task with attachments
+            task = await db.get(Task, task_id)
+            if task:
+                existing_attachments = task.attachments or []
+                task.attachments = existing_attachments + attachments
+                task.updated_at = now
+                await db.commit()
+                print(f"[ATTACHMENT-UPLOAD] Task {task_id} updated with {len(attachments)} attachments", flush=True)
+
+            # Update job
+            job.status = "completed"
+            job.result = {
+                "success": True,
+                "commit_sha": commit_sha,
+                "repo": repo_name,
+                "files_uploaded": len(files_content),
+            }
+            job.completed_at = now
+            job.updated_at = now
+            await db.commit()
+
+            print(f"[ATTACHMENT-UPLOAD] Upload completed successfully", flush=True)
+
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            now = datetime.now(timezone.utc)
+            job = await db.get(FileUploadJob, job_id)
+            if job:
+                job.status = "failed"
+                job.error_message = str(exc)
+                job.completed_at = now
+                job.updated_at = now
+                await db.commit()
+
+
+@router.post(
+    "/upload-attachments",
+    response_model=StartAttachmentUploadResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_attachment_upload(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    task_id: Annotated[str, Form()],
+    workspace_uuid: Annotated[str, Form()],
+    task_title: Annotated[str, Form()],
+    files: list[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> StartAttachmentUploadResponse:
+    """Start async attachment upload job for a task."""
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    # Validate file count
+    if len(files) > MAX_FILES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Maximum {MAX_FILES} files allowed"
+        )
+    
+    if len(files) == 0 or not files[0].filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one file is required"
+        )
+
+    # Check workspace membership
+    membership = await WorkspaceMember.fetch_member(
+        db, current_user.id, workspace_uuid
+    )
+    if not membership:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    if membership.role not in ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace administrators can upload attachments",
+        )
+
+    # Validate task exists and belongs to workspace
+    try:
+        task_uuid = uuid_module.UUID(task_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid task ID",
+        ) from exc
+
+    task = await db.get(Task, task_uuid)
+    if not task:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+    if task.workspace_id and str(task.workspace_id) != workspace_uuid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Task does not belong to workspace",
+        )
+
+    # Read and validate files
+    files_content = []
+    files_metadata = []
+    
+    for file in files:
+        if not file.filename:
+            continue
+        content = await file.read()
+        file_size = len(content)
+        
+        if file_size > MAX_FILE_SIZE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"File {file.filename} exceeds {MAX_FILE_SIZE // (1024*1024)}MB limit"
+            )
+        
+        files_content.append({
+            "filename": file.filename,
+            "content_bytes": content,
+            "size": file_size,
+        })
+        
+        files_metadata.append({
+            "filename": file.filename,
+            "size": file_size,
+            "content_type": file.content_type or "application/octet-stream",
+        })
+
+    logger.info(
+        f"upload-attachments: task={task_id}, files_count={len(files_content)}, "
+        f"files={[f['filename'] for f in files_content]}"
+    )
+
+    # Create job
+    job = FileUploadJob(
+        task_id=task_uuid,
+        workspace_id=uuid_module.UUID(workspace_uuid),
+        status="pending",
+        files_metadata=files_metadata,
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+
+    # Start background task
+    background_tasks.add_task(
+        _run_attachment_upload,
+        job.id,
+        workspace_uuid,
+        task_uuid,
+        task_title,
+        files_content,
+    )
+
+    return StartAttachmentUploadResponse(
+        job_id=str(job.id),
+        task_id=task_id,
+        status="pending",
+        message="Attachment upload started",
+    )
+
+
+@router.post(
+    "/check-attachment-upload",
+    response_model=CheckAttachmentUploadResponse,
+)
+async def check_attachment_upload(
+    payload: CheckAttachmentUploadRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> CheckAttachmentUploadResponse:
+    """Check attachment upload job status."""
+    try:
+        job_uuid = uuid_module.UUID(payload.job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid job ID",
+        ) from exc
+
+    job = await db.get(FileUploadJob, job_uuid)
+    if not job:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Upload job not found"
+        )
+
+    # IDOR protection: verify workspace ownership
+    if not current_user.is_super_admin:
+        membership = await WorkspaceMember.fetch_member(
+            db, current_user.id, str(job.workspace_id)
+        )
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied to this job"
+            )
+
+    result = None
+    if job.result:
+        result = AttachmentUploadResult(
+            success=job.result.get("success", False),
+            commit_sha=job.result.get("commit_sha"),
+            repo=job.result.get("repo"),
+            files_uploaded=job.result.get("files_uploaded", 0),
+        )
+
+    return CheckAttachmentUploadResponse(
+        status=job.status,
+        result=result,
+        error_message=job.error_message,
+    )

@@ -5,9 +5,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Progress } from '@/components/ui/progress';
 import { api, getAccessToken } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
-import { ArrowRight, ArrowLeft, Check, Loader2, Upload, X, FileText, File } from 'lucide-react';
+import { ArrowRight, ArrowLeft, Check, Loader2, Upload, X, FileText, File, CheckCircle2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface User {
@@ -31,6 +32,8 @@ interface CreateTaskDialogProps {
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+const POLL_INTERVAL = 1000; // 1 second
+const MAX_POLL_TIME = 15 * 60 * 1000; // 15 minutes
 
 const getFileIcon = (filename: string) => {
   const ext = filename.split('.').pop()?.toLowerCase();
@@ -47,6 +50,9 @@ const formatFileSize = (bytes: number) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
+// Steps: 0 = Basic Info, 1 = Details + Files, 2 = Uploading Files, 3 = Success
+type DialogStep = 0 | 1 | 2 | 3;
+
 const CreateTaskDialog = ({ 
   open, 
   onOpenChange, 
@@ -54,7 +60,7 @@ const CreateTaskDialog = ({
   workspace, 
   onTaskCreated 
 }: CreateTaskDialogProps) => {
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState<DialogStep>(0);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState('5');
@@ -67,6 +73,11 @@ const CreateTaskDialog = ({
   const [files, setFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  
+  // Async upload state
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
+  const pollStartTimeRef = useRef<number>(0);
   
   const { toast } = useToast();
   const closeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -87,6 +98,8 @@ const CreateTaskDialog = ({
         setAssignedTo('');
         setCreatedTaskInfo(null);
         setFiles([]);
+        setUploadProgress(0);
+        setUploadStatus('');
       }, 300);
     }
   }, [open]);
@@ -171,6 +184,56 @@ const CreateTaskDialog = ({
     setStep(0);
   };
 
+  // Poll for attachment upload status
+  const pollAttachmentUpload = async (jobId: string): Promise<boolean> => {
+    pollStartTimeRef.current = Date.now();
+    
+    const poll = async (): Promise<boolean> => {
+      try {
+        const elapsed = Date.now() - pollStartTimeRef.current;
+        if (elapsed >= MAX_POLL_TIME) {
+          throw new Error('Превышено время ожидания загрузки файлов (15 минут)');
+        }
+        
+        // Update progress (fake progress based on time, capped at 90%)
+        const progressPercent = Math.min(90, (elapsed / MAX_POLL_TIME) * 100 + 10);
+        setUploadProgress(progressPercent);
+        
+        const response = await api.post<{
+          status: string;
+          result?: { success: boolean; filesUploaded: number; commitSha?: string };
+          errorMessage?: string;
+        }>('/tasks/check-attachment-upload', { jobId });
+        
+        if (response.status === 'completed') {
+          setUploadProgress(100);
+          if (response.result?.success) {
+            setUploadStatus(`Загружено файлов: ${response.result.filesUploaded}`);
+            return true;
+          } else {
+            throw new Error('Загрузка завершилась с ошибкой');
+          }
+        }
+        
+        if (response.status === 'failed') {
+          throw new Error(response.errorMessage || 'Не удалось загрузить файлы');
+        }
+        
+        // Still processing
+        setUploadStatus('Загружаем файлы в репозиторий...');
+        
+        // Continue polling
+        await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL));
+        return poll();
+        
+      } catch (error) {
+        throw error;
+      }
+    };
+    
+    return poll();
+  };
+
   const handleCreate = async () => {
     if (!workspace) {
       toast({
@@ -184,16 +247,28 @@ const CreateTaskDialog = ({
     setIsLoading(true);
 
     try {
-      // If we have files, use the multipart endpoint
+      // Step 1: Create task (fast, without files)
+      const taskResponse = await api.post<{ id: string }>('/tasks/create', {
+        workspace_uuid: workspace.id,
+        title,
+        description: description || null,
+        priority: parseInt(priority),
+        deadline: deadline ? new Date(deadline).toISOString() : null,
+        assigned_to: assignedTo || null,
+      });
+
+      const taskId = taskResponse.id;
+
+      // Step 2: If we have files, upload them asynchronously
       if (files.length > 0) {
+        setStep(2); // Show upload progress step
+        setUploadStatus('Начинаем загрузку файлов...');
+        setUploadProgress(5);
+
         const formData = new FormData();
+        formData.append('task_id', taskId);
         formData.append('workspace_uuid', workspace.id);
-        formData.append('title', title);
-        formData.append('description', description || '');
-        formData.append('priority', priority);
-        formData.append('deadline', deadline ? new Date(deadline).toISOString() : '');
-        formData.append('assigned_to', assignedTo || '');
-        formData.append('estimate_on_completion', 'false');
+        formData.append('task_title', title);
         
         files.forEach(file => {
           formData.append('files', file);
@@ -202,58 +277,35 @@ const CreateTaskDialog = ({
         const RAW_API_URL = import.meta.env.VITE_API_URL || 'https://dev.swifttask.ru/api/v1';
         const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, '');
         
-        // Use AbortController for timeout handling (120 seconds for large files)
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 120000);
-        
-        try {
-          const response = await fetch(`${API_URL}/tasks/create-with-attachments`, {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${getAccessToken()}`,
-            },
-            body: formData,
-            signal: controller.signal,
-          });
-          
-          clearTimeout(timeoutId);
-
-          if (!response.ok) {
-            const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.detail || 'Ошибка сервера при создании задачи');
-          }
-        } catch (fetchError: any) {
-          clearTimeout(timeoutId);
-          
-          if (fetchError.name === 'AbortError') {
-            throw new Error('Превышено время ожидания (2 минуты). Попробуйте загрузить меньше файлов или файлы меньшего размера.');
-          }
-          
-          // More descriptive network errors
-          if (fetchError.message === 'Failed to fetch') {
-            throw new Error('Ошибка сети. Проверьте подключение к интернету и попробуйте снова.');
-          }
-          
-          throw fetchError;
-        }
-      } else {
-        // No files, use regular endpoint
-        await api.post('/tasks/create', {
-          workspace_uuid: workspace.id,
-          title,
-          description: description || null,
-          priority: parseInt(priority),
-          deadline: deadline ? new Date(deadline).toISOString() : null,
-          assigned_to: assignedTo || null,
+        // Start upload job (returns immediately with jobId)
+        const uploadResponse = await fetch(`${API_URL}/tasks/upload-attachments`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${getAccessToken()}`,
+          },
+          body: formData,
         });
+        
+        if (!uploadResponse.ok) {
+          const errorData = await uploadResponse.json().catch(() => ({}));
+          throw new Error(errorData.detail || 'Не удалось начать загрузку файлов');
+        }
+
+        const { jobId } = await uploadResponse.json();
+        setUploadProgress(10);
+        setUploadStatus('Загружаем файлы в репозиторий...');
+        
+        // Poll for completion
+        await pollAttachmentUpload(jobId);
       }
 
+      // Step 3: Show success
       const assignee = assignedTo 
         ? users.find(u => u.id === assignedTo)?.full_name || 'Неизвестный'
         : 'Не назначен';
 
       setCreatedTaskInfo({ title, assignee });
-      setStep(2);
+      setStep(3);
       onTaskCreated();
 
       closeTimeoutRef.current = setTimeout(() => {
@@ -267,24 +319,34 @@ const CreateTaskDialog = ({
         title: "Ошибка создания задачи",
         description: error?.message || "Не удалось создать задачу",
       });
+      // If upload failed, go back to step 1 so user can retry
+      if (step === 2) {
+        setStep(1);
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
-  const StepIndicator = () => (
-    <div className="flex justify-center gap-2 mb-6">
-      {[0, 1, 2].map((s) => (
-        <div
-          key={s}
-          className={cn(
-            "w-2 h-2 rounded-full transition-all duration-300",
-            step === s ? "bg-primary w-6" : "bg-muted-foreground/30"
-          )}
-        />
-      ))}
-    </div>
-  );
+  const StepIndicator = () => {
+    // Show 3 dots for normal flow, but step 2 (upload) is internal/hidden
+    const displaySteps = files.length > 0 ? [0, 1, 2, 3] : [0, 1, 3];
+    const activeIndex = displaySteps.indexOf(step);
+    
+    return (
+      <div className="flex justify-center gap-2 mb-6">
+        {displaySteps.map((s, i) => (
+          <div
+            key={s}
+            className={cn(
+              "w-2 h-2 rounded-full transition-all duration-300",
+              activeIndex === i ? "bg-primary w-6" : "bg-muted-foreground/30"
+            )}
+          />
+        ))}
+      </div>
+    );
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -472,6 +534,34 @@ const CreateTaskDialog = ({
               </div>
             </div>
 
+            {/* Step 2: File Upload Progress */}
+            <div 
+              className="w-full flex-shrink-0 p-6 flex flex-col"
+              style={{ minWidth: '100%' }}
+            >
+              <StepIndicator />
+              <div className="flex-1 flex flex-col items-center justify-center">
+                <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-6">
+                  <Upload className="w-8 h-8 text-primary animate-pulse" />
+                </div>
+                <h2 className="text-2xl font-bold text-center mb-4">Загрузка файлов</h2>
+                
+                <div className="w-full max-w-md space-y-4">
+                  <Progress value={uploadProgress} className="h-2" />
+                  <p className="text-center text-muted-foreground">
+                    {uploadStatus || 'Подготовка...'}
+                  </p>
+                  <p className="text-center text-sm text-muted-foreground">
+                    {files.length} {files.length === 1 ? 'файл' : files.length < 5 ? 'файла' : 'файлов'}
+                  </p>
+                </div>
+                
+                <p className="text-xs text-muted-foreground mt-8">
+                  Пожалуйста, не закрывайте это окно
+                </p>
+              </div>
+            </div>
+
             {/* Step 3: Success */}
             <div 
               className="w-full flex-shrink-0 p-6 flex flex-col"
@@ -480,7 +570,7 @@ const CreateTaskDialog = ({
               <StepIndicator />
               <div className="flex-1 flex flex-col items-center justify-center">
                 <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
-                  <Check className="w-8 h-8 text-primary" />
+                  <CheckCircle2 className="w-8 h-8 text-primary" />
                 </div>
                 <h2 className="text-2xl font-bold text-center mb-2">Задача создана!</h2>
                 {createdTaskInfo && (
