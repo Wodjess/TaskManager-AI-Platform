@@ -1351,7 +1351,7 @@ async def _stream_with_tools(
         elif use_responses_api:
             # OpenAI Responses API streaming (for gpt-5.1-codex-max)
             async for event_str in _stream_responses_api(
-                db, workspace_id, client, endpoint, headers, payload, messages, iteration
+                db, workspace_id, client, endpoint, headers, payload, messages, iteration, session_id
             ):
                 if event_str == "__CONTINUE__":
                     break  # Continue to next iteration with updated messages
@@ -1522,6 +1522,7 @@ async def _stream_responses_api(
     payload: dict,
     messages: list[dict],
     iteration: int,
+    session_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Stream from OpenAI Responses API with tool calling support."""
     timeout = httpx.Timeout(300.0)
@@ -1622,7 +1623,7 @@ async def _stream_responses_api(
                     yield f"data: {json.dumps({'type': 'tool_call_update', 'name': fc['name'], 'query': tool_args.get('query', '')})}\n\n"
 
                     result, event = await _execute_tool(
-                        db, workspace_id, client, fc["name"], tool_args
+                        db, workspace_id, client, fc["name"], tool_args, session_id
                     )
                     
                     print(f"[CREATION-SPACE] Tool result length: {len(result)}", flush=True)
