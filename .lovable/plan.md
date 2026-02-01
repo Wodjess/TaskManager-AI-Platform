@@ -1,169 +1,185 @@
 
-# План: Исправление загрузки файлов при создании задачи
+# План: Переделать загрузку файлов по аналогии с рабочей реализацией
 
 ## Проблема
 
-При создании задачи с прикреплёнными файлами через `/tasks/create-with-attachments` возникает ошибка "Failed to fetch". Сервер логирует успешный OPTIONS запрос, но POST запрос не появляется в логах.
+В `CreateTaskDialog` загрузка файлов реализована **синхронно** через endpoint `/tasks/create-with-attachments`, который пытается за один HTTP-запрос:
+1. Создать задачу
+2. Загрузить файлы в Git
+3. Вернуть результат
 
-## Анализ
+Это приводит к таймаутам nginx (> 60 сек для больших файлов).
 
-После изучения кода установлено:
+## Рабочее решение
 
-1. **Логика выбора Git провайдера корректна** - метод `_resolve_provider` первым проверяет GITLAB_TOKEN, затем GITHUB_TOKEN
-2. **Странный лог `/auth/github/redirect`** - это НЕ из нашего кода (поиск по проекту не нашёл такого маршрута)
-3. **Ошибка "Failed to fetch"** указывает на сетевую проблему или таймаут
-
-## Вероятные причины
+В `TaskSubmissionWizard` → "Загрузить файлы напрямую" используется **асинхронный паттерн**:
 
 ```text
-┌─────────────────────────────────────────────────────────────┐
-│         Клиент отправляет POST запрос                       │
-└─────────────────────────────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│  OPTIONS запрос проходит (200 OK) - логируется              │
-└─────────────────────────────────────────────────────────────┘
-                           │
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│  POST запрос... НЕ логируется - где-то обрывается          │
-│                                                             │
-│  Возможные причины:                                         │
-│  1. Таймаут на стороне reverse proxy (nginx)               │
-│  2. Большой размер файла превышает лимит                   │
-│  3. Ошибка в middleware до FastAPI                         │
-│  4. Ошибка при валидации multipart/form-data               │
-└─────────────────────────────────────────────────────────────┘
+┌─────────────────┐      POST /edge/start-file-upload     ┌─────────────────┐
+│    Клиент       │ ──────────────────────────────────────▶│    Backend      │
+│                 │      (multipart/form-data)            │                 │
+│                 │◀────────────────────────────────────── │  Создаёт job    │
+│                 │      { jobId: "xxx" }                 │  Запускает BG   │
+│                 │      HTTP 202 Accepted                │                 │
+└────────┬────────┘                                       └────────┬────────┘
+         │                                                         │
+         │  ┌─────────────────────────────────────────────────────┐│
+         │  │ Background Task:                                    ││
+         │  │ 1. Сохраняет файлы                                  ││
+         │  │ 2. Коммитит в Git                                   ││
+         │  │ 3. Обновляет job.status = "completed"               ││
+         └──┤                                                     ├┘
+            └─────────────────────────────────────────────────────┘
+         │
+         │  POST /edge/check-file-upload { jobId }
+         ├──────────────────────────────────────────────────────────▶
+         │◀───────────────────────────────────────────────────────── { status: "processing" }
+         │  ... poll every 1 sec ...
+         ├──────────────────────────────────────────────────────────▶
+         │◀───────────────────────────────────────────────────────── { status: "completed" }
 ```
 
-## Этапы исправления
+## Решение
 
-### Этап 1: Добавить логирование в endpoint
+Использовать **тот же подход** для прикрепления файлов при создании задачи:
 
-Добавить детальное логирование в начале endpoint для отслеживания входящих запросов.
+### Вариант A (Рекомендуемый): Создать отдельный endpoint для attachments
 
-**Файл:** `backend/app/api/v1/routers/tasks.py`
+1. Создать задачу обычным POST `/tasks/create` (быстро)
+2. Если есть файлы → вызвать новый endpoint `/tasks/upload-attachments` (асинхронный)
+3. Поллить статус через `/tasks/check-attachment-upload`
 
-**Изменения:**
-- Добавить логирование сразу после входа в функцию
-- Логировать информацию о файлах (количество, размеры, имена)
-- Логировать workspace_uuid для отладки
+### Вариант B: Переиспользовать существующую инфраструктуру
 
----
-
-### Этап 2: Улучшить обработку ошибок Git провайдера
-
-Добавить явную проверку и информативные сообщения об ошибках при отсутствии Git провайдера.
-
-**Файл:** `backend/app/api/v1/routers/tasks.py`
-
-**Изменения:**
-- Проверять наличие Git провайдера ДО попытки загрузки файлов
-- Возвращать понятное сообщение об ошибке, если провайдер не настроен
-- Не глотать HTTPException при загрузке файлов
+Использовать существующие endpoints:
+- `/edge/start-file-upload` — уже умеет загружать файлы в Git
+- Модифицировать, чтобы сохранял metadata в `task.attachments`
 
 ---
 
-### Этап 3: Добавить таймаут и retry на фронтенде
+## Этап 1: Backend — Создать асинхронный endpoint для attachments
 
-Добавить обработку таймаутов и более информативные сообщения об ошибках.
+### Новые файлы/изменения
+
+**Файл:** `backend/app/api/v1/routers/tasks.py`
+
+Добавить endpoints:
+- `POST /tasks/upload-attachments` — принимает файлы, создаёт job, возвращает jobId
+- `POST /tasks/check-attachment-upload` — возвращает статус job
+
+**Логика:**
+1. Endpoint возвращает `HTTP 202 + jobId` за < 1 секунду
+2. Background task:
+   - Загружает файлы в Git (используя `GitProviderService`)
+   - Обновляет `task.attachments` (JSONB)
+   - Обновляет статус job
+
+---
+
+## Этап 2: Новая модель для job tracking
+
+Можно использовать существующую таблицу `file_upload_jobs` или создать новую `attachment_upload_jobs`.
+
+**Рекомендация:** Переиспользовать `FileUploadJob` с дополнительным полем или просто использовать тот же подход.
+
+---
+
+## Этап 3: Frontend — Изменить логику CreateTaskDialog
 
 **Файл:** `src/components/CreateTaskDialog.tsx`
 
-**Изменения:**
-- Использовать AbortController для управления таймаутом (60 секунд)
-- Показывать более детальные сообщения об ошибках
-- Добавить информацию о прогрессе загрузки
-
----
-
-### Этап 4: Проверка конфигурации сервера
-
-Проверить и при необходимости увеличить лимиты на сервере.
-
-**Файлы:**
-- nginx.conf или docker-compose.yml (если есть)
-- uvicorn параметры запуска
-
-**Проверить:**
-- `client_max_body_size` в nginx (должен быть минимум 100MB)
-- Таймауты proxy_read_timeout, proxy_send_timeout
-
----
-
-## Техническое решение
-
-### Backend: Улучшенная обработка ошибок
-
-```python
-@router.post("/create-with-attachments", response_model=TaskResponse)
-async def create_task_with_attachments(
-    # ... параметры ...
-) -> TaskResponse:
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    # Логируем входящий запрос
-    logger.info(f"create-with-attachments: workspace={workspace_uuid}, title={title}, files_count={len(files)}")
-    
-    # ... проверка membership ...
-    
-    # Проверяем наличие Git провайдера ДО создания задачи
-    if files and len(files) > 0 and files[0].filename:
-        git_service = GitProviderService(db)
-        try:
-            provider = await git_service.get_provider_config(workspace_uuid)
-            logger.info(f"Using git provider: {provider.provider}")
-        except HTTPException as e:
-            logger.error(f"Git provider not configured: {e.detail}")
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Для загрузки файлов необходимо настроить Git провайдер (GitLab или GitHub) в настройках workspace"
-            )
-    
-    # ... остальная логика ...
-```
-
-### Frontend: Добавление таймаута
+Изменить `handleCreate`:
 
 ```typescript
 const handleCreate = async () => {
-  // ... валидация ...
-  
+  // 1. Создать задачу (быстро, без файлов)
+  const taskResponse = await api.post('/tasks/create', {
+    workspace_uuid: workspace.id,
+    title,
+    description,
+    priority: parseInt(priority),
+    deadline: deadline ? new Date(deadline).toISOString() : null,
+    assigned_to: assignedTo || null,
+  });
+
+  const taskId = taskResponse.id;
+
+  // 2. Если есть файлы — загрузить асинхронно
   if (files.length > 0) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 60000); // 60 сек
+    setStep(2); // Показать "Загрузка файлов..."
     
-    try {
-      const response = await fetch(`${API_URL}/tasks/create-with-attachments`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${getAccessToken()}` },
-        body: formData,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Ошибка сервера');
-      }
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        throw new Error('Превышено время ожидания. Попробуйте загрузить меньше файлов.');
-      }
-      throw error;
-    }
+    const formData = new FormData();
+    formData.append('task_id', taskId);
+    files.forEach(f => formData.append('files', f));
+
+    const uploadResponse = await fetch('/api/v1/tasks/upload-attachments', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData,
+    });
+    
+    const { jobId } = await uploadResponse.json();
+    
+    // 3. Поллить статус
+    await pollAttachmentUpload(jobId);
   }
+  
+  // 4. Показать успех
+  setStep(3);
 };
 ```
 
 ---
 
-## Результат
+## Этап 4: UI для отображения прогресса загрузки
 
-После внедрения:
-- Ошибки Git провайдера будут явно сообщаться пользователю
-- Логи сервера покажут точное место ошибки
-- Пользователь увидит понятное сообщение вместо "Failed to fetch"
-- Таймауты будут корректно обрабатываться
+Добавить промежуточный step с индикатором загрузки файлов (аналогично `file-upload-verification` в TaskSubmissionWizard).
+
+---
+
+## Итоговая архитектура
+
+```text
+CreateTaskDialog
+    │
+    ├── Шаг 1: Название + Описание
+    │
+    ├── Шаг 2: Параметры + Выбор файлов
+    │
+    ├── [Нажатие "Создать"]
+    │       │
+    │       ├── POST /tasks/create → создаёт задачу (< 1 сек)
+    │       │
+    │       └── POST /tasks/upload-attachments → возвращает jobId (< 1 сек)
+    │               │
+    │               └── Background: загрузка в Git + обновление task.attachments
+    │
+    ├── Шаг 3: Индикатор загрузки файлов (polling)
+    │
+    └── Шаг 4: Успех
+```
+
+---
+
+## Преимущества
+
+1. **Никаких таймаутов** — HTTP запросы < 1 сек
+2. **Надёжность** — если загрузка файлов упадёт, задача уже создана
+3. **Консистентность** — тот же паттерн, что в "Загрузить файлы напрямую"
+4. **UX** — пользователь видит прогресс загрузки
+
+---
+
+## Файлы для изменения
+
+| Файл | Изменения |
+|------|-----------|
+| `backend/app/api/v1/routers/tasks.py` | Добавить `upload-attachments`, `check-attachment-upload`, background task |
+| `backend/app/schemas/task.py` | Добавить схемы для новых endpoints |
+| `src/components/CreateTaskDialog.tsx` | Разделить создание и загрузку, добавить polling и step загрузки |
+
+---
+
+## Удаление старого кода
+
+Удалить endpoint `/tasks/create-with-attachments` — он больше не нужен (или оставить как fallback для маленьких файлов).
