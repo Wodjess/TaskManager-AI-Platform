@@ -1,149 +1,189 @@
 
-# План: Редизайн окна "Создать задачу" в Creation Space
 
-## Текущие проблемы
-- Разная высота элементов, непоследовательные стили
-- Нелогичное расположение кнопок
-- Элементы выходят за границы
-- Нет возможности быстро изменить приоритет и дедлайн из интерфейса
+# План: Прикрепление файлов при создании задачи
 
-## Новый дизайн
+## Обзор
 
-### Структура карточки подтверждения задачи
+Добавление возможности админам прикреплять файлы к задачам при создании. Файлы будут загружаться в репозиторий "Uploaded Files" (аналогично существующей системе загрузки при сдаче задач), а исполнители смогут скачивать их из карточки задачи.
+
+## Архитектурное решение
 
 ```text
-┌─────────────────────────────────────────────────────────────────────┐
-│  ✓ Создать задачу?                                                  │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                     │
-│  Название                                                           │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ Реализовать авторизацию через OAuth                         │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                                                                     │
-│  ┌────────────────┐ ┌────────────────┐ ┌────────────────────────┐  │
-│  │ Исполнитель    │ │ Должность      │ │ Дедлайн                │  │
-│  │ Иван Иванов    │ │ [Frontend Dev] │ │ [📅 Выбрать дату...  ]│  │
-│  └────────────────┘ └────────────────┘ └────────────────────────┘  │
-│                                                                     │
-│  Приоритет                                                          │
-│  ◀────────────────────●────────────────────▶  [5/10]               │
-│  Низкий           Средний            Высокий                       │
-│                                                                     │
-│  Описание                                                           │
-│  ┌─────────────────────────────────────────────────────────────┐   │
-│  │ ## Цель                                                     │   │
-│  │ Реализовать OAuth авторизацию...                           │   │
-│  │ ...                                                        │   │
-│  └─────────────────────────────────────────────────────────────┘   │
-│                                                                     │
-├─────────────────────────────────────────────────────────────────────┤
-│                                    [Изменить]  [✓ Создать задачу]  │
-└─────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                    CreateTaskDialog                             │
+│  ┌──────────────────┐    ┌──────────────────────────────────┐   │
+│  │ Шаг 1: Название  │───▶│ Шаг 2: Параметры + Файлы         │   │
+│  │ + Описание       │    │  - Приоритет                     │   │
+│  └──────────────────┘    │  - Дедлайн                       │   │
+│                          │  - Исполнитель                   │   │
+│                          │  - 📎 Прикрепить файлы (drag&drop)│   │
+│                          └──────────────────────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────┐
+│              Backend: /tasks/create-with-attachments            │
+│  1. Создать задачу в БД                                         │
+│  2. Загрузить файлы в Git репозиторий (Uploaded Files)          │
+│  3. Сохранить metadata файлов в task.attachments (JSONB)        │
+└─────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────┐
+│                TaskCard: Отображение вложений                   │
+│  📎 Прикрепленные файлы:                                        │
+│  ├── 📄 document.pdf       [⬇ Скачать]                          │
+│  ├── 📊 data.xlsx          [⬇ Скачать]                          │
+│  └── 📝 notes.docx         [⬇ Скачать]                          │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
-## Ключевые изменения
+## Этапы реализации
 
-### Frontend (AdminCreationSpace.tsx)
+### Этап 1: База данных — новое поле attachments
 
-1. **Редизайн TaskConfirmationCard**:
-   - Добавить локальные state для `editablePriority` и `editableDeadline`
-   - Заменить статичный текст приоритета на интерактивный Slider
-   - Заменить статичный текст дедлайна на DatePicker (Popover + Calendar)
-   - Выровнять все элементы в единую сетку
-   - Переместить дедлайн справа от должности
-   - Показывать пустое поле если дедлайн не установлен
-   - Унифицировать стили всех полей
+Добавить JSONB поле `attachments` в таблицу `tasks` для хранения метаданных прикрепленных файлов.
 
-2. **Изменение handleConfirmTask**:
-   - Передавать `priority` и `deadline` из локального state карточки
-   - Обновить API вызов с новыми параметрами
-
-### Backend
-
-3. **Обновить ConfirmTaskRequest** (edge_creation_space.py):
-   - Добавить опциональные поля `priority: int | None` и `deadline: str | None`
-
-4. **Обновить confirm_task_creation** (edge_creation_space.py):
-   - Использовать переданные `priority`/`deadline` если указаны
-   - Fallback к значениям из preview если не переданы
-
-## Технические детали
-
-### Новые импорты в AdminCreationSpace.tsx
-```typescript
-import { Slider } from '@/components/ui/slider';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar } from '@/components/ui/calendar';
-import { CalendarIcon } from 'lucide-react';
-import { format } from 'date-fns';
-import { ru } from 'date-fns/locale';
+**Структура данных:**
+```json
+[
+  {
+    "filename": "document.pdf",
+    "path": "task-attachments/{task_id}/{filename}",
+    "size": 102400,
+    "uploaded_at": "2026-02-01T10:00:00Z",
+    "commit_sha": "abc123...",
+    "repo": "owner/uploaded-files"
+  }
+]
 ```
 
-### Обновлённый TaskConfirmationCardProps
-```typescript
-interface TaskConfirmationCardProps {
-  confirmation: TaskConfirmation;
-  onConfirm: (priority: number, deadline: string | null) => void;  // Изменено
-  onEdit: () => void;
-  onRequestRedo: () => void;
-  isLoading: boolean;
+**Файлы:**
+- `backend/app/db/models/task.py` — добавить `attachments: Mapped[list | None]`
+
+---
+
+### Этап 2: Backend — новый endpoint для загрузки файлов
+
+Создать endpoint для загрузки файлов при создании задачи.
+
+**Новый endpoint:**
+```
+POST /tasks/create-with-attachments
+Content-Type: multipart/form-data
+
+Fields:
+- workspace_uuid: string
+- title: string
+- description: string (optional)
+- priority: int
+- deadline: datetime (optional)
+- assigned_to: string (optional)
+- files: File[] (multiple files)
+```
+
+**Логика:**
+1. Валидация файлов (max 10 файлов, max 50MB каждый)
+2. Создание задачи в БД
+3. Поиск/создание репозитория "Uploaded Files" (используем существующий `find_or_create_uploaded_files_repo`)
+4. Коммит файлов в репозиторий (используем существующий `commit_files_to_repo`)
+5. Сохранение metadata в `task.attachments`
+
+**Файлы:**
+- `backend/app/api/v1/routers/tasks.py` — новый endpoint `create_with_attachments`
+- `backend/app/schemas/task.py` — обновить схемы
+
+---
+
+### Этап 3: Backend — endpoint для скачивания файлов
+
+Создать endpoint для скачивания прикрепленных файлов.
+
+**Новый endpoint:**
+```
+POST /tasks/download-attachment
+{
+  "workspace_uuid": string,
+  "task_id": string,
+  "filename": string
 }
 ```
 
-### Структура Slider для приоритета
-```typescript
-<Slider
-  value={[editablePriority]}
-  onValueChange={(v) => setEditablePriority(v[0])}
-  min={1}
-  max={10}
-  step={1}
-  className="flex-1"
-/>
-<span className="w-12 text-right font-medium">{editablePriority}/10</span>
+**Логика:**
+1. Проверить доступ пользователя к задаче
+2. Найти файл в `task.attachments`
+3. Получить содержимое из Git репозитория (используем `get_file_content_raw`)
+4. Вернуть файл как StreamingResponse
+
+**Файлы:**
+- `backend/app/api/v1/routers/tasks.py` — endpoint `download_attachment`
+
+---
+
+### Этап 4: Frontend — UI загрузки в CreateTaskDialog
+
+Добавить drag-and-drop зону для загрузки файлов на втором шаге диалога создания задачи.
+
+**Компоненты:**
+- Drag-and-drop зона (переиспользуем стиль из TaskSubmissionWizard)
+- Список выбранных файлов с возможностью удаления
+- Индикатор загрузки
+
+**Файлы:**
+- `src/components/CreateTaskDialog.tsx` — добавить UI загрузки файлов
+
+---
+
+### Этап 5: Frontend — отображение вложений в TaskCard
+
+Добавить секцию "Прикрепленные файлы" в карточку задачи.
+
+**UI:**
+- Иконка 📎 с названием файла
+- Кнопка скачивания для каждого файла
+- Показывать размер файла
+
+**Файлы:**
+- `src/components/TaskCard.tsx` — добавить секцию вложений
+- Добавить функцию скачивания файла через API
+
+---
+
+### Этап 6: Обновление схем и API клиента
+
+Обновить типы и схемы для поддержки attachments.
+
+**Файлы:**
+- `backend/app/schemas/task.py` — добавить `attachments` в `TaskResponse`, `TaskUpdatePatch`
+- `src/integrations/api/client.ts` — добавить методы для работы с вложениями
+
+---
+
+## Технические детали
+
+### Безопасность
+- Проверка workspace membership для всех операций
+- Валидация размера файлов (max 50MB)
+- Валидация количества файлов (max 10)
+
+### Ограничения
+- Максимум 10 файлов на задачу
+- Максимум 50MB на файл
+- Поддерживаемые форматы: любые (PDF, DOCX, XLSX, изображения, архивы и т.д.)
+
+### Переиспользуемый код
+- `GitProviderService.find_or_create_uploaded_files_repo()` — поиск/создание репозитория
+- `GitProviderService.commit_files_to_repo()` — коммит файлов
+- `GitProviderService.get_file_content_raw()` — получение содержимого файла
+- UI drag-and-drop из `TaskSubmissionWizard.tsx`
+
+### Путь хранения файлов в репозитории
+```
+uploaded-files/
+└── task-attachments/
+    └── {task_id}/
+        ├── document.pdf
+        ├── data.xlsx
+        └── notes.docx
 ```
 
-### Структура DatePicker для дедлайна
-```typescript
-<Popover>
-  <PopoverTrigger asChild>
-    <Button variant="outline" className="w-full justify-start">
-      <CalendarIcon className="mr-2 h-4 w-4" />
-      {editableDeadline ? format(editableDeadline, 'PPP', { locale: ru }) : 'Не установлен'}
-    </Button>
-  </PopoverTrigger>
-  <PopoverContent className="w-auto p-0">
-    <Calendar
-      mode="single"
-      selected={editableDeadline}
-      onSelect={setEditableDeadline}
-      className="pointer-events-auto"
-    />
-  </PopoverContent>
-</Popover>
-```
-
-### Изменения в Backend Schema
-```python
-class ConfirmTaskRequest(BaseModel):
-    confirmation_id: str
-    workspace_id: str | None = None
-    priority: int | None = None      # Новое
-    deadline: str | None = None       # Новое
-```
-
-### Изменения в Backend Endpoint
-```python
-# Использовать переданные значения или fallback к preview
-final_priority = payload.priority if payload.priority is not None else preview.get("priority", 5)
-final_deadline = payload.deadline if payload.deadline else preview.get("deadline")
-```
-
-## Порядок реализации
-
-1. Backend: Обновить `ConfirmTaskRequest` schema
-2. Backend: Обновить `confirm_task_creation` endpoint  
-3. Frontend: Обновить интерфейс `TaskConfirmationCard` с редактируемыми полями
-4. Frontend: Обновить `handleConfirmTask` для передачи параметров
-5. Frontend: Выровнять стили и исправить layout
