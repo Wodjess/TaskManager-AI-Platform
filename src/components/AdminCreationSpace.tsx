@@ -517,8 +517,9 @@ const AdminCreationSpace = () => {
           <Input
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !chatLoading) { e.preventDefault(); handleChatSend(); } }}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleChatSend(); } }}
             placeholder="Опишите задачу..."
+            disabled={chatLoading}
             className="flex-1"
           />
           <Button onClick={handleChatSend} disabled={chatLoading || !chatInput.trim()}>
