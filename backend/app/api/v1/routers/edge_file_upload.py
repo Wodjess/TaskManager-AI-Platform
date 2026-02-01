@@ -214,6 +214,85 @@ def _build_verification_prompt(task_description: str, files_info: list[dict]) ->
 """
 
 
+async def _estimate_file_upload_task(
+    db: AsyncSession,
+    task: Task,
+    files_info: list[dict],  # [{filename, size, content}]
+    started_at: datetime,
+    completed_at: datetime,
+    workspace_id: str,
+) -> tuple[float | None, str | None]:
+    """
+    Estimate time for file upload tasks based on file contents.
+    
+    Unlike commit-based estimation, this uses the actual uploaded files
+    since the commit is made by the system, not the assignee.
+    """
+    # Calculate elapsed time
+    elapsed_hours = (completed_at - started_at).total_seconds() / 3600
+    
+    # Build prompt with file contents
+    files_summary = []
+    for f in files_info:
+        files_summary.append(f"- {f['filename']} ({f['size']} байт)")
+        content_preview = f["content"][:500] if len(f["content"]) > 500 else f["content"]
+        files_summary.append(f"  Содержимое: {content_preview}...")
+    
+    prompt = f"""Оцени время выполнения задачи на основе загруженных файлов.
+
+ЗАДАЧА:
+Название: {task.title}
+Описание: {task.description or 'Нет описания'}
+
+ПЕРИОД РАБОТЫ:
+Начало: {started_at.isoformat()}
+Завершение: {completed_at.isoformat()}
+Прошло времени: {elapsed_hours:.1f} часов
+
+ЗАГРУЖЕННЫЕ ФАЙЛЫ:
+{chr(10).join(files_summary)}
+
+ТВОЯ ЗАДАЧА:
+Оцени, сколько реально часов потребовалось на создание этих файлов/документов.
+Учитывай сложность содержимого и объём работы.
+
+Ответь в формате JSON:
+{{
+    "hours": <число>,
+    "reasoning": "Объяснение оценки"
+}}
+"""
+
+    client = AIClient(db)
+    payload, _ = await client.chat_json(
+        action_key="file_upload_estimation",
+        workspace_id=workspace_id,
+        messages=[
+            {"role": "system", "content": "Ты эксперт по оценке трудозатрат."},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=2000,
+    )
+    
+    hours = payload.get("hours")
+    reasoning = payload.get("reasoning")
+    
+    if hours is not None:
+        task.estimated_hours = float(hours)
+        task.ai_reasoning_summary = {
+            **(task.ai_reasoning_summary or {}),
+            "estimation": {
+                "hours": hours,
+                "reasoning": reasoning,
+                "method": "file_upload",
+            }
+        }
+        await db.commit()
+        print(f"[FILE-UPLOAD] Task {task.id} estimated at {hours} hours via file content", flush=True)
+    
+    return hours, reasoning
+
+
 async def _run_file_upload_verification(
     job_id: uuid.UUID,
     workspace_id: str,
@@ -363,14 +442,11 @@ Files: {', '.join(f['filename'] for f in files_content)}
                     }
                     print(f"[FILE-UPLOAD] Task {task_id} marked as completed", flush=True)
                     
-                    # Trigger time estimation from commits if enabled
+                    # Trigger time estimation for file upload tasks
                     if task.estimate_on_completion and task.started_at:
                         try:
-                            from app.api.v1.routers.edge_estimate_task_completion import (
-                                estimate_task_from_commits,
-                            )
-                            estimated_hours, reasoning = await estimate_task_from_commits(
-                                db, task, now
+                            estimated_hours, reasoning = await _estimate_file_upload_task(
+                                db, task, files_info, task.started_at, now, workspace_id
                             )
                             if estimated_hours is not None:
                                 task.estimated_hours = estimated_hours
