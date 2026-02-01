@@ -1,115 +1,126 @@
 
-# План: Прикрепление файлов к сообщению пользователя
+# План: Исправление ошибки 410 Gone при push-уведомлениях
 
-## Проблема
+## Диагностика проблемы
 
-Сейчас загруженные файлы отображаются в области ввода (над input) и **не связаны** с конкретным сообщением. После отправки сообщения файлы остаются в том же месте, хотя логически они должны быть привязаны к отправленному сообщению.
+Ошибка `410 Gone: push subscription has unsubscribed or expired` возникает, когда:
+1. Браузер отзывает push-подписку (очистка кэша, истечение срока, переустановка браузера)
+2. Сервер пытается отправить уведомление на устаревший endpoint
+3. Push-сервис (FCM/Mozilla) возвращает 410 Gone
+
+## Текущее поведение
+
+Код уже обрабатывает ошибку 410 и удаляет невалидные подписки **после** неудачной отправки. Но проблема в том, что:
+- Старые подписки остаются в БД и генерируют ошибки при каждой отправке
+- При новой подписке старые подписки того же пользователя не очищаются
 
 ## Решение
 
-Связать файлы с конкретным сообщением пользователя и отображать их под этим сообщением.
+### 1. Улучшить очистку при подписке
+
+При создании новой подписки удалять старые подписки того же пользователя (кроме текущего endpoint).
+
+### 2. Добавить endpoint для очистки устаревших подписок
+
+Добавить возможность проверить и очистить все невалидные подписки.
+
+---
 
 ## Изменения
 
-### Файл: `src/components/AdminCreationSpace.tsx`
+### Файл: `backend/app/db/models/push_subscription.py`
 
-#### 1. Обновить интерфейс ChatMessage
+#### Добавить метод удаления старых подписок
 
-Добавить поле `attachedFiles` для хранения прикреплённых файлов:
-
-```typescript
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  toolCalls?: ToolCall[];
-  taskConfirmations?: TaskConfirmation[];
-  attachedFiles?: UploadedFile[];  // NEW: файлы, прикреплённые к сообщению
-}
+```python
+@classmethod
+async def delete_other_subscriptions(
+    cls, db: AsyncSession, user_id: UUID, keep_endpoint: str
+) -> int:
+    """Delete all subscriptions for user except the specified endpoint."""
+    from sqlalchemy import delete
+    
+    result = await db.execute(
+        delete(cls).where(
+            cls.user_id == user_id,
+            cls.endpoint != keep_endpoint
+        )
+    )
+    await db.commit()
+    return result.rowcount
 ```
 
-#### 2. Изменить логику отправки сообщения
+### Файл: `backend/app/api/v1/routers/push_notifications.py`
 
-В функции `handleChatSend`:
-- Прикрепить текущие `uploadedFiles` к сообщению пользователя
-- Очистить `uploadedFiles` после отправки (но оставить `sessionId` для backend)
+#### Обновить endpoint `/subscribe`
 
-```typescript
-const handleChatSend = async () => {
-  if (!chatInput.trim() || chatLoading) return;
+При подписке удалять старые подписки того же пользователя:
 
-  const userMessage: ChatMessage = { 
-    role: 'user', 
-    content: chatInput,
-    attachedFiles: uploadedFiles.length > 0 ? [...uploadedFiles] : undefined,  // NEW
-  };
-  setChatMessages(prev => [...prev, userMessage]);
-  setChatInput('');
-  setUploadedFiles([]);  // NEW: очистить после прикрепления к сообщению
-  // ... остальной код
-};
+```python
+@router.post("/subscribe", response_model=PushSubscriptionResponse)
+async def subscribe(
+    payload: PushSubscriptionCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> PushSubscriptionResponse:
+    """Subscribe to push notifications."""
+    # Create or update subscription
+    await PushSubscription.create_subscription(
+        db=db,
+        user_id=current_user.id,
+        endpoint=payload.endpoint,
+        p256dh=payload.p256dh,
+        auth=payload.auth,
+    )
+    
+    # Clean up old subscriptions for this user (different endpoints)
+    deleted_count = await PushSubscription.delete_other_subscriptions(
+        db=db,
+        user_id=current_user.id,
+        keep_endpoint=payload.endpoint,
+    )
+    if deleted_count > 0:
+        logger.info(f"Cleaned up {deleted_count} old subscriptions for user {current_user.id}")
+    
+    return PushSubscriptionResponse(
+        success=True,
+        message="Подписка на уведомления активирована",
+    )
 ```
 
-#### 3. Отображать файлы под сообщением пользователя
+### Файл: `backend/app/services/push_notifications.py`
 
-Изменить рендеринг user-сообщения:
+#### Улучшить логирование и обработку ошибок
 
-```tsx
-{msg.role === 'user' && (
-  <div className="ml-12">
-    {/* Прикреплённые файлы */}
-    {msg.attachedFiles && msg.attachedFiles.length > 0 && (
-      <div className="flex flex-wrap gap-1.5 mb-2">
-        {msg.attachedFiles.map(file => (
-          <Badge key={file.file_id} variant="outline" className="text-xs py-0.5 px-2">
-            <FileText className="h-3 w-3 mr-1" />
-            {file.filename}
-          </Badge>
-        ))}
-      </div>
-    )}
-    {/* Само сообщение */}
-    <div className="p-4 rounded-lg bg-primary text-primary-foreground">
-      <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-    </div>
-  </div>
-)}
+Добавить более информативное логирование:
+
+```python
+except WebPushException as e:
+    status_code = e.response.status_code if e.response else None
+    logger.warning(
+        f"Push notification failed for subscription {subscription.id}: "
+        f"status={status_code}, endpoint={subscription.endpoint[:50]}..."
+    )
+    # If subscription is expired or invalid, mark for deletion
+    if status_code in (404, 410):
+        failed_endpoints.append(subscription.endpoint)
 ```
 
-#### 4. Обновить область ввода
-
-Показывать файлы в зоне ввода **только если есть незакреплённые файлы** (до отправки).
-
-Код остаётся тот же, но теперь файлы автоматически очищаются при отправке.
-
-## Визуальный результат
-
-**До (текущее поведение):**
-```
-┌─────────────────────────────────────────┐
-│ [Сообщение пользователя]                │
-│ [Ответ AI]                              │
-│                                         │
-│ [📎 file.xlsx] ← файл болтается внизу   │
-│ [_________________] [Отправить]         │
-└─────────────────────────────────────────┘
-```
-
-**После (ожидаемое поведение):**
-```
-┌─────────────────────────────────────────┐
-│ 📎 file.xlsx   ← прикреплено к сообщению│
-│ [Сообщение пользователя]                │
-│ [Ответ AI]                              │
-│                                         │
-│ [_________________] [Отправить]         │
-└─────────────────────────────────────────┘
-```
+---
 
 ## Сводка изменений
 
-| Строки | Изменение |
-|--------|-----------|
-| 72-77 | Добавить `attachedFiles?: UploadedFile[]` в интерфейс `ChatMessage` |
-| 365-366 | Прикрепить `uploadedFiles` к `userMessage` при создании |
-| 367 | Добавить `setUploadedFiles([])` после `setChatInput('')` |
-| 581-585 | Обернуть user-сообщение в контейнер и добавить рендеринг прикреплённых файлов |
+| Файл | Изменение |
+|------|-----------|
+| `backend/app/db/models/push_subscription.py` | Добавить метод `delete_other_subscriptions` |
+| `backend/app/api/v1/routers/push_notifications.py` | Вызывать очистку старых подписок при `/subscribe` |
+| `backend/app/services/push_notifications.py` | Улучшить логирование ошибок |
+
+---
+
+## Результат
+
+После изменений:
+- При каждой новой подписке старые endpoint'ы пользователя удаляются
+- Ошибки 410 Gone будут возникать только один раз (до следующей подписки)
+- Логи будут более информативными для отладки
