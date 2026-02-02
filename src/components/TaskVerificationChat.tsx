@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
 import { getAccessToken } from '@/integrations/api/client';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Send, CheckCircle2, XCircle, MessageSquare, Search, Globe, Loader2 } from 'lucide-react';
+import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
@@ -40,24 +40,44 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
     return labels[name] || name;
   };
 
-  const getToolIcon = (name: string) => {
-    if (name === 'search_documentation') return <Search className="h-3 w-3" />;
-    if (name === 'web_search') return <Globe className="h-3 w-3" />;
-    return <Search className="h-3 w-3" />;
-  };
+  return (
+    <div className="flex items-center gap-2 text-sm bg-muted/50 rounded-lg px-3 py-2 mb-2 border border-border/50">
+      {toolCall.status === 'executing' ? (
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+      ) : toolCall.status === 'success' ? (
+        <CheckCircle2 className="h-4 w-4 text-green-500" />
+      ) : (
+        <XCircle className="h-4 w-4 text-orange-500" />
+      )}
+      <Search className="h-3.5 w-3.5 text-muted-foreground" />
+      <span className="text-muted-foreground">{getToolLabel(toolCall.name)}:</span>
+      <span className="font-medium text-foreground truncate max-w-[300px]">
+        {toolCall.query || 'Выполнение...'}
+      </span>
+    </div>
+  );
+};
+
+const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
+  const [expanded, setExpanded] = useState(false);
+  if (toolCalls.length === 0) return null;
+  const visibleCalls = expanded ? toolCalls : toolCalls.slice(0, 2);
+  const hasMore = toolCalls.length > 2;
 
   return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/50 px-2 py-1 rounded">
-      {toolCall.status === 'executing' ? (
-        <Loader2 className="h-3 w-3 animate-spin" />
-      ) : toolCall.status === 'success' ? (
-        <CheckCircle2 className="h-3 w-3 text-green-500" />
-      ) : (
-        <XCircle className="h-3 w-3 text-red-500" />
+    <div className="mb-2 mr-12">
+      {visibleCalls.map((tc, idx) => (
+        <ToolCallIndicator key={idx} toolCall={tc} />
+      ))}
+      {hasMore && (
+        <button
+          onClick={() => setExpanded(!expanded)}
+          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors px-3 py-1"
+        >
+          {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          <span>{expanded ? 'Свернуть' : `Ещё ${toolCalls.length - 2}`}</span>
+        </button>
       )}
-      {getToolIcon(toolCall.name)}
-      <span>{getToolLabel(toolCall.name)}</span>
-      {toolCall.query && <span className="text-muted-foreground/70">: {toolCall.query.substring(0, 50)}{toolCall.query.length > 50 ? '...' : ''}</span>}
     </div>
   );
 };
@@ -111,6 +131,12 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     setShowDialog(false);
     setMessages([]);
     setInputMessage('');
+    setStreamingContent('');
+    setCurrentToolCalls([]);
+  };
+
+  const handleClearChat = () => {
+    setMessages([]);
     setStreamingContent('');
     setCurrentToolCalls([]);
   };
@@ -219,21 +245,31 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
       </Button>
 
       <Dialog open={showDialog} onOpenChange={(open) => !open && handleClose()}>
-        <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0">
-          <DialogHeader>
-            <DialogTitle>{task.title} - Помощь с задачей</DialogTitle>
-            <DialogDescription>
-              Чат с AI-помощником для получения помощи по задаче
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="flex-1 overflow-y-auto pr-4 min-h-0">
-            <div className="space-y-4 pb-4">
+        <DialogContent className="w-[80vw] h-[80vh] max-w-none p-0 flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 overflow-hidden">
+          <div className="flex items-center justify-between border-b px-6 py-4">
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-5 w-5 text-primary" />
+              <div>
+                <DialogTitle className="text-base">{task.title} - Помощь с задачей</DialogTitle>
+                <DialogDescription>
+                  Чат с AI-помощником для получения помощи по задаче
+                </DialogDescription>
+              </div>
+            </div>
+            {messages.length > 0 && (
+              <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={isSending}>
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+
+          <div className="flex-1 flex flex-col min-h-0 p-6">
+            <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
               {messages.length === 0 && !isSending && (
-                <div className="text-center text-muted-foreground py-8">
-                  <MessageSquare className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>Задайте вопрос по задаче</p>
-                  <p className="text-sm mt-2">Я могу искать информацию в документации проекта и в интернете</p>
+                <div className="flex flex-col items-center justify-center h-full text-center py-12">
+                  <Sparkles className="w-12 h-12 text-muted-foreground mb-4" />
+                  <p className="text-muted-foreground mb-2">Задайте вопрос по задаче</p>
+                  <p className="text-sm text-muted-foreground">Я могу искать информацию в документации проекта и в интернете</p>
                 </div>
               )}
 
@@ -274,14 +310,13 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                         </div>
                       </div>
                     ) : message.role === 'user' ? (
-                      <div className="p-4 rounded-lg bg-primary/10 ml-8">
-                        <div className="text-xs font-medium text-muted-foreground mb-2">
-                          Вы
+                      <div className="ml-12">
+                        <div className="p-4 rounded-lg bg-primary text-primary-foreground">
+                          <p className="text-sm whitespace-pre-wrap">{message.content}</p>
                         </div>
-                        <div className="whitespace-pre-wrap text-sm">{message.content}</div>
                       </div>
                     ) : parsedContent ? (
-                      <div className={`p-6 border rounded-lg mr-8 ${
+                      <div className={`p-6 border rounded-lg mr-12 ${
                         parsedContent.passed ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
                       }`}>
                         <div className="flex items-start gap-4">
@@ -314,73 +349,62 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                         </div>
                       </div>
                     ) : (
-                      <div className="p-4 rounded-lg bg-secondary/50 mr-8">
-                        <div className="text-xs font-medium text-muted-foreground mb-2">
-                          Помошник
-                        </div>
+                      <>
                         {message.toolCalls && message.toolCalls.length > 0 && (
-                          <div className="flex flex-wrap gap-2 mb-3">
-                            {message.toolCalls.map((tc, idx) => (
-                              <ToolCallIndicator key={idx} toolCall={tc} />
-                            ))}
-                          </div>
+                          <ToolCallsList toolCalls={message.toolCalls} />
                         )}
-                        <div className="text-sm prose prose-sm dark:prose-invert max-w-none">
+                        <div className="p-4 rounded-lg bg-card border mr-12">
                           <MarkdownRenderer content={message.content} />
                         </div>
-                      </div>
+                      </>
                     )}
                   </div>
                 );
               })}
 
               {isSending && (
-                <div className="p-4 rounded-lg bg-secondary/50 mr-8">
-                  <div className="text-xs font-medium text-muted-foreground mb-2">
-                    Помошник
-                  </div>
+                <div>
                   {currentToolCalls.length > 0 && (
-                    <div className="flex flex-wrap gap-2 mb-3">
-                      {currentToolCalls.map((tc, idx) => (
-                        <ToolCallIndicator key={idx} toolCall={tc} />
-                      ))}
-                    </div>
+                    <ToolCallsList toolCalls={currentToolCalls} />
                   )}
                   {streamingContent ? (
-                    <div className="text-sm prose prose-sm dark:prose-invert max-w-none">
+                    <div className="p-4 rounded-lg bg-card border mr-12">
                       <MarkdownRenderer content={streamingContent} />
                     </div>
                   ) : currentToolCalls.length === 0 ? (
-                    <div className="text-sm text-muted-foreground">
-                      <span className="inline-block animate-pulse">Думаю</span>
-                      <span className="inline-block animate-pulse animation-delay-200">.</span>
-                      <span className="inline-block animate-pulse animation-delay-400">.</span>
-                      <span className="inline-block animate-pulse animation-delay-600">.</span>
+                    <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      <span className="text-sm">Думаю...</span>
                     </div>
                   ) : null}
                 </div>
               )}
               <div ref={messagesEndRef} />
             </div>
-          </div>
 
-          <div className="flex gap-2 pt-4 border-t">
-            <Input
-              value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-              placeholder="Задайте вопрос о задаче..."
-              disabled={isSending}
-              data-testid="input-task-help-message"
-            />
-            <Button
-              onClick={handleSendMessage}
-              disabled={!inputMessage.trim() || isSending}
-              size="icon"
-              data-testid="button-send-task-help-message"
-            >
-              <Send className="h-4 w-4" />
-            </Button>
+            <div className="flex gap-2">
+              <Input
+                value={inputMessage}
+                onChange={(e) => setInputMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !isSending) {
+                    e.preventDefault();
+                    handleSendMessage();
+                  }
+                }}
+                placeholder="Задайте вопрос о задаче..."
+                disabled={isSending}
+                data-testid="input-task-help-message"
+              />
+              <Button
+                onClick={handleSendMessage}
+                disabled={!inputMessage.trim() || isSending}
+                size="icon"
+                data-testid="button-send-task-help-message"
+              >
+                {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>
