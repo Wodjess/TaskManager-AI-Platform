@@ -498,21 +498,21 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
             )}
           </div>
           
-          {canUpdateStatus && (
-            <div className="flex gap-2 shrink-0">
-              {task.status === 'pending' && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onStatusChange?.(task.id, 'in_progress')}
-                  className="whitespace-nowrap"
-                >
-                  Начать
-                </Button>
-              )}
-              {task.status === 'in_progress' && (
-                <>
-                  <TaskVerificationChat task={task} />
+          <div className="flex gap-2 shrink-0">
+            <TaskVerificationChat task={task} />
+            {canUpdateStatus && (
+              <>
+                {task.status === 'pending' && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onStatusChange?.(task.id, 'in_progress')}
+                    className="whitespace-nowrap"
+                  >
+                    Начать
+                  </Button>
+                )}
+                {task.status === 'in_progress' && (
                   <Button
                     size="sm"
                     onClick={handleCompleteClick}
@@ -520,10 +520,10 @@ const TaskCard = ({ task, onStatusChange, onEditTask, onDeleteTask, onTaskUpdate
                   >
                     Завершить
                   </Button>
-                </>
-              )}
-            </div>
-          )}
+                )}
+              </>
+            )}
+          </div>
         </div>
       </CardContent>
     </Card>
