@@ -1204,7 +1204,10 @@ async def _run_file_finder_job(
                 # If there are tool_calls, DON'T add assistant message here!
                 # It will be added via build_tool_result_messages() below
 
-                # Execute tool calls
+                # Execute tool calls - collect all results first for batch processing
+                batch_tool_calls = []
+                completion_found = False
+                
                 for tool_call in tool_calls:
                     func = tool_call.get("function", {})
                     tool_name = func.get("name", "")
@@ -1248,6 +1251,7 @@ async def _run_file_finder_job(
                     # Handle verify_completion - does NOT count towards tool_iterations
                     if isinstance(result, dict) and result.get("type") == "completion":
                         completion_result = result
+                        completion_found = True
                         print(f"[FILE-FINDER] verify_completion called, confidence={result.get('confidence')}", flush=True)
                         break
 
@@ -1263,21 +1267,25 @@ async def _run_file_finder_job(
                     # Increment tool_iterations only for non-verify_completion tools
                     tool_iterations += 1
 
-                    # Add tool result to messages using build_tool_result_messages
-                    # This correctly adds BOTH assistant message (with tool_calls) AND tool message
-                    # Critical for DeepSeek Reasoner which requires proper message format
-                    tool_result_messages = client.build_tool_result_messages(
+                    # Collect tool call for batch processing
+                    batch_tool_calls.append({
+                        "id": tool_call.get("id", f"call_{iteration}"),
+                        "name": tool_name,
+                        "args": tool_args,
+                        "result": result if isinstance(result, str) else json.dumps(result),
+                    })
+
+                # Add all tool results as ONE batch (critical for DeepSeek Reasoner)
+                if batch_tool_calls:
+                    tool_result_messages = client.build_batch_tool_result_messages(
                         provider,
-                        tool_call.get("id", f"call_{iteration}"),
-                        tool_name,
-                        tool_args,
-                        result if isinstance(result, str) else json.dumps(result),
+                        batch_tool_calls,
                         reasoning_content=reasoning_content if provider == "deepseek" else None,
                     )
                     messages.extend(tool_result_messages)
                     reasoning_content = ""  # Reset after use
 
-                if completion_result:
+                if completion_found:
                     break
 
             # Process completion result

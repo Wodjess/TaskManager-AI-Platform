@@ -1427,6 +1427,9 @@ async def _stream_with_tools(
 
                     # Process completed tool calls
                     if finish_reason == "tool_calls" or tool_calls_in_progress:
+                        # Collect all tool call results first (critical for DeepSeek Reasoner)
+                        batch_tool_calls = []
+
                         for idx, tc in tool_calls_in_progress.items():
                             try:
                                 tool_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
@@ -1444,8 +1447,18 @@ async def _stream_with_tools(
 
                             yield f"data: {json.dumps({'type': 'tool_result', 'name': tc['name'], 'success': 'error' not in result.lower()})}\n\n"
 
-                            tool_result_messages = client.build_tool_result_messages(
-                                provider, tc["id"], tc["name"], tool_args, result,
+                            batch_tool_calls.append({
+                                "id": tc["id"],
+                                "name": tc["name"],
+                                "args": tool_args,
+                                "result": result,
+                            })
+
+                        # Add all tool calls as ONE batch (critical for DeepSeek Reasoner)
+                        if batch_tool_calls:
+                            tool_result_messages = client.build_batch_tool_result_messages(
+                                provider,
+                                batch_tool_calls,
                                 reasoning_content=reasoning_content if provider == "deepseek" else None,
                             )
                             messages.extend(tool_result_messages)
