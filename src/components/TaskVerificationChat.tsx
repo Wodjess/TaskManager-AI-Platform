@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
+import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
@@ -135,12 +135,6 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     setCurrentToolCalls([]);
   };
 
-  const handleClearChat = () => {
-    setMessages([]);
-    setStreamingContent('');
-    setCurrentToolCalls([]);
-  };
-
   const handleSendMessage = async () => {
     if (!inputMessage.trim()) return;
 
@@ -245,7 +239,7 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
       </Button>
 
       <Dialog open={showDialog} onOpenChange={(open) => !open && handleClose()}>
-        <DialogContent className="w-[80vw] h-[80vh] max-w-none p-0 flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 overflow-hidden">
+        <DialogContent className="w-[90vw] h-[90vh] max-w-none p-0 flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 overflow-hidden">
           <div className="flex items-center justify-between border-b px-6 py-4">
             <div className="flex items-center gap-3">
               <Sparkles className="h-5 w-5 text-primary" />
@@ -256,11 +250,6 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                 </DialogDescription>
               </div>
             </div>
-            {messages.length > 0 && (
-              <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={isSending}>
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            )}
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 p-6">
@@ -273,113 +262,115 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                 </div>
               )}
 
-              {messages.map((message, index) => {
-                let parsedContent = null;
-                if (message.role === 'assistant') {
-                  try {
-                    parsedContent = JSON.parse(message.content);
-                  } catch {
-                    // Not JSON - it's a text response
+              <div className="space-y-4">
+                {messages.map((message, index) => {
+                  let parsedContent = null;
+                  if (message.role === 'assistant') {
+                    try {
+                      parsedContent = JSON.parse(message.content);
+                    } catch {
+                      // Not JSON - it's a text response
+                    }
                   }
-                }
 
-                return (
-                  <div key={index}>
-                    {message.role === 'context' ? (
-                      <div className="p-4 rounded-lg bg-muted/50 border border-border">
-                        <div className="text-xs font-medium text-muted-foreground mb-2">
-                          Контекст проверки
-                        </div>
-                        <div className="text-sm">
-                          {message.content.split('\n\nИзменения в коде:\n').map((part, idx) => {
-                            if (idx === 0) {
-                              return <div key={idx} className="whitespace-pre-wrap mb-2">{part}</div>;
-                            } else {
-                              return (
-                                <div key={idx} className="mt-3">
-                                  <div className="text-xs font-medium text-muted-foreground mb-2">
-                                    Изменения в коде:
+                  return (
+                    <div key={index}>
+                      {message.role === 'context' ? (
+                        <div className="p-4 rounded-lg bg-muted/50 border border-border">
+                          <div className="text-xs font-medium text-muted-foreground mb-2">
+                            Контекст проверки
+                          </div>
+                          <div className="text-sm">
+                            {message.content.split('\n\nИзменения в коде:\n').map((part, idx) => {
+                              if (idx === 0) {
+                                return <div key={idx} className="whitespace-pre-wrap mb-2">{part}</div>;
+                              } else {
+                                return (
+                                  <div key={idx} className="mt-3">
+                                    <div className="text-xs font-medium text-muted-foreground mb-2">
+                                      Изменения в коде:
+                                    </div>
+                                    <div className="bg-background p-3 rounded border border-border overflow-x-auto">
+                                      <pre className="text-xs font-mono whitespace-pre">{part}</pre>
+                                    </div>
                                   </div>
-                                  <div className="bg-background p-3 rounded border border-border overflow-x-auto">
-                                    <pre className="text-xs font-mono whitespace-pre">{part}</pre>
-                                  </div>
-                                </div>
-                              );
-                            }
-                          })}
-                        </div>
-                      </div>
-                    ) : message.role === 'user' ? (
-                      <div className="ml-12">
-                        <div className="p-4 rounded-lg bg-primary text-primary-foreground">
-                          <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-                        </div>
-                      </div>
-                    ) : parsedContent ? (
-                      <div className={`p-6 border rounded-lg mr-12 ${
-                        parsedContent.passed ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
-                      }`}>
-                        <div className="flex items-start gap-4">
-                          {parsedContent.passed ? (
-                            <CheckCircle2 className="h-8 w-8 text-green-500 shrink-0 mt-1" />
-                          ) : (
-                            <XCircle className="h-8 w-8 text-red-500 shrink-0 mt-1" />
-                          )}
-                          <div className="flex-1">
-                            <div className="flex items-center gap-3 mb-3">
-                              <h4 className="font-semibold text-lg">
-                                {parsedContent.passed ? 'Код соответствует требованиям' : 'Обнаружены проблемы'}
-                              </h4>
-                              <Badge variant="outline" className="text-sm">
-                                Уверенность: {parsedContent.confidence}%
-                              </Badge>
-                            </div>
-                            <p className="text-sm mb-4 leading-relaxed">{parsedContent.feedback}</p>
-                            {parsedContent.issues && parsedContent.issues.length > 0 && (
-                              <div className="mt-4">
-                                <p className="text-sm font-medium mb-2">Обнаруженные проблемы:</p>
-                                <ul className="list-disc list-inside text-sm space-y-2">
-                                  {parsedContent.issues.map((issue: string, idx: number) => (
-                                    <li key={idx} className="leading-relaxed">{issue}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
+                                );
+                              }
+                            })}
                           </div>
                         </div>
-                      </div>
-                    ) : (
-                      <>
-                        {message.toolCalls && message.toolCalls.length > 0 && (
-                          <ToolCallsList toolCalls={message.toolCalls} />
-                        )}
-                        <div className="p-4 rounded-lg bg-card border mr-12">
-                          <MarkdownRenderer content={message.content} />
+                      ) : message.role === 'user' ? (
+                        <div className="ml-12">
+                          <div className="p-4 rounded-lg bg-primary text-primary-foreground">
+                            <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                          </div>
                         </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })}
+                      ) : parsedContent ? (
+                        <div className={`p-6 border rounded-lg mr-12 ${
+                          parsedContent.passed ? 'border-green-500 bg-green-500/10' : 'border-red-500 bg-red-500/10'
+                        }`}>
+                          <div className="flex items-start gap-4">
+                            {parsedContent.passed ? (
+                              <CheckCircle2 className="h-8 w-8 text-green-500 shrink-0 mt-1" />
+                            ) : (
+                              <XCircle className="h-8 w-8 text-red-500 shrink-0 mt-1" />
+                            )}
+                            <div className="flex-1">
+                              <div className="flex items-center gap-3 mb-3">
+                                <h4 className="font-semibold text-lg">
+                                  {parsedContent.passed ? 'Код соответствует требованиям' : 'Обнаружены проблемы'}
+                                </h4>
+                                <Badge variant="outline" className="text-sm">
+                                  Уверенность: {parsedContent.confidence}%
+                                </Badge>
+                              </div>
+                              <p className="text-sm mb-4 leading-relaxed">{parsedContent.feedback}</p>
+                              {parsedContent.issues && parsedContent.issues.length > 0 && (
+                                <div className="mt-4">
+                                  <p className="text-sm font-medium mb-2">Обнаруженные проблемы:</p>
+                                  <ul className="list-disc list-inside text-sm space-y-2">
+                                    {parsedContent.issues.map((issue: string, idx: number) => (
+                                      <li key={idx} className="leading-relaxed">{issue}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {message.toolCalls && message.toolCalls.length > 0 && (
+                            <ToolCallsList toolCalls={message.toolCalls} />
+                          )}
+                          <div className="p-4 rounded-lg bg-card border mr-12">
+                            <MarkdownRenderer content={message.content} />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
 
-              {isSending && (
-                <div>
-                  {currentToolCalls.length > 0 && (
-                    <ToolCallsList toolCalls={currentToolCalls} />
-                  )}
-                  {streamingContent ? (
-                    <div className="p-4 rounded-lg bg-card border mr-12">
-                      <MarkdownRenderer content={streamingContent} />
-                    </div>
-                  ) : currentToolCalls.length === 0 ? (
-                    <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                      <span className="text-sm">Думаю...</span>
-                    </div>
-                  ) : null}
-                </div>
-              )}
-              <div ref={messagesEndRef} />
+                {isSending && (
+                  <div>
+                    {currentToolCalls.length > 0 && (
+                      <ToolCallsList toolCalls={currentToolCalls} />
+                    )}
+                    {streamingContent ? (
+                      <div className="p-4 rounded-lg bg-card border mr-12">
+                        <MarkdownRenderer content={streamingContent} />
+                      </div>
+                    ) : currentToolCalls.length === 0 ? (
+                      <div className="flex items-center gap-2 text-muted-foreground p-4 mr-12">
+                        <Loader2 className="h-5 w-5 animate-spin" />
+                        <span className="text-sm">Думаю...</span>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
             </div>
 
             <div className="flex gap-2">
