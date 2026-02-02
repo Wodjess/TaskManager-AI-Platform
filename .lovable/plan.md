@@ -1,143 +1,184 @@
 
-# План: Выбор месяца и переключатель "Считать зарплату"
+# План: Исправление ошибки "Missing reasoning_content" в Creation Space
 
-## Обзор изменений
+## Диагностика
 
-### 1. Выбор месяца для исторических данных
-Добавить селектор месяца, чтобы администратор мог просматривать зарплаты за любой прошлый месяц.
+Ошибка происходит когда DeepSeek Reasoner вызывает **несколько инструментов** в одном ответе:
 
-### 2. Переключатель "Считать зарплату?"
-Добавить настройку в KPI Settings, которая при отключении скрывает все данные о деньгах и показывает только часы.
+```
+[CREATION-SPACE] Messages count: 6
+[CREATION-SPACE] Iteration 4/50
+[CREATION-SPACE] Messages count: 10  ← Увеличилось на 4 вместо 2
+[CREATION-SPACE] API error 400: Missing `reasoning_content` field in the assistant message at message index 8
+```
 
----
+### Корневая причина
 
-## Детали реализации
+Текущая логика в Creation Space (строки 1428-1455):
 
-### Backend: Новое поле в kpi_settings
-
-**Файл:** `backend/app/db/models/kpi_setting.py`
-
-Добавить колонку:
 ```python
-show_salary: Mapped[bool] = mapped_column(Boolean, default=True)
-```
-
-**Файл:** `backend/app/schemas/kpi_settings.py`
-
-Обновить схемы:
-```python
-class KPISettingsResponse(BaseModel):
-    workspace_id: str
-    hours_multiplier: float = Field(default=1.0)
-    work_start_hour: int = Field(default=12)
-    work_end_hour: int = Field(default=20)
-    show_salary: bool = Field(default=True)  # Новое поле
-
-
-class KPISettingsUpdateRequest(BaseModel):
-    hours_multiplier: float = Field(..., gt=0)
-    work_start_hour: int = Field(default=12, ge=0, le=23)
-    work_end_hour: int = Field(default=20, ge=1, le=24)
-    show_salary: bool = Field(default=True)  # Новое поле
-```
-
-**Файл:** `backend/app/api/v1/routers/kpi_settings.py`
-
-Обновить GET и POST эндпоинты для обработки нового поля.
-
----
-
-### Frontend: AdminKPIContent.tsx
-
-#### 1. Селектор месяца
-
-Добавить состояние:
-```typescript
-const [selectedMonth, setSelectedMonth] = useState<Date>(new Date());
-```
-
-Добавить компонент выбора месяца в заголовок вкладки "KPI сотрудников":
-```
-┌──────────────────────────────────────────────────────────┐
-│ KPI сотрудников                                          │
-│ Ожидаемые зарплаты за [◄] Январь 2026 [►]               │
-├──────────────────────────────────────────────────────────┤
-│ Таблица с данными...                                     │
-└──────────────────────────────────────────────────────────┘
-```
-
-Обновить логику фильтрации в `fetchEmployeeKPIs` и `fetchEmployeeTasks`:
-```typescript
-// Использовать selectedMonth вместо текущей даты
-const monthStart = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
-const monthEnd = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1, 0, 23, 59, 59);
-```
-
-#### 2. Переключатель "Считать зарплату?"
-
-Добавить состояние:
-```typescript
-const [showSalary, setShowSalary] = useState<boolean>(true);
-```
-
-Добавить на вкладку "Рабочее время" (или создать новую вкладку "Настройки KPI"):
-```
-┌──────────────────────────────────────────────────────────┐
-│ Настройки KPI                                            │
-├──────────────────────────────────────────────────────────┤
-│ Считать зарплату?  [═══●] Вкл                            │
-│                                                          │
-│ Когда отключено, в KPI отображаются только часы          │
-│ работы без денежных расчётов.                            │
-└──────────────────────────────────────────────────────────┘
-```
-
-Условный рендеринг в таблице KPI:
-```typescript
-// Когда showSalary = true (по умолчанию)
-<TableHead>Базовая ЗП</TableHead>
-<TableHead>Стоимость часа</TableHead>
-<TableHead>Ожидаемая ЗП</TableHead>
-
-// Когда showSalary = false
-// Эти колонки скрываются, остаются только:
-<TableHead>Сотрудник</TableHead>
-<TableHead>Выполнено задач</TableHead>
-<TableHead>Часов отработано</TableHead>
-```
-
----
-
-### Frontend: UserKPIContent.tsx
-
-Условный рендеринг для обычных сотрудников:
-
-```typescript
-// Получить showSalary из настроек
-const [showSalary, setShowSalary] = useState<boolean>(true);
-
-// Скрыть карточку "Расчёт зарплаты" если showSalary = false
-{showSalary && (
-  <Card>
-    <CardTitle>Расчёт зарплаты</CardTitle>
+for idx, tc in tool_calls_in_progress.items():  # Несколько tool calls
     ...
-  </Card>
-)}
+    tool_result_messages = client.build_tool_result_messages(
+        provider, tc["id"], tc["name"], tool_args, result,
+        reasoning_content=reasoning_content if provider == "deepseek" else None,
+    )
+    messages.extend(tool_result_messages)
+    reasoning_content = ""  # Сбрасывается после первого!
+```
+
+Каждый `build_tool_result_messages()` создаёт отдельную пару:
+```
+[assistant message с tool_calls[0]] + [tool message]
+[assistant message с tool_calls[1]] + [tool message]  ← Без reasoning_content!
+```
+
+DeepSeek API требует `reasoning_content` в КАЖДОМ assistant message.
+
+### Правильная структура
+
+Один ответ LLM с несколькими tool calls должен стать:
+
+```
+[assistant message с tool_calls[0, 1, 2], reasoning_content="..."]
+[tool message для tool_calls[0]]
+[tool message для tool_calls[1]]
+[tool message для tool_calls[2]]
 ```
 
 ---
 
-## SQL Миграция
+## Решение
 
-```sql
--- Migration: Add show_salary column to kpi_settings
+### Шаг 1: Добавить метод для batch tool results
 
-ALTER TABLE public.kpi_settings
-ADD COLUMN IF NOT EXISTS show_salary BOOLEAN NOT NULL DEFAULT TRUE;
+**Файл:** `backend/app/services/ai_client.py`
 
-COMMENT ON COLUMN public.kpi_settings.show_salary IS 
-  'When false, only hours are displayed in KPI, salary calculations are hidden';
+Добавить новый метод `build_batch_tool_result_messages`:
+
+```python
+@staticmethod
+def build_batch_tool_result_messages(
+    provider: str,
+    tool_calls: list[dict],  # [{"id", "name", "args", "result"}]
+    reasoning_content: str | None = None,
+) -> list[dict]:
+    """Build messages for multiple tool calls from a single LLM response.
+    
+    For DeepSeek Reasoner, all tool_calls must be in ONE assistant message
+    with the shared reasoning_content.
+    """
+    if provider == "google":
+        # Google: model message + user message for each call
+        result = []
+        for tc in tool_calls:
+            result.append({
+                "role": "model",
+                "parts": [{"functionCall": {"name": tc["name"], "args": tc["args"]}}],
+            })
+            result.append({
+                "role": "user",
+                "parts": [{"functionResponse": {"name": tc["name"], "response": {"result": tc["result"]}}}],
+            })
+        return result
+
+    if provider == "anthropic":
+        # Anthropic: one assistant with all tool_uses, one user with all tool_results
+        assistant_content = [
+            {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]}
+            for tc in tool_calls
+        ]
+        user_content = [
+            {"type": "tool_result", "tool_use_id": tc["id"], "content": tc["result"]}
+            for tc in tool_calls
+        ]
+        return [
+            {"role": "assistant", "content": assistant_content},
+            {"role": "user", "content": user_content},
+        ]
+
+    # OpenAI / DeepSeek: ONE assistant message with ALL tool_calls
+    assistant_message = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": tc["id"],
+                "type": "function",
+                "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
+            }
+            for tc in tool_calls
+        ],
+    }
+    
+    # DeepSeek Thinking Mode requires reasoning_content
+    if provider == "deepseek" and reasoning_content:
+        assistant_message["reasoning_content"] = reasoning_content
+    
+    # Add individual tool result messages
+    tool_messages = [
+        {"role": "tool", "tool_call_id": tc["id"], "content": tc["result"]}
+        for tc in tool_calls
+    ]
+    
+    return [assistant_message] + tool_messages
 ```
+
+### Шаг 2: Обновить Creation Space
+
+**Файл:** `backend/app/api/v1/routers/edge_creation_space.py`
+
+Изменить обработку нескольких tool calls (строки 1428-1455):
+
+```python
+# Process completed tool calls
+if finish_reason == "tool_calls" or tool_calls_in_progress:
+    # Collect all tool call results first
+    batch_tool_calls = []
+    
+    for idx, tc in tool_calls_in_progress.items():
+        try:
+            tool_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+        except json.JSONDecodeError:
+            tool_args = {}
+
+        yield f"data: {json.dumps({'type': 'tool_call_update', 'name': tc['name'], 'query': tool_args.get('query', '')})}\n\n"
+
+        result, event = await _execute_tool(
+            db, workspace_id, client, tc["name"], tool_args, session_id
+        )
+
+        if event:
+            yield f"data: {json.dumps(event)}\n\n"
+
+        yield f"data: {json.dumps({'type': 'tool_result', 'name': tc['name'], 'success': 'error' not in result.lower()})}\n\n"
+
+        batch_tool_calls.append({
+            "id": tc["id"],
+            "name": tc["name"],
+            "args": tool_args,
+            "result": result,
+        })
+
+    # Add all tool calls as ONE batch (critical for DeepSeek Reasoner)
+    if batch_tool_calls:
+        tool_result_messages = client.build_batch_tool_result_messages(
+            provider,
+            batch_tool_calls,
+            reasoning_content=reasoning_content if provider == "deepseek" else None,
+        )
+        messages.extend(tool_result_messages)
+        reasoning_content = ""  # Reset after use
+
+    if tool_calls_in_progress:
+        continue
+```
+
+### Шаг 3: Обновить File Finder (опционально)
+
+**Файл:** `backend/app/api/v1/routers/edge_file_finder.py`
+
+Та же проблема существует и там. Применить аналогичное исправление для множественных tool calls.
 
 ---
 
@@ -145,17 +186,17 @@ COMMENT ON COLUMN public.kpi_settings.show_salary IS
 
 | Файл | Изменение |
 |------|-----------|
-| `backend/app/db/models/kpi_setting.py` | Добавить поле `show_salary` |
-| `backend/app/schemas/kpi_settings.py` | Добавить `show_salary` в схемы |
-| `backend/app/api/v1/routers/kpi_settings.py` | Обновить GET/POST для нового поля |
-| `src/components/AdminKPIContent.tsx` | Селектор месяца + переключатель + условный рендеринг |
-| `src/components/UserKPIContent.tsx` | Условный рендеринг зарплаты на основе настройки |
-| SQL миграция | Добавить колонку `show_salary` |
+| `backend/app/services/ai_client.py` | Добавить метод `build_batch_tool_result_messages` |
+| `backend/app/api/v1/routers/edge_creation_space.py` | Использовать batch обработку для нескольких tool calls |
+| `backend/app/api/v1/routers/edge_file_finder.py` | Аналогичное исправление для batch tool calls |
 
 ---
 
 ## Результат
 
-- Администратор может просматривать KPI за любой месяц
-- Возможность скрыть денежные расчёты от всех пользователей
-- Гибкость: можно показывать только часы для прозрачности работы без раскрытия зарплат
+После исправления:
+
+- Один ответ LLM с N tool calls создаёт 1 assistant message + N tool messages
+- `reasoning_content` корректно включается в единственное assistant message
+- DeepSeek Reasoner работает стабильно с множественными tool calls
+- Другие провайдеры (OpenAI, Anthropic, Google) также работают корректно
