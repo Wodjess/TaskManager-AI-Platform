@@ -219,7 +219,7 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
       </Button>
 
       <Dialog open={showDialog} onOpenChange={(open) => !open && handleClose()}>
-        <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col">
+        <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0">
           <DialogHeader>
             <DialogTitle>{task.title} - Помощь с задачей</DialogTitle>
             <DialogDescription>
@@ -316,7 +316,7 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                     ) : (
                       <div className="p-4 rounded-lg bg-secondary/50 mr-8">
                         <div className="text-xs font-medium text-muted-foreground mb-2">
-                          Codex
+                          Помошник
                         </div>
                         {message.toolCalls && message.toolCalls.length > 0 && (
                           <div className="flex flex-wrap gap-2 mb-3">
@@ -337,7 +337,7 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
               {isSending && (
                 <div className="p-4 rounded-lg bg-secondary/50 mr-8">
                   <div className="text-xs font-medium text-muted-foreground mb-2">
-                    Codex
+                    Помошник
                   </div>
                   {currentToolCalls.length > 0 && (
                     <div className="flex flex-wrap gap-2 mb-3">
