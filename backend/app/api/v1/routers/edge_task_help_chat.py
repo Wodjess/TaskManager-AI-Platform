@@ -397,6 +397,7 @@ async def _stream_with_tools(
 
                     full_content = ""
                     tool_calls_data: list[dict] = []
+                    reasoning_content = "" if provider == "deepseek" else None
 
                     async for line in response.aiter_lines():
                         if not line.startswith("data: "):
@@ -443,6 +444,9 @@ async def _stream_with_tools(
                                 full_content += text
                                 yield f"data: {json.dumps({'type': 'content', 'content': text})}\n\n"
 
+                            if provider == "deepseek" and isinstance(delta.get("reasoning_content"), str):
+                                reasoning_content += delta["reasoning_content"]
+
                             if "tool_calls" in delta:
                                 for tc in delta["tool_calls"]:
                                     idx = tc.get("index", 0)
@@ -460,6 +464,7 @@ async def _stream_with_tools(
 
                     # Process tool calls if any
                     if tool_calls_data:
+                        tool_results: list[dict] = []
                         for tc_data in tool_calls_data:
                             tool_name = tc_data.get("name", "")
                             args_raw = tc_data.get("arguments", {})
@@ -474,37 +479,21 @@ async def _stream_with_tools(
                             if tool_name:
                                 result = await _execute_tool(tool_name, tool_args, db, workspace_id, client)
                                 yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': True})}\n\n"
-
-                                if use_responses_api:
-                                    messages.append({
-                                        "type": "function_call",
-                                        "call_id": tc_data.get("id", ""),
-                                        "name": tool_name,
-                                        "arguments": json.dumps(tool_args),
-                                    })
-                                    messages.append({
-                                        "type": "function_call_output",
-                                        "call_id": tc_data.get("id", ""),
-                                        "output": result,
-                                    })
-                                else:
-                                    messages.append({
-                                        "role": "assistant",
-                                        "content": full_content or None,
-                                        "tool_calls": [{
-                                            "id": tc_data.get("id", ""),
-                                            "type": "function",
-                                            "function": {
-                                                "name": tool_name,
-                                                "arguments": json.dumps(tool_args),
-                                            },
-                                        }],
-                                    })
-                                    messages.append({
-                                        "role": "tool",
-                                        "tool_call_id": tc_data.get("id", ""),
-                                        "content": result,
-                                    })
+                                tool_results.append({
+                                    "id": tc_data.get("id", ""),
+                                    "name": tool_name,
+                                    "args": tool_args,
+                                    "result": result,
+                                })
+                        if tool_results:
+                            messages.extend(
+                                client.build_batch_tool_result_messages(
+                                    provider=provider,
+                                    tool_calls=tool_results,
+                                    reasoning_content=reasoning_content if provider == "deepseek" else None,
+                                    use_responses_api=use_responses_api,
+                                )
+                            )
                         continue
                     else:
                         return

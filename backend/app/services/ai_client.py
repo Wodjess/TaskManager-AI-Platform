@@ -1360,7 +1360,7 @@ class AIClient:
         }
         
         # DeepSeek Thinking Mode requires reasoning_content in assistant message
-        if provider == "deepseek" and reasoning_content:
+        if provider == "deepseek" and reasoning_content is not None:
             assistant_message["reasoning_content"] = reasoning_content
 
         return [
@@ -1454,7 +1454,7 @@ class AIClient:
         }
         
         # DeepSeek Thinking Mode requires reasoning_content in assistant message
-        if provider == "deepseek" and reasoning_content:
+        if provider == "deepseek" and reasoning_content is not None:
             assistant_message["reasoning_content"] = reasoning_content
         
         # Add individual tool result messages
