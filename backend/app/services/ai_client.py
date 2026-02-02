@@ -560,6 +560,12 @@ class AIClient:
                 "api_provider": "openai",
                 "api_endpoint": "https://api.openai.com/v1/chat/completions",
             },
+            "task_help_chat": {
+                "action_name": "Помощник по задаче",
+                "model_name": "gpt-5.1-codex-max",
+                "api_provider": "openai",
+                "api_endpoint": "https://api.openai.com/v1/chat/completions",
+            },
         }
         return defaults.get(action_key)
 

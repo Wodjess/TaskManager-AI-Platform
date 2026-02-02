@@ -131,6 +131,11 @@ const DEFAULT_ACTIONS = [{
   default_model: "gpt-5.1-codex-max",
   default_provider: "openai"
 }, {
+  action_key: "task_help_chat",
+  action_name: "Помощник по задаче",
+  default_model: "gpt-5.1-codex-max",
+  default_provider: "openai"
+}, {
   action_key: "creation_space",
   action_name: "Creation Space",
   default_model: "gpt-5.1-codex-max",
