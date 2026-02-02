@@ -16,6 +16,7 @@ DEFAULT_ALLOWED_ORIGINS = [
     "http://95.81.100.78:5173",
     "http://localhost:5173",
     "https://5d9ea5a0-60e2-48d6-9a0a-2bd6944b8b7b.lovableproject.com",
+    "https://73fdc021-4330-491b-b00a-e66c8d9d3540-00-210mxthea9fam.worf.replit.dev",
 ]
 
 
