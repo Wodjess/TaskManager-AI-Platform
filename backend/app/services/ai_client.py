@@ -1365,3 +1365,96 @@ class AIClient:
                 "content": result,
             },
         ]
+
+    @staticmethod
+    def build_batch_tool_result_messages(
+        provider: str,
+        tool_calls: list[dict],
+        reasoning_content: str | None = None,
+        use_responses_api: bool = False,
+    ) -> list[dict]:
+        """Build messages for multiple tool calls from a single LLM response.
+        
+        For DeepSeek Reasoner, all tool_calls must be in ONE assistant message
+        with the shared reasoning_content.
+        
+        Args:
+            provider: The AI provider (google, anthropic, openai, deepseek)
+            tool_calls: List of dicts with keys: id, name, args, result
+            reasoning_content: DeepSeek Thinking Mode reasoning content
+            use_responses_api: If True, use Responses API format for OpenAI
+        """
+        if not tool_calls:
+            return []
+
+        if provider == "google":
+            # Google: model message + user message for each call
+            result = []
+            for tc in tool_calls:
+                result.append({
+                    "role": "model",
+                    "parts": [{"functionCall": {"name": tc["name"], "args": tc["args"]}}],
+                })
+                result.append({
+                    "role": "user",
+                    "parts": [{"functionResponse": {"name": tc["name"], "response": {"result": tc["result"]}}}],
+                })
+            return result
+
+        if provider == "anthropic":
+            # Anthropic: one assistant with all tool_uses, one user with all tool_results
+            assistant_content = [
+                {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]}
+                for tc in tool_calls
+            ]
+            user_content = [
+                {"type": "tool_result", "tool_use_id": tc["id"], "content": tc["result"]}
+                for tc in tool_calls
+            ]
+            return [
+                {"role": "assistant", "content": assistant_content},
+                {"role": "user", "content": user_content},
+            ]
+
+        # OpenAI Responses API format
+        if use_responses_api:
+            result = []
+            for tc in tool_calls:
+                result.append({
+                    "type": "function_call",
+                    "call_id": tc["id"],
+                    "name": tc["name"],
+                    "arguments": json.dumps(tc["args"]) if isinstance(tc["args"], dict) else tc["args"],
+                })
+                result.append({
+                    "type": "function_call_output",
+                    "call_id": tc["id"],
+                    "output": tc["result"],
+                })
+            return result
+
+        # OpenAI / DeepSeek: ONE assistant message with ALL tool_calls
+        assistant_message: dict = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": tc["id"],
+                    "type": "function",
+                    "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
+                }
+                for tc in tool_calls
+            ],
+        }
+        
+        # DeepSeek Thinking Mode requires reasoning_content in assistant message
+        if provider == "deepseek" and reasoning_content:
+            assistant_message["reasoning_content"] = reasoning_content
+        
+        # Add individual tool result messages
+        tool_messages = [
+            {"role": "tool", "tool_call_id": tc["id"], "content": tc["result"]}
+            for tc in tool_calls
+        ]
+        
+        return [assistant_message] + tool_messages
