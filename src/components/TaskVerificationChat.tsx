@@ -210,9 +210,10 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     <>
       <Button
         variant="outline"
-        size="icon"
+        size="sm"
         onClick={handleOpen}
         data-testid="button-task-help-chat"
+        className="px-2"
       >
         <MessageSquare className="h-4 w-4" />
       </Button>
