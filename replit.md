@@ -42,6 +42,13 @@ The Telegram bot (`backend/app/telegram/`) provides:
 Run SQL script `backend/migrations/001_create_telegram_users.sql` on your PostgreSQL database.
 
 ## Recent Changes
+- 2026-02-03: Fixed critical commit attribution bug
+  - Commits were incorrectly attributed to wrong employees due to GitLab API limitation
+  - GitLab API returns `author_name` and `author_email`, NOT `author_username` in commit responses
+  - Added `git_email` field to Profile model for email-based commit matching
+  - Updated _matches_author function to prioritize full email comparison
+  - Fixed commit fetching in: edge_summarize_daily_work, edge_estimate_commit_hours, edge_estimate_task_completion
+  - Database migration: `SQL design/source/14_add_git_email_to_profiles.sql`
 - 2026-02-03: Added Telegram bot integration
   - Bot with login/password authentication
   - Admin mode: Creation Space with AI tools
