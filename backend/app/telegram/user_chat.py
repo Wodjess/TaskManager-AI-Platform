@@ -247,9 +247,6 @@ async def process_user_message(
         _chat_history[telegram_id] = []
 
     _chat_history[telegram_id].append({"role": "user", "content": text})
-    
-    if len(_chat_history[telegram_id]) > 20:
-        _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
     _trim_chat_history(_chat_history[telegram_id])
 
     status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")

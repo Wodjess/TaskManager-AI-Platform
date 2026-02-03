@@ -113,7 +113,7 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_commits",
-        "description": "Получить последние коммиты сотрудника по всем репозиториям. Требует git_username из list_employees.",
+        "description": "Получить последние коммиты сотрудника по всем репозиториям. Требует git_username из list_employees. Ник без @.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -653,9 +653,6 @@ async def process_admin_message(
         _chat_history[telegram_id] = []
 
     _chat_history[telegram_id].append({"role": "user", "content": text})
-    
-    if len(_chat_history[telegram_id]) > 20:
-        _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
     _trim_chat_history(_chat_history[telegram_id])
 
     status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
@@ -925,6 +922,7 @@ async def process_admin_document(
         _chat_history[telegram_id] = []
     
     _chat_history[telegram_id].append({"role": "user", "content": file_context})
+    _trim_chat_history(_chat_history[telegram_id])
 
     await update.message.reply_text(
         f"📎 Файл '{document.file_name}' загружен и добавлен в контекст.\n"
