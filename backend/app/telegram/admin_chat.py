@@ -302,8 +302,7 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 3. Сформулировать задачу
 
 Формат ответов:
-- Отвечай без Markdown.
-- Исключения: допустимы только `Жирный текст` и блоки кода формата ``` Код ```.
+- Ты должен использовать Markdown ТОЛЬКО при создании превью задачи для подтверждения пользователем.
 
 Инструменты:
 - list_employees: Получить список сотрудников
@@ -473,6 +472,15 @@ def _execute_view_user_files(telegram_id: int, file_id: str | None = None) -> st
     return result
 
 
+def _normalize_newlines(text: str | None) -> str | None:
+    if text is None:
+        return None
+    if not text:
+        return text
+    # Convert literal "\n" sequences from AI/tool output into real newlines.
+    return text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\r", "\n")
+
+
 async def _execute_create_task(
     telegram_id: int,
     title: str,
@@ -495,6 +503,7 @@ async def _execute_create_task(
     assignee_name = row[0] if row else "Неизвестный"
 
     confirmation_id = str(uuid.uuid4())[:8]
+    description = _normalize_newlines(description) or ""
 
     _pending_confirmations[confirmation_id] = {
         "title": title,
@@ -947,9 +956,10 @@ async def handle_task_confirmation(
 
     async with async_session_maker() as db:
         try:
+            description = _normalize_newlines(task_data.get("description")) or ""
             payload = {
                 "title": task_data["title"],
-                "description": task_data.get("description"),
+                "description": description,
                 "assigned_to": task_data.get("assigned_to"),
                 "priority": task_data.get("priority"),
                 "deadline": task_data.get("deadline"),
@@ -975,7 +985,7 @@ async def handle_task_confirmation(
             await notify_user_new_task(
                 uuid.UUID(task_data["assigned_to"]),
                 task_data["title"],
-                task_data["description"],
+                description,
             )
 
         except Exception as e:
