@@ -76,14 +76,70 @@ def _to_response(task: Task) -> TaskResponse:
     )
 
 
+import asyncio
+import logging as _logging
+
+_tasks_logger = _logging.getLogger(__name__)
+
+
+async def _send_task_notifications(
+    db_session,
+    user_id,
+    task_title: str,
+    task_id: str,
+    task_description: str,
+):
+    try:
+        from app.services.push_notifications import send_new_task_notification
+        await send_new_task_notification(
+            db=db_session,
+            user_id=user_id,
+            task_title=task_title,
+            task_id=task_id,
+        )
+    except Exception as e:
+        _tasks_logger.warning(f"Failed to send push notification: {e}")
+    
+    try:
+        from app.telegram.notifications import notify_user_new_task
+        await notify_user_new_task(
+            user_id=user_id,
+            task_title=task_title,
+            task_description=task_description,
+        )
+    except Exception as e:
+        _tasks_logger.warning(f"Failed to send Telegram notification: {e}")
+
+
+def _send_task_notifications_sync(
+    user_id,
+    task_title: str,
+    task_id: str,
+    task_description: str,
+):
+    async def _run():
+        try:
+            async with SessionLocal() as db:
+                await _send_task_notifications(
+                    db, user_id, task_title, task_id, task_description
+                )
+        except Exception as e:
+            _tasks_logger.warning(f"Background notification error: {e}")
+    
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(_run())
+    finally:
+        loop.close()
+
+
 @router.post("/create", response_model=TaskResponse)
 async def create_task(
     payload: TaskCreateRequest,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> TaskResponse:
-    from app.services.push_notifications import send_new_task_notification
-
     membership = await WorkspaceMember.fetch_member(
         db, current_user.id, payload.workspace_uuid
     )
@@ -102,31 +158,14 @@ async def create_task(
         payload=payload.model_dump(exclude={"workspace_uuid"}),
     )
 
-    # Send push notification to assigned user if task is assigned
     if task.assigned_to and task.assigned_to != current_user.id:
-        try:
-            await send_new_task_notification(
-                db=db,
-                user_id=task.assigned_to,
-                task_title=task.title,
-                task_id=str(task.id),
-            )
-        except Exception as e:
-            # Don't fail task creation if notification fails
-            import logging
-            logging.getLogger(__name__).warning(f"Failed to send push notification: {e}")
-        
-        # Send Telegram notification
-        try:
-            from app.telegram.notifications import notify_user_new_task
-            await notify_user_new_task(
-                user_id=task.assigned_to,
-                task_title=task.title,
-                task_description=task.description or "",
-            )
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"Failed to send Telegram notification: {e}")
+        background_tasks.add_task(
+            _send_task_notifications_sync,
+            task.assigned_to,
+            task.title,
+            str(task.id),
+            task.description or "",
+        )
 
     return _to_response(task)
 

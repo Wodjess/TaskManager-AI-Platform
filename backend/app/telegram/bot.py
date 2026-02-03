@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
+import time
 import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
@@ -32,7 +33,68 @@ logger = logging.getLogger(__name__)
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
-_pending_auth: dict[int, dict[str, str]] = {}
+AUTH_TTL_SECONDS = 300
+MAX_AUTH_ATTEMPTS = 5
+LOCKOUT_SECONDS = 900
+
+
+@dataclass
+class PendingAuth:
+    step: str
+    email: str = ""
+    created_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class AuthAttempts:
+    count: int = 0
+    first_attempt: float = field(default_factory=time.time)
+    lockout_until: float = 0
+
+
+_pending_auth: dict[int, PendingAuth] = {}
+_auth_attempts: dict[int, AuthAttempts] = {}
+
+
+def _cleanup_expired_auth():
+    now = time.time()
+    expired = [tid for tid, auth in _pending_auth.items() if now - auth.created_at > AUTH_TTL_SECONDS]
+    for tid in expired:
+        del _pending_auth[tid]
+    expired_attempts = [tid for tid, att in _auth_attempts.items() 
+                        if att.lockout_until > 0 and now > att.lockout_until]
+    for tid in expired_attempts:
+        del _auth_attempts[tid]
+
+
+def _is_locked_out(telegram_id: int) -> bool:
+    att = _auth_attempts.get(telegram_id)
+    if not att:
+        return False
+    if att.lockout_until > 0 and time.time() < att.lockout_until:
+        return True
+    if att.lockout_until > 0 and time.time() >= att.lockout_until:
+        del _auth_attempts[telegram_id]
+    return False
+
+
+def _record_failed_attempt(telegram_id: int) -> int:
+    att = _auth_attempts.get(telegram_id)
+    if not att:
+        att = AuthAttempts()
+        _auth_attempts[telegram_id] = att
+    att.count += 1
+    if att.count >= MAX_AUTH_ATTEMPTS:
+        att.lockout_until = time.time() + LOCKOUT_SECONDS
+        if telegram_id in _pending_auth:
+            del _pending_auth[telegram_id]
+        return 0
+    return MAX_AUTH_ATTEMPTS - att.count
+
+
+def _clear_attempts(telegram_id: int):
+    if telegram_id in _auth_attempts:
+        del _auth_attempts[telegram_id]
 
 
 async def get_db_session() -> AsyncSession:
@@ -89,6 +151,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 async def login_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     telegram_id = update.effective_user.id
+    _cleanup_expired_auth()
+    
+    if _is_locked_out(telegram_id):
+        await update.message.reply_text(
+            "Слишком много неудачных попыток. Попробуйте через 15 минут."
+        )
+        return
     
     async with async_session_maker() as db:
         tg_user = await get_telegram_user(db, telegram_id)
@@ -97,7 +166,7 @@ async def login_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await update.message.reply_text("Вы уже авторизованы! Используйте /logout для выхода.")
         return
     
-    _pending_auth[telegram_id] = {"step": "email"}
+    _pending_auth[telegram_id] = PendingAuth(step="email")
     await update.message.reply_text("Введите ваш email:")
 
 
@@ -194,16 +263,27 @@ async def handle_auth_flow(
     telegram_id: int, 
     text: str
 ) -> None:
-    auth_state = _pending_auth.get(telegram_id, {})
-    step = auth_state.get("step", "")
+    _cleanup_expired_auth()
     
-    if step == "email":
-        _pending_auth[telegram_id] = {"step": "password", "email": text.strip()}
+    if _is_locked_out(telegram_id):
+        await update.message.reply_text(
+            "Слишком много неудачных попыток. Попробуйте через 15 минут."
+        )
+        return
+    
+    auth_state = _pending_auth.get(telegram_id)
+    if not auth_state:
+        await update.message.reply_text("Сессия истекла. Используйте /login")
+        return
+    
+    if auth_state.step == "email":
+        auth_state.email = text.strip()
+        auth_state.step = "password"
         await update.message.reply_text("Введите ваш пароль:")
         return
     
-    if step == "password":
-        email = auth_state.get("email", "")
+    if auth_state.step == "password":
+        email = auth_state.email
         password = text.strip()
         
         async with async_session_maker() as db:
@@ -213,10 +293,17 @@ async def handle_auth_flow(
             user = result.scalars().first()
             
             if not user or not verify_password(password, user.password_hash):
-                del _pending_auth[telegram_id]
-                await update.message.reply_text(
-                    "Неверный email или пароль. Попробуйте снова: /login"
-                )
+                remaining = _record_failed_attempt(telegram_id)
+                if remaining > 0:
+                    await update.message.reply_text(
+                        f"Неверный email или пароль. Осталось попыток: {remaining}. Используйте /login"
+                    )
+                else:
+                    await update.message.reply_text(
+                        "Слишком много неудачных попыток. Попробуйте через 15 минут."
+                    )
+                if telegram_id in _pending_auth:
+                    del _pending_auth[telegram_id]
                 return
             
             workspace_id = await WorkspaceMember.fetch_primary_workspace(db, user.id)
@@ -241,6 +328,7 @@ async def handle_auth_flow(
             await db.commit()
         
         del _pending_auth[telegram_id]
+        _clear_attempts(telegram_id)
         
         user_is_admin = await is_admin_check(telegram_id)
         role_text = "администратора" if user_is_admin else "исполнителя"
