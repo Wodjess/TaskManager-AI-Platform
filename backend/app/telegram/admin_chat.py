@@ -654,6 +654,7 @@ async def process_admin_message(
     context: ContextTypes.DEFAULT_TYPE,
     tg_user: TelegramUser,
     text: str,
+    status_message=None,
 ) -> None:
     telegram_id = tg_user.telegram_id
     workspace_id = tg_user.workspace_id
@@ -664,7 +665,8 @@ async def process_admin_message(
     _chat_history[telegram_id].append({"role": "user", "content": text})
     _trim_chat_history(_chat_history[telegram_id])
 
-    status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
+    if status_message is None:
+        status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
     tool_usage: list[ToolUsageEntry] = []
     stop_event = asyncio.Event()
     typing_task = asyncio.create_task(

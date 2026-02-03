@@ -27,6 +27,7 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.app_role import AppRole
 from app.db.session import SessionLocal as async_session_maker
+from app.telegram.voice_transcription import transcribe_audio
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -258,6 +259,50 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await handle_user_message(update, context, tg_user, text)
 
 
+async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    telegram_id = update.effective_user.id
+    voice = update.message.voice or update.message.audio
+    if not voice:
+        return
+
+    async with async_session_maker() as db:
+        tg_user = await get_telegram_user(db, telegram_id)
+
+    if not tg_user:
+        await update.message.reply_text("Вы не авторизованы. Используйте /login")
+        return
+
+    status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
+
+    try:
+        file = await voice.get_file()
+        file_bytes = await file.download_as_bytearray()
+        filename = getattr(voice, "file_name", None) or f"voice_{uuid.uuid4().hex}.ogg"
+        mime_type = getattr(voice, "mime_type", None)
+
+        async with async_session_maker() as db:
+            transcript = await transcribe_audio(
+                db,
+                tg_user.workspace_id,
+                bytes(file_bytes),
+                filename,
+                mime_type,
+            )
+    except Exception as exc:
+        await status_message.edit_text(f"Ошибка распознавания голоса: {str(exc)[:200]}")
+        return
+
+    if not transcript.strip():
+        await status_message.edit_text("Не удалось распознать речь. Попробуйте ещё раз.")
+        return
+
+    user_is_admin = await is_admin_check(telegram_id)
+    if user_is_admin:
+        await handle_admin_message(update, context, tg_user, transcript, status_message=status_message)
+    else:
+        await handle_user_message(update, context, tg_user, transcript, status_message=status_message)
+
+
 async def handle_auth_flow(
     update: Update, 
     context: ContextTypes.DEFAULT_TYPE, 
@@ -345,20 +390,22 @@ async def handle_admin_message(
     update: Update, 
     context: ContextTypes.DEFAULT_TYPE, 
     tg_user: TelegramUser, 
-    text: str
+    text: str,
+    status_message=None,
 ) -> None:
     from app.telegram.admin_chat import process_admin_message
-    await process_admin_message(update, context, tg_user, text)
+    await process_admin_message(update, context, tg_user, text, status_message=status_message)
 
 
 async def handle_user_message(
     update: Update, 
     context: ContextTypes.DEFAULT_TYPE, 
     tg_user: TelegramUser, 
-    text: str
+    text: str,
+    status_message=None,
 ) -> None:
     from app.telegram.user_chat import process_user_message
-    await process_user_message(update, context, tg_user, text)
+    await process_user_message(update, context, tg_user, text, status_message=status_message)
 
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -421,6 +468,7 @@ def create_bot_application() -> Application:
     application.add_handler(CommandHandler("help", help_command))
     
     application.add_handler(MessageHandler(filters.Document.ALL, handle_document))
+    application.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, handle_voice))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     
     application.add_handler(CallbackQueryHandler(handle_callback))
