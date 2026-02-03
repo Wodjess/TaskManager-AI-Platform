@@ -673,7 +673,11 @@ async def _execute_get_employee_commits(
 
         try:
             _, branches = await git_service.list_branches_edge(workspace_id, repo_name)
-        except HTTPException:
+        except HTTPException as e:
+            print(
+                f"[FILE-FINDER] list_branches_edge failed repo={repo_name}: {e.detail}",
+                flush=True,
+            )
             branches = [{"name": repo_item.get("default_branch", "main")}]
 
         repo_commits_by_sha: dict[str, dict[str, Any]] = {}
@@ -690,7 +694,12 @@ async def _execute_get_employee_commits(
                     since_iso,
                     git_username,
                 )
-            except HTTPException:
+            except HTTPException as e:
+                print(
+                    "[FILE-FINDER] list_commits_since_edge failed "
+                    f"repo={repo_name} branch={branch_name}: {e.detail}",
+                    flush=True,
+                )
                 continue
 
             for commit in commits:

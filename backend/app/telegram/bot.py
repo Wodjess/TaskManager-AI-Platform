@@ -30,6 +30,9 @@ from app.db.session import SessionLocal as async_session_maker
 from app.telegram.voice_transcription import transcribe_audio
 
 logging.basicConfig(level=logging.INFO)
+# Silence noisy HTTP request logs from httpx/httpcore used by Telegram + LLM calls.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
