@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from typing import Any
 
@@ -22,6 +23,8 @@ MAX_TOKENS = 8000
 MAX_TOOL_ITERATIONS = 20
 
 _chat_history: dict[int, list[dict[str, str]]] = {}
+
+logger = logging.getLogger(__name__)
 
 
 def _ensure_reasoning_content(
@@ -235,6 +238,7 @@ async def process_user_message(
                     await update.message.reply_text(chunk)
 
         except Exception as e:
+            logger.exception("Failed to process user chat message")
             await update.message.reply_text(f"Произошла ошибка: {str(e)[:500]}")
 
 

@@ -5,6 +5,7 @@ import uuid
 import logging
 
 from telegram import Bot
+from telegram.helpers import escape_markdown
 from sqlalchemy import select
 
 from app.db.models.telegram_user import TelegramUser
@@ -42,11 +43,13 @@ async def notify_user_new_task(
         bot = Bot(token=TELEGRAM_BOT_TOKEN)
         
         description_preview = task_description[:300] + "..." if len(task_description) > 300 else task_description
+        safe_title = escape_markdown(task_title or "", version=1)
+        safe_description = escape_markdown(description_preview or "", version=1)
         
         message = (
             f"📋 *Новая задача!*\n\n"
-            f"*{task_title}*\n\n"
-            f"{description_preview}\n\n"
+            f"*{safe_title}*\n\n"
+            f"{safe_description}\n\n"
             f"Откройте SwiftTask для подробностей."
         )
         
@@ -86,9 +89,10 @@ async def notify_task_status_changed(
     try:
         bot = Bot(token=TELEGRAM_BOT_TOKEN)
         
+        safe_title = escape_markdown(task_title or "", version=1)
         message = (
             f"🔔 *Статус задачи изменён*\n\n"
-            f"*{task_title}*\n\n"
+            f"*{safe_title}*\n\n"
             f"{status_emoji.get(old_status, '📋')} {old_status} → "
             f"{status_emoji.get(new_status, '📋')} {new_status}"
         )

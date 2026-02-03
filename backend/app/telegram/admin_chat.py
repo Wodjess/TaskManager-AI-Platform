@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import uuid
 from datetime import datetime
 from typing import Any
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, CallbackQuery
+from telegram.helpers import escape_markdown
 from telegram.ext import ContextTypes
 
 from sqlalchemy import func, select
@@ -33,6 +35,7 @@ _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}
 _chat_history: dict[int, list[dict[str, str]]] = {}
 
+logger = logging.getLogger(__name__)
 
 def _ensure_reasoning_content(
     messages: list[dict],
@@ -270,15 +273,20 @@ async def _execute_create_task(
         "created_at": datetime.utcnow().isoformat(),
     }
 
+    safe_title = escape_markdown(title or "", version=1)
+    safe_assignee = escape_markdown(assignee_name or "", version=1)
+    safe_description = escape_markdown(description or "", version=1)
+    preview_description = safe_description[:500] + "..." if len(safe_description) > 500 else safe_description
+
     preview = (
         f"📋 *Новая задача*\n\n"
-        f"*Название:* {title}\n"
-        f"*Исполнитель:* {assignee_name}\n"
+        f"*Название:* {safe_title}\n"
+        f"*Исполнитель:* {safe_assignee}\n"
         f"*Приоритет:* {priority}/10\n"
     )
     if deadline:
-        preview += f"*Дедлайн:* {deadline}\n"
-    preview += f"\n*Описание:*\n{description[:500]}..."
+        preview += f"*Дедлайн:* {escape_markdown(str(deadline), version=1)}\n"
+    preview += f"\n*Описание:*\n{preview_description}"
 
     return confirmation_id, preview
 
@@ -381,6 +389,7 @@ async def process_admin_message(
                     await update.message.reply_text(chunk)
 
         except Exception as e:
+            logger.exception("Failed to process admin chat message")
             await update.message.reply_text(f"Произошла ошибка: {str(e)[:500]}")
 
 
@@ -572,11 +581,13 @@ async def handle_task_confirmation(
             )
             await db.commit()
 
+            safe_title = escape_markdown(task_data.get("title", ""), version=1)
+            safe_assignee = escape_markdown(task_data.get("assignee_name", ""), version=1)
             await query.edit_message_text(
                 f"✅ Задача создана!\n\n"
-                f"*{task_data['title']}*\n"
-                f"Исполнитель: {task_data['assignee_name']}",
-                parse_mode="Markdown"
+                f"*{safe_title}*\n"
+                f"Исполнитель: {safe_assignee}",
+                parse_mode="Markdown",
             )
 
             from app.telegram.notifications import notify_user_new_task
@@ -587,6 +598,7 @@ async def handle_task_confirmation(
             )
 
         except Exception as e:
+            logger.exception("Failed to create task via Telegram confirmation")
             await query.edit_message_text(f"Ошибка создания задачи: {str(e)[:200]}")
 
 
