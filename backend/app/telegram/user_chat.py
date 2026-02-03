@@ -18,6 +18,7 @@ from app.db.models.task import Task
 from app.db.session import SessionLocal as async_session_maker
 from app.services.ai_client import AIClient
 from app.telegram.progress import ToolUsageEntry, edit_progress_message, typing_loop
+from app.telegram.markdown import markdown_to_telegram_html, split_markdown_chunks
 
 import httpx
 
@@ -280,9 +281,10 @@ async def process_user_message(
                 _chat_history[telegram_id].append({"role": "assistant", "content": response_text})
                 _trim_chat_history(_chat_history[telegram_id])
                 
-                for i in range(0, len(response_text), 4000):
-                    chunk = response_text[i:i+4000]
-                    await update.message.reply_text(chunk)
+                chunks = split_markdown_chunks(response_text)
+                for chunk in chunks:
+                    rendered = markdown_to_telegram_html(chunk)
+                    await update.message.reply_text(rendered, parse_mode="HTML")
 
         except Exception as e:
             logger.exception("Failed to process user chat message")
