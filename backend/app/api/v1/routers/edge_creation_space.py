@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncGenerator
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
@@ -274,18 +274,22 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_commits",
-        "description": "Получить последние коммиты сотрудника по всем репозиториям. Помогает понять в каких репозиториях работает сотрудник и какие файлы он изменяет.",
+        "description": "Получить коммиты сотрудника по всем веткам (до 15 коммитов на репозиторий). Можно ограничить одним репозиторием через repo.",
         "parameters": {
             "type": "object",
             "properties": {
                 "git_username": {
                     "type": "string",
-                    "description": "Git username сотрудника (из list_employees поле git_username)",
+                    "description": "Email сотрудника (из list_employees поле git_username)",
                 },
                 "days": {
                     "type": "integer",
-                    "default": 30,
-                    "description": "За сколько дней искать коммиты (по умолчанию 30)",
+                    "default": 7,
+                    "description": "За сколько дней искать коммиты (по умолчанию 7)",
+                },
+                "repo": {
+                    "type": "string",
+                    "description": "Опционально: полное имя репозитория (owner/repo или group/project). Если не указано — поиск по всем репозиториям.",
                 },
             },
             "required": ["git_username"],
@@ -412,7 +416,7 @@ def _build_system_prompt(memory: list[MemoryItem] | None, session_id: str | None
 - list_employees: Список сотрудников с загрузкой и git_username (ВЫЗОВИ ПЕРВЫМ!)
 - get_employee_tasks: Задачи конкретного сотрудника (требует UUID из list_employees)
 - list_repos: Список доступных репозиториев (ВЫЗОВИ ПЕРЕД git-инструментами!)
-- get_employee_commits: Коммиты сотрудника по репозиториям (требует git_username из list_employees)
+- get_employee_commits: Коммиты сотрудника по репозиториям/веткам (git_username из list_employees, repo опционален)
 - search_code: Поиск по коду (требует repo из list_repos!)
 - get_file_content: Содержимое файла с авторами (требует repo из list_repos!)
 - list_repo_files: Структура репозитория (требует repo из list_repos!)
@@ -631,46 +635,133 @@ async def _execute_list_repos(
         return f"Ошибка при получении репозиториев: {e.detail}"
 
 
+def _parse_commit_datetime(value: str) -> datetime:
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        cleaned = value[:-1] + "+00:00" if value.endswith("Z") else value
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 async def _execute_get_employee_commits(
-    db: AsyncSession, workspace_id: str, git_username: str, days: int = 30
+    db: AsyncSession,
+    workspace_id: str,
+    git_username: str,
+    days: int = 7,
+    repo: str | None = None,
 ) -> str:
-    """Get commits by employee across all repos."""
+    """Get commits by employee across all branches (up to 15 per repo)."""
     if not git_username:
         return "Ошибка: git_username обязателен. Используй list_employees чтобы получить git_username сотрудника."
 
     git_service = GitProviderService(db)
 
     try:
-        provider, repos = await git_service.list_repos_edge(workspace_id)
+        _, repos = await git_service.list_repos_edge(workspace_id)
     except HTTPException as e:
         if e.status_code == 404:
             return "Git-провайдер не настроен для этого workspace."
-        elif e.status_code in (403, 429):
+        if e.status_code in (403, 429):
             return "Превышен лимит запросов к Git API. Подождите 1-2 минуты."
         return f"Ошибка получения репозиториев: {e.detail}"
 
     if not repos:
         return "Репозитории не найдены."
 
-    since = datetime.utcnow() - timedelta(days=days)
-    results = []
-    # Limit to 10 repos to avoid rate limiting
-    for repo in repos[:10]:
-        try:
-            _, commits = await git_service.list_commits_since_edge(
-                workspace_id,
-                repo["full_name"],
-                repo.get("default_branch", "main"),
-                since.isoformat() + "Z",
-                git_username,
-            )
-            if commits:
-                results.append({
-                    "repo": repo["full_name"],
-                    "commits": commits[:5]  # Last 5 commits per repo
-                })
-        except HTTPException:
+    repos_to_search = repos
+    if repo:
+        repo_lower = repo.lower()
+        exact = [
+            r for r in repos
+            if (r.get("full_name") or "").lower() == repo_lower
+        ]
+        if exact:
+            repos_to_search = exact
+        else:
+            partial = [
+                r for r in repos
+                if repo_lower in (r.get("full_name") or "").lower()
+            ]
+            if not partial:
+                return (
+                    f"Репозиторий '{repo}' не найден. "
+                    "Используй list_repos чтобы получить точное имя."
+                )
+            if len(partial) > 1:
+                names = ", ".join([p.get("full_name", "") for p in partial[:5]])
+                return (
+                    f"Неоднозначное имя репозитория '{repo}'. "
+                    f"Используй полное имя из list_repos: {names}"
+                )
+            repos_to_search = partial
+
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since_iso = since.isoformat().replace("+00:00", "Z")
+    git_username = git_username.lstrip("@")
+
+    results: list[dict[str, Any]] = []
+
+    for repo_item in repos_to_search:
+        repo_name = repo_item.get("full_name") or ""
+        if not repo_name:
             continue
+
+        try:
+            _, branches = await git_service.list_branches_edge(workspace_id, repo_name)
+        except HTTPException:
+            branches = [{"name": repo_item.get("default_branch", "main")}]
+
+        repo_commits_by_sha: dict[str, dict[str, Any]] = {}
+
+        for branch in branches:
+            branch_name = branch.get("name") or ""
+            if not branch_name:
+                continue
+            try:
+                _, commits = await git_service.list_commits_since_edge(
+                    workspace_id,
+                    repo_name,
+                    branch_name,
+                    since_iso,
+                    git_username,
+                )
+            except HTTPException:
+                continue
+
+            for commit in commits:
+                sha = commit.get("sha") or ""
+                if not sha:
+                    continue
+                commit_data = {**commit, "branch": branch_name}
+                existing = repo_commits_by_sha.get(sha)
+                if not existing:
+                    repo_commits_by_sha[sha] = commit_data
+                    continue
+                if _parse_commit_datetime(commit_data.get("date", "")) > _parse_commit_datetime(
+                    existing.get("date", "")
+                ):
+                    repo_commits_by_sha[sha] = commit_data
+
+        if not repo_commits_by_sha:
+            continue
+
+        sorted_commits = sorted(
+            repo_commits_by_sha.values(),
+            key=lambda item: _parse_commit_datetime(item.get("date", "")),
+            reverse=True,
+        )[:15]
+
+        results.append(
+            {
+                "repo": repo_name,
+                "commits": sorted_commits,
+            }
+        )
 
     if not results:
         return f"Коммиты от {git_username} за последние {days} дней не найдены."
@@ -681,7 +772,10 @@ async def _execute_get_employee_commits(
         for commit in item["commits"]:
             commit_date = commit.get("date", "")[:10] if commit.get("date") else ""
             commit_msg = commit.get("message", "")[:80]
-            text += f"  • {commit_msg} ({commit_date})\n"
+            commit_sha = commit.get("sha", "")[:7]
+            branch_name = commit.get("branch", "")
+            branch_text = f", ветка: {branch_name}" if branch_name else ""
+            text += f"  • [{commit_sha}] {commit_msg} ({commit_date}{branch_text})\n"
         text += "\n"
 
     return text
@@ -1162,7 +1256,8 @@ async def _execute_tool(
             db,
             workspace_id,
             tool_args.get("git_username", ""),
-            tool_args.get("days", 30),
+            tool_args.get("days", 7),
+            tool_args.get("repo"),
         )
         return result, None
 

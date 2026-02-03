@@ -115,12 +115,13 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_commits",
-        "description": "Получить последние коммиты сотрудника по всем репозиториям. Требует git_username из list_employees. Ник без @.",
+        "description": "Получить коммиты сотрудника по всем веткам (до 15 на репозиторий). Требует git_username из list_employees.",
         "parameters": {
             "type": "object",
             "properties": {
-                "git_username": {"type": "string", "description": "Git username сотрудника (из list_employees поле git_username)"},
-                "days": {"type": "integer", "default": 30, "description": "За сколько дней искать коммиты"},
+                "git_username": {"type": "string", "description": "Email сотрудника (из list_employees поле git_username)"},
+                "days": {"type": "integer", "default": 7, "description": "За сколько дней искать коммиты"},
+                "repo": {"type": "string", "description": "Опционально: полное имя репозитория (owner/repo или group/project)"},
             },
             "required": ["git_username"],
         },
@@ -310,7 +311,7 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 - list_employees: Получить список сотрудников
 - get_employee_tasks: Посмотреть задачи сотрудника
 - list_repos: Получить список репозиториев
-- get_employee_commits: Получить коммиты сотрудника
+- get_employee_commits: Коммиты сотрудника по всем веткам (repo опционален)
 - search_code: Поиск по коду
 - get_file_content: Получить файл и авторов
 - list_repo_files: Структура репозитория
@@ -401,9 +402,9 @@ async def _execute_list_repos(db: AsyncSession, workspace_id: uuid.UUID) -> str:
 
 
 async def _execute_get_employee_commits(
-    db: AsyncSession, workspace_id: uuid.UUID, git_username: str, days: int
+    db: AsyncSession, workspace_id: uuid.UUID, git_username: str, days: int, repo: str | None
 ) -> str:
-    return await edge_get_employee_commits(db, str(workspace_id), git_username, days)
+    return await edge_get_employee_commits(db, str(workspace_id), git_username, days, repo)
 
 
 async def _execute_search_code(
@@ -658,7 +659,8 @@ async def _execute_tool(
             db,
             workspace_id,
             tool_args.get("git_username", ""),
-            tool_args.get("days", 30),
+            tool_args.get("days", 7),
+            tool_args.get("repo"),
         )
         return result, None, None
 

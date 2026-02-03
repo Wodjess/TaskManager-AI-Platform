@@ -56,6 +56,14 @@ class GitProviderService:
         self._last_fuzzy_match = None
         return msg
 
+    @staticmethod
+    def _is_email(value: str | None) -> bool:
+        return bool(value and "@" in value)
+
+    @staticmethod
+    def _normalize_email(value: str | None) -> str:
+        return (value or "").strip().lower()
+
     async def get_provider_config(self, workspace_id: str) -> GitProviderConfig:
         return await self._resolve_provider(workspace_id)
 
@@ -351,6 +359,10 @@ class GitProviderService:
     ) -> tuple[str, list[dict[str, Any]]]:
         provider = await self._resolve_provider(workspace_id)
         timeout = httpx.Timeout(30.0)
+        author_is_email = self._is_email(author)
+        author_for_github = None if author_is_email else author
+        author_for_gitlab = author
+        normalized_email = self._normalize_email(author) if author_is_email else ""
         if provider.provider == "github":
             async with httpx.AsyncClient(timeout=timeout) as client:
                 commits = await self._list_github_commits_edge(
@@ -358,9 +370,22 @@ class GitProviderService:
                     provider.token,
                     repo,
                     branch,
-                    author,
+                    author_for_github,
                     per_page,
                 )
+                if author_is_email:
+                    commits = [
+                        commit
+                        for commit in commits
+                        if self._normalize_email(
+                            ((commit.get("commit") or {}).get("author") or {}).get("email")
+                        )
+                        == normalized_email
+                        or self._normalize_email(
+                            ((commit.get("commit") or {}).get("committer") or {}).get("email")
+                        )
+                        == normalized_email
+                    ]
                 formatted = [
                     {
                         "sha": commit.get("sha", ""),
@@ -388,8 +413,15 @@ class GitProviderService:
                     project["id"],
                     branch,
                     per_page,
-                    author,
+                    author_for_gitlab,
                 )
+                if author_is_email:
+                    commits = [
+                        commit
+                        for commit in commits
+                        if self._normalize_email(commit.get("author_email"))
+                        == normalized_email
+                    ]
                 formatted = [
                     {
                         "sha": commit.get("id", ""),
@@ -415,6 +447,10 @@ class GitProviderService:
     ) -> tuple[str, list[dict[str, Any]]]:
         provider = await self._resolve_provider(workspace_id)
         timeout = httpx.Timeout(30.0)
+        author_is_email = self._is_email(author)
+        author_for_github = None if author_is_email else author
+        author_for_gitlab = author
+        normalized_email = self._normalize_email(author) if author_is_email else ""
         if provider.provider == "github":
             async with httpx.AsyncClient(timeout=timeout) as client:
                 commits = await self._list_github_commits_since(
@@ -423,8 +459,21 @@ class GitProviderService:
                     repo,
                     branch,
                     since_iso,
-                    author,
+                    author_for_github,
                 )
+                if author_is_email:
+                    commits = [
+                        commit
+                        for commit in commits
+                        if self._normalize_email(
+                            ((commit.get("commit") or {}).get("author") or {}).get("email")
+                        )
+                        == normalized_email
+                        or self._normalize_email(
+                            ((commit.get("commit") or {}).get("committer") or {}).get("email")
+                        )
+                        == normalized_email
+                    ]
                 formatted = [
                     {
                         "sha": commit.get("sha", ""),
@@ -452,8 +501,15 @@ class GitProviderService:
                     project["id"],
                     branch,
                     since_iso,
-                    author,
+                    author_for_gitlab,
                 )
+                if author_is_email:
+                    commits = [
+                        commit
+                        for commit in commits
+                        if self._normalize_email(commit.get("author_email"))
+                        == normalized_email
+                    ]
                 formatted = [
                     {
                         "sha": commit.get("id", ""),
@@ -1254,7 +1310,10 @@ class GitProviderService:
             "since": since_iso,
         }
         if author:
-            params["author_username"] = author.lstrip("@")
+            if "@" in author:
+                params["author_email"] = author
+            else:
+                params["author_username"] = author.lstrip("@")
         return await self._gitlab_paginate(
             client,
             f"{base_url}/projects/{project_id}/repository/commits",
@@ -1278,8 +1337,11 @@ class GitProviderService:
             "ref_name": branch_name,
         }
         if author:
-            # GitLab expects username without @ prefix
-            params["author_username"] = author.lstrip("@")
+            if "@" in author:
+                params["author_email"] = author
+            else:
+                # GitLab expects username without @ prefix
+                params["author_username"] = author.lstrip("@")
         response = await client.get(
             f"{base_url}/projects/{project_id}/repository/commits",
             headers=headers,

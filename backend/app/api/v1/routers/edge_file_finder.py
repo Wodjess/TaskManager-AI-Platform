@@ -6,6 +6,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from urllib.parse import quote
 
 import httpx
@@ -153,18 +154,16 @@ GET_EMPLOYEE_COMMITS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_commits",
-        "description": "Получить коммиты сотрудника с измененными файлами. Используй чтобы понять какие файлы изменял исполнитель.",
+        "description": "Получить коммиты сотрудника по всем веткам (до 15 на репозиторий) с измененными файлами.",
         "parameters": {
             "type": "object",
             "properties": {
-                "git_username": {"type": "string", "description": "Git username сотрудника"},
-                "days": {"type": "integer", "default": 60, "description": "За сколько дней искать коммиты"},
-                "repos": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Фильтр по репозиториям (опционально). Если не указано - поиск по всем репо"
+                "git_username": {"type": "string", "description": "Email сотрудника (поле git_username)"},
+                "days": {"type": "integer", "default": 7, "description": "За сколько дней искать коммиты"},
+                "repo": {
+                    "type": "string",
+                    "description": "Опционально: полное имя репозитория (owner/repo или group/project). Если не указано — поиск по всем репозиториям."
                 },
-                "include_files": {"type": "boolean", "default": True, "description": "Включить список измененных файлов в каждом коммите"}
             },
             "required": ["git_username"],
         },
@@ -325,7 +324,7 @@ def _build_system_prompt(assignee_username: str) -> str:
 - search_code: Поиск по коду (можно фильтровать по языку: python, typescript, javascript, go, java и др.)
 - get_file_content: Содержимое файла с авторами
 - list_repo_files: Структура репозитория (поддерживает рекурсивный обход с max_depth)
-- get_employee_commits: Коммиты сотрудника с изменёнными файлами (можно фильтровать по репозиториям)
+- get_employee_commits: Коммиты сотрудника с изменёнными файлами (repo опционален)
 - get_commit_details: Детали коммита (автор, сообщение, все изменённые файлы, статистика)
 - get_file_history: История изменений файла
 - get_file_blame: Авторы файла (проверить владение)
@@ -606,16 +605,32 @@ async def _execute_list_branches(
         return f"Ошибка: {e.detail}"
 
 
+def _parse_commit_datetime(value: str) -> datetime:
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        cleaned = value[:-1] + "+00:00" if value.endswith("Z") else value
+        parsed = datetime.fromisoformat(cleaned)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 async def _execute_get_employee_commits(
-    db: AsyncSession, workspace_id: str, git_username: str, days: int = 60,
-    repos: list[str] | None = None, include_files: bool = True
+    db: AsyncSession,
+    workspace_id: str,
+    git_username: str,
+    days: int = 7,
+    repo: str | None = None,
 ) -> str:
-    """Get employee commits across ALL branches (up to 15 per repo)."""
+    """Get employee commits across all branches (up to 15 per repo)."""
     if not git_username:
         return "Ошибка: git_username обязателен."
     git_service = GitProviderService(db)
     try:
-        provider, all_repos = await git_service.list_repos_edge(workspace_id)
+        _, all_repos = await git_service.list_repos_edge(workspace_id)
     except HTTPException as e:
         if e.status_code in (403, 429):
             return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
@@ -624,108 +639,122 @@ async def _execute_get_employee_commits(
     if not all_repos:
         return "Репозитории не найдены."
 
-    # Filter repos if specified
-    if repos:
-        repos_lower = [r.lower() for r in repos]
-        all_repos = [
+    repos_to_search = all_repos
+    if repo:
+        repo_lower = repo.lower()
+        exact = [
             r for r in all_repos
-            if r["full_name"].lower() in repos_lower or
-            any(repo_filter in r["full_name"].lower() for repo_filter in repos_lower)
+            if (r.get("full_name") or "").lower() == repo_lower
         ]
-        if not all_repos:
-            return f"Указанные репозитории не найдены: {', '.join(repos)}"
+        if exact:
+            repos_to_search = exact
+        else:
+            partial = [
+                r for r in all_repos
+                if repo_lower in (r.get("full_name") or "").lower()
+            ]
+            if not partial:
+                return f"Репозиторий '{repo}' не найден. Используй list_repos."
+            if len(partial) > 1:
+                names = ", ".join([p.get("full_name", "") for p in partial[:5]])
+                return f"Неоднозначное имя репозитория '{repo}'. Используй полное имя: {names}"
+            repos_to_search = partial
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
+    since_iso = since.isoformat().replace("+00:00", "Z")
     git_username = git_username.lstrip("@")
 
-    # Results grouped by repo -> branch -> commits
-    repo_results: dict[str, dict[str, list[dict]]] = {}
-    # Track seen commits by SHA to deduplicate
-    seen_commits: set[str] = set()
+    repo_results: list[dict[str, Any]] = []
 
-    MAX_BRANCHES_PER_REPO = 15
-    MAX_REPOS = 10
+    for repo_item in repos_to_search:
+        repo_name = repo_item.get("full_name") or ""
+        if not repo_name:
+            continue
 
-    for repo in all_repos[:MAX_REPOS]:
-        repo_name = repo["full_name"]
-        
-        # Get all branches for this repo
         try:
             _, branches = await git_service.list_branches_edge(workspace_id, repo_name)
         except HTTPException:
-            # Fallback to default branch only
-            branches = [{"name": repo.get("default_branch", "main")}]
-        
-        # Limit branches
-        branches_to_search = [b.get("name", "main") for b in branches[:MAX_BRANCHES_PER_REPO]]
-        
-        for branch_name in branches_to_search:
+            branches = [{"name": repo_item.get("default_branch", "main")}]
+
+        repo_commits_by_sha: dict[str, dict[str, Any]] = {}
+
+        for branch in branches:
+            branch_name = branch.get("name") or ""
+            if not branch_name:
+                continue
             try:
                 _, commits = await git_service.list_commits_since_edge(
                     workspace_id,
                     repo_name,
                     branch_name,
-                    since.isoformat() + "Z",
+                    since_iso,
                     git_username,
                 )
-                
-                # Deduplicate by SHA
-                new_commits = []
-                for commit in commits:
-                    sha = commit.get("sha", "")
-                    if sha and sha not in seen_commits:
-                        seen_commits.add(sha)
-                        new_commits.append(commit)
-                
-                if not new_commits:
-                    continue
-                
-                # Get files for each commit if include_files is True
-                commits_with_files = []
-                for commit in new_commits[:5]:
-                    commit_data = {
-                        "sha": commit.get("sha", ""),
-                        "message": commit.get("message", ""),
-                        "date": commit.get("date", ""),
-                    }
-                    if include_files:
-                        try:
-                            files = await git_service.list_commit_files_basic(
-                                workspace_id, repo_name, commit.get("sha", "")
-                            )
-                            commit_data["files_changed"] = [f["filename"] for f in files[:10]]
-                        except Exception:
-                            commit_data["files_changed"] = []
-                    commits_with_files.append(commit_data)
-                
-                if commits_with_files:
-                    if repo_name not in repo_results:
-                        repo_results[repo_name] = {}
-                    repo_results[repo_name][branch_name] = commits_with_files
-                    
             except HTTPException:
                 continue
+
+            for commit in commits:
+                sha = commit.get("sha") or ""
+                if not sha:
+                    continue
+                commit_data = {**commit, "branch": branch_name}
+                existing = repo_commits_by_sha.get(sha)
+                if not existing:
+                    repo_commits_by_sha[sha] = commit_data
+                    continue
+                if _parse_commit_datetime(commit_data.get("date", "")) > _parse_commit_datetime(
+                    existing.get("date", "")
+                ):
+                    repo_commits_by_sha[sha] = commit_data
+
+        if not repo_commits_by_sha:
+            continue
+
+        sorted_commits = sorted(
+            repo_commits_by_sha.values(),
+            key=lambda item: _parse_commit_datetime(item.get("date", "")),
+            reverse=True,
+        )[:15]
+
+        commits_with_files = []
+        for commit in sorted_commits:
+            commit_data = {
+                "sha": commit.get("sha", ""),
+                "message": commit.get("message", ""),
+                "date": commit.get("date", ""),
+                "branch": commit.get("branch", ""),
+            }
+            try:
+                files = await git_service.list_commit_files_basic(
+                    workspace_id, repo_name, commit.get("sha", "")
+                )
+                commit_data["files_changed"] = [f["filename"] for f in files[:10]]
+            except Exception:
+                commit_data["files_changed"] = []
+            commits_with_files.append(commit_data)
+
+        if commits_with_files:
+            repo_results.append({"repo": repo_name, "commits": commits_with_files})
 
     if not repo_results:
         return f"Коммиты от {git_username} за последние {days} дней не найдены."
 
-    # Format output with repo -> branch grouping
     text = f"Коммиты от {git_username} за последние {days} дней:\n\n"
-    for repo_name, branches_data in repo_results.items():
-        text += f"📁 {repo_name}:\n"
-        for branch_name, commits in branches_data.items():
-            text += f"  🌿 {branch_name}:\n"
-            for commit in commits:
-                commit_sha = commit.get("sha", "")[:7]
-                commit_date = commit.get("date", "")[:10] if commit.get("date") else ""
-                commit_msg = commit.get("message", "")[:80]
-                files_changed = commit.get("files_changed", [])
-                text += f"    • [{commit_sha}] {commit_msg} ({commit_date})\n"
-                if files_changed:
-                    text += f"      Файлы: {', '.join(files_changed[:5])}"
-                    if len(files_changed) > 5:
-                        text += f" и ещё {len(files_changed) - 5}"
-                    text += "\n"
+    for item in repo_results:
+        text += f"📁 {item['repo']}:\n"
+        for commit in item["commits"]:
+            commit_sha = commit.get("sha", "")[:7]
+            commit_date = commit.get("date", "")[:10] if commit.get("date") else ""
+            commit_msg = commit.get("message", "")[:80]
+            branch_name = commit.get("branch", "")
+            branch_text = f", ветка: {branch_name}" if branch_name else ""
+            files_changed = commit.get("files_changed", [])
+            text += f"  • [{commit_sha}] {commit_msg} ({commit_date}{branch_text})\n"
+            if files_changed:
+                text += f"    Файлы: {', '.join(files_changed[:5])}"
+                if len(files_changed) > 5:
+                    text += f" и ещё {len(files_changed) - 5}"
+                text += "\n"
         text += "\n"
     return text
 
@@ -1002,9 +1031,8 @@ async def _execute_tool(
         return await _execute_get_employee_commits(
             db, workspace_id,
             tool_args.get("git_username", ""),
-            tool_args.get("days", 60),
-            tool_args.get("repos"),
-            tool_args.get("include_files", True),
+            tool_args.get("days", 7),
+            tool_args.get("repo"),
         )
     if tool_name == "get_file_blame":
         return await _execute_get_file_blame(
