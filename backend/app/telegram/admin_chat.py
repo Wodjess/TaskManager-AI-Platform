@@ -16,7 +16,6 @@ from app.core.config import settings
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.profile import Profile
 from app.db.models.task import Task
-from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.app_role import AppRole
@@ -143,10 +142,9 @@ async def _execute_list_employees(db: AsyncSession, workspace_id: uuid.UUID) -> 
             WorkspaceMember.user_id,
             WorkspaceMember.role,
             Profile.full_name,
-            UserRole.title,
+            Profile.job_title,
         )
         .outerjoin(Profile, Profile.user_id == WorkspaceMember.user_id)
-        .outerjoin(UserRole, UserRole.user_id == WorkspaceMember.user_id)
         .where(
             WorkspaceMember.workspace_id == workspace_id,
             WorkspaceMember.role.in_([AppRole.USER, AppRole.WORKSPACE_USER]),
