@@ -42,6 +42,7 @@ class CommitRecord:
     date: str
     author_login: str
     author_name: str
+    author_email: str
     diff: str | None = None
 
 
@@ -280,14 +281,6 @@ async def _collect_commits(
     timeout = httpx.Timeout(60.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         if provider.provider == "gitlab":
-            usernames = []
-            for profile in profiles:
-                raw_username = (profile.gitlab_username or profile.username or "").strip()
-                if not raw_username:
-                    continue
-                usernames.append(raw_username.lstrip("@"))
-            usernames = sorted(set(usernames))
-
             projects = await _list_projects_gitlab(client, provider)
             for project in projects:
                 project_path = project.get("path_with_namespace")
@@ -299,38 +292,37 @@ async def _collect_commits(
                     branch_name = branch.get("name") or ""
                     if not branch_name:
                         continue
-                    search_usernames = usernames or [None]
-                    for username in search_usernames:
-                        gitlab_commits = await _list_commits_gitlab(
-                            client,
-                            provider,
-                            encoded_path,
-                            branch_name,
-                            target_date,
-                            username,
-                        )
-                        for commit in gitlab_commits:
-                            sha = commit.get("id")
-                            if not sha or sha in seen_shas:
-                                continue
-                            seen_shas.add(sha)
-                            commit_date = commit.get("authored_date")
-                            if not commit_date:
-                                continue
-                            commit_date_str = commit_date.split("T")[0]
-                            if commit_date_str != target_date:
-                                continue
-                            commits.append(
-                                CommitRecord(
-                                    sha=sha,
-                                    message=commit.get("message") or "",
-                                    repo=project.get("name") or "",
-                                    branch=branch_name,
-                                    date=commit_date,
-                                    author_login=username or "",
-                                    author_name=commit.get("author_name") or "",
-                                )
+                    gitlab_commits = await _list_commits_gitlab(
+                        client,
+                        provider,
+                        encoded_path,
+                        branch_name,
+                        target_date,
+                        None,
+                    )
+                    for commit in gitlab_commits:
+                        sha = commit.get("id")
+                        if not sha or sha in seen_shas:
+                            continue
+                        seen_shas.add(sha)
+                        commit_date = commit.get("authored_date")
+                        if not commit_date:
+                            continue
+                        commit_date_str = commit_date.split("T")[0]
+                        if commit_date_str != target_date:
+                            continue
+                        commits.append(
+                            CommitRecord(
+                                sha=sha,
+                                message=commit.get("message") or "",
+                                repo=project.get("name") or "",
+                                branch=branch_name,
+                                date=commit_date,
+                                author_login="",
+                                author_name=commit.get("author_name") or "",
+                                author_email=commit.get("author_email") or "",
                             )
+                        )
             for commit in commits:
                 project = next(
                     (proj for proj in projects if proj.get("name") == commit.repo),
@@ -389,6 +381,7 @@ async def _collect_commits(
                             date=commit_date,
                             author_login=(commit.get("author") or {}).get("login") or "",
                             author_name=author_meta.get("name") or "",
+                            author_email=author_meta.get("email") or "",
                         )
                     )
         for commit in commits:
@@ -410,12 +403,17 @@ def _map_profile_by_username(profiles: list[Profile]) -> dict[str, Profile]:
 def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile]) -> Profile | None:
     author_name = commit.author_name or ""
     author_login = commit.author_login or ""
+    author_email = commit.author_email or ""
+    
     for profile in profiles:
         if not profile.username:
             continue
-        if profile.gitlab_username:
+        if author_email and profile.git_email:
+            if _normalize(author_email) == _normalize(profile.git_email):
+                return profile
+        if author_login and profile.gitlab_username:
             gitlab_user = profile.gitlab_username.lstrip("@")
-            if author_login and _normalize(gitlab_user) == _normalize(author_login):
+            if _normalize(gitlab_user) == _normalize(author_login):
                 return profile
         if _normalize(profile.username) == _normalize(author_name):
             return profile
@@ -427,10 +425,6 @@ def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile]) -> P
             return profile
         if author_login and _normalize(profile.username) == _normalize(author_login):
             return profile
-        if author_login and profile.gitlab_username:
-            gitlab_user = profile.gitlab_username.lstrip("@")
-            if _normalize(gitlab_user) == _normalize(author_login):
-                return profile
     return None
 
 
