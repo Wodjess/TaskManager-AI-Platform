@@ -147,7 +147,7 @@ async def _execute_list_employees(db: AsyncSession, workspace_id: uuid.UUID) -> 
         .outerjoin(Profile, Profile.user_id == WorkspaceMember.user_id)
         .where(
             WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.role.in_([AppRole.USER, AppRole.WORKSPACE_USER]),
+            WorkspaceMember.role.in_([AppRole.USER]),
         )
     )
     rows = result.all()
