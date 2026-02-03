@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import uuid
+from datetime import date
 from typing import Any
 
 from telegram import Update
@@ -23,6 +24,7 @@ import httpx
 ACTION_KEY = "task_help_chat"
 MAX_TOKENS = 8000
 MAX_TOOL_ITERATIONS = 20
+MAX_CONTEXT_CHARS = 10_000
 
 _chat_history: dict[int, list[dict[str, str]]] = {}
 
@@ -110,6 +112,10 @@ SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя з
 2. Ответить на технические вопросы
 3. Найти релевантные задачи в истории
 
+Формат ответов:
+- Отвечай без Markdown.
+- Исключения: допустимы только `Жирный текст` и блоки кода формата ``` Код ```.
+
 Инструменты:
 - search_my_tasks: Поиск по задачам ТОЛЬКО этого пользователя
 - search_documentation: Поиск по документации проекта
@@ -119,6 +125,26 @@ SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя з
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
+
+
+def _today_date_str() -> str:
+    return date.today().isoformat()
+
+
+def _build_system_prompt() -> str:
+    return f"{SYSTEM_PROMPT}\nСегодняшняя дата: {_today_date_str()}."
+
+
+def _trim_chat_history(chat_history: list[dict[str, str]]) -> None:
+    total = 0
+    kept: list[dict[str, str]] = []
+    for msg in reversed(chat_history):
+        content = msg.get("content") or ""
+        total += len(content)
+        kept.append(msg)
+        if total >= MAX_CONTEXT_CHARS:
+            break
+    chat_history[:] = list(reversed(kept))
 
 
 async def _execute_search_my_tasks(
@@ -224,6 +250,7 @@ async def process_user_message(
     
     if len(_chat_history[telegram_id]) > 20:
         _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
+    _trim_chat_history(_chat_history[telegram_id])
 
     status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
     tool_usage: list[ToolUsageEntry] = []
@@ -235,7 +262,7 @@ async def process_user_message(
     async with async_session_maker() as db:
         client = AIClient(db)
         
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": _build_system_prompt()}]
         messages.extend(_chat_history[telegram_id])
 
         try:
@@ -251,6 +278,7 @@ async def process_user_message(
 
             if response_text:
                 _chat_history[telegram_id].append({"role": "assistant", "content": response_text})
+                _trim_chat_history(_chat_history[telegram_id])
                 
                 for i in range(0, len(response_text), 4000):
                     chunk = response_text[i:i+4000]

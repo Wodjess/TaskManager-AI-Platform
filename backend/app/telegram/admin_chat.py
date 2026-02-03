@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import uuid
+from datetime import date
 from datetime import datetime
 from typing import Any
 
@@ -37,6 +38,7 @@ ACTION_KEY = "creation_space"
 MAX_TOKENS = 8000
 MAX_TOOL_ITERATIONS = 30
 MAX_FILE_CONTENT_CHARS = 8000
+MAX_CONTEXT_CHARS = 10_000
 
 _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}
@@ -299,6 +301,10 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 2. Найти подходящего исполнителя
 3. Сформулировать задачу
 
+Формат ответов:
+- Отвечай без Markdown.
+- Исключения: допустимы только `Жирный текст` и блоки кода формата ``` Код ```.
+
 Инструменты:
 - list_employees: Получить список сотрудников
 - get_employee_tasks: Посмотреть задачи сотрудника
@@ -318,6 +324,10 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
+
+
+def _today_date_str() -> str:
+    return date.today().isoformat()
 
 def _build_system_prompt(telegram_id: int) -> str:
     memory_section = ""
@@ -340,7 +350,20 @@ def _build_system_prompt(telegram_id: int) -> str:
             fid = info.get("file_id") or f"file_{idx + 1}"
             files_section += f"• [{fid}] {info.get('filename', 'unknown')} ({info.get('size', 0) // 1024}KB)\n"
 
-    return f"{SYSTEM_PROMPT}{memory_section}{files_section}"
+    today_section = f"\nСегодняшняя дата: {_today_date_str()}."
+    return f"{SYSTEM_PROMPT}{today_section}{memory_section}{files_section}"
+
+
+def _trim_chat_history(chat_history: list[dict[str, str]]) -> None:
+    total = 0
+    kept: list[dict[str, str]] = []
+    for msg in reversed(chat_history):
+        content = msg.get("content") or ""
+        total += len(content)
+        kept.append(msg)
+        if total >= MAX_CONTEXT_CHARS:
+            break
+    chat_history[:] = list(reversed(kept))
 
 
 async def _execute_list_employees(db: AsyncSession, workspace_id: uuid.UUID) -> str:
@@ -633,6 +656,7 @@ async def process_admin_message(
     
     if len(_chat_history[telegram_id]) > 20:
         _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
+    _trim_chat_history(_chat_history[telegram_id])
 
     status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
     tool_usage: list[ToolUsageEntry] = []
@@ -669,6 +693,7 @@ async def process_admin_message(
             
             if response_text:
                 _chat_history[telegram_id].append({"role": "assistant", "content": response_text})
+                _trim_chat_history(_chat_history[telegram_id])
                 
                 for i in range(0, len(response_text), 4000):
                     chunk = response_text[i:i+4000]
@@ -924,15 +949,18 @@ async def handle_task_confirmation(
 
     async with async_session_maker() as db:
         try:
+            payload = {
+                "title": task_data["title"],
+                "description": task_data.get("description"),
+                "assigned_to": task_data.get("assigned_to"),
+                "priority": task_data.get("priority"),
+                "deadline": task_data.get("deadline"),
+            }
             new_task = await tasks_service.create_task(
                 db=db,
-                title=task_data["title"],
-                description=task_data["description"],
-                assigned_to=uuid.UUID(task_data["assigned_to"]),
-                created_by=tg_user.user_id,
-                workspace_id=uuid.UUID(task_data["workspace_id"]),
-                priority=task_data["priority"],
-                deadline=task_data.get("deadline"),
+                workspace_id=task_data["workspace_id"],
+                assigned_by=tg_user.user_id,
+                payload=payload,
             )
             await db.commit()
 
