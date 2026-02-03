@@ -216,17 +216,22 @@ def _matches_author(
     Args:
         name: Author name from commit (author_name)
         login: Author login from commit (usually empty for GitLab)
-        target: Target username from profile (gitlab_username)
+        target: Target username from profile (gitlab_username) - may contain email if @ present
         commit_email: Email from commit (author_email from GitLab API)
-        profile_email: Email from profile (git_email field)
+        profile_email: Email from auth_credentials (fallback)
     """
-    # Priority 1: Full email match (most reliable for GitLab)
+    # Priority 1: If target (gitlab_username) contains @, it's an email - match directly
+    if commit_email and target and "@" in target:
+        if commit_email.lower().strip() == target.lower().strip():
+            return True
+    
+    # Priority 2: Match with auth_credentials email (fallback)
     if commit_email and profile_email:
         if commit_email.lower().strip() == profile_email.lower().strip():
             return True
     
-    # Priority 2: Standard matching by username/name
-    normalized_target = target.lower().strip()
+    # Priority 3: Standard matching by username/name
+    normalized_target = target.lower().strip().lstrip("@")
     author_name = name.lower().strip()
     author_login = login.lower().strip()
     commit_email_prefix = (commit_email or "").lower().split("@")[0]
@@ -748,6 +753,15 @@ async def run_estimate_commit_hours(
             results=[],
         )
 
+    # Get emails from auth_credentials for fallback matching
+    user_ids = [u.user_id for u in users]
+    emails_result = await db.execute(
+        select(AuthCredentials.id, AuthCredentials.email).where(
+            AuthCredentials.id.in_(user_ids)
+        )
+    )
+    user_emails = {str(row.id): row.email for row in emails_result.fetchall()}
+
     git_service = GitProviderService(db)
     provider, projects = await git_service.list_projects_for_commit_hours(workspace_id)
     if not projects:
@@ -790,14 +804,19 @@ async def run_estimate_commit_hours(
         git_username = user.gitlab_username or username
         if git_username.startswith("@"):
             git_username = git_username[1:]
-        git_email = user.git_email
+        # If gitlab_username contains @, it's an email - use it directly
+        # Otherwise fallback to auth_credentials email
+        if user.gitlab_username and "@" in user.gitlab_username:
+            profile_email = user.gitlab_username
+        else:
+            profile_email = user_emails.get(str(user.user_id))
 
         commits = await _collect_user_commits(
             git_username,
             target_date,
             provider,
             projects,
-            git_email,
+            profile_email,
         )
         if not commits:
             results.append(

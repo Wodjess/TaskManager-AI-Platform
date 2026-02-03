@@ -132,17 +132,22 @@ def _matches_author(
     Args:
         name: Author name from commit (author_name)
         login: Author login from commit (usually empty for GitLab)
-        target: Target username from profile (gitlab_username)
+        target: Target username from profile (gitlab_username) - may contain email if @ present
         commit_email: Email from commit (author_email from GitLab API)
-        profile_email: Email from profile (git_email field)
+        profile_email: Email from auth_credentials (fallback)
     """
-    # Priority 1: Full email match (most reliable for GitLab)
+    # Priority 1: If target (gitlab_username) contains @, it's an email - match directly
+    if commit_email and target and "@" in target:
+        if commit_email.lower().strip() == target.lower().strip():
+            return True
+    
+    # Priority 2: Match with auth_credentials email (fallback)
     if commit_email and profile_email:
         if commit_email.lower().strip() == profile_email.lower().strip():
             return True
     
-    # Priority 2: Standard matching by username/name
-    normalized_target = target.lower().strip()
+    # Priority 3: Standard matching by username/name
+    normalized_target = target.lower().strip().lstrip("@")
     author_name = name.lower().strip()
     author_login = login.lower().strip()
     commit_email_prefix = (commit_email or "").lower().split("@")[0]
@@ -666,9 +671,19 @@ async def estimate_task_from_commits(
         return None, reason
     
     git_username = raw_git_username.lstrip("@")
-    git_email = profile.git_email
+    # If gitlab_username contains @, it's an email - use it directly
+    # Otherwise fallback to auth_credentials email
+    if profile.gitlab_username and "@" in profile.gitlab_username:
+        profile_email = profile.gitlab_username
+    else:
+        # Get email from auth_credentials
+        auth_result = await db.execute(
+            select(AuthCredentials.email).where(AuthCredentials.id == profile.user_id)
+        )
+        auth_row = auth_result.first()
+        profile_email = auth_row[0] if auth_row else None
     logger.info(f"[ESTIMATION] Using git_username: '{git_username}' (raw: '{raw_git_username}')")
-    logger.info(f"[ESTIMATION] Using git_email: '{git_email}'")
+    logger.info(f"[ESTIMATION] Using profile_email: '{profile_email}'")
     
     # Get git provider and projects
     logger.info(f"[ESTIMATION] Getting git provider for workspace: {task.workspace_id}")
@@ -706,7 +721,7 @@ async def estimate_task_from_commits(
         completed_at,
         provider,
         projects,
-        git_email,
+        profile_email,
     )
     
     logger.info(f"[ESTIMATION] Found {len(commits) if commits else 0} commits")
@@ -825,7 +840,16 @@ async def estimate_task_completion_endpoint(
         )
     
     git_username = profile.gitlab_username.lstrip("@")
-    git_email = profile.git_email
+    # If gitlab_username contains @, it's an email - use it directly
+    # Otherwise fallback to auth_credentials email
+    if "@" in profile.gitlab_username:
+        profile_email = profile.gitlab_username
+    else:
+        auth_result = await db.execute(
+            select(AuthCredentials.email).where(AuthCredentials.id == profile.user_id)
+        )
+        auth_row = auth_result.first()
+        profile_email = auth_row[0] if auth_row else None
     
     # Get git provider and projects
     git_service = GitProviderService(db)
@@ -850,7 +874,7 @@ async def estimate_task_completion_endpoint(
         completed_at,
         provider,
         projects,
-        git_email,
+        profile_email,
     )
     
     if not commits:

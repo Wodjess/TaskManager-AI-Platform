@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v1.routers.edge_estimate_commit_hours import _resolve_workspace_access
 from app.core.config import settings
 from app.core.deps import get_db
+from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.daily_summary import DailySummary
 from app.db.models.profile import Profile
 from app.db.models.workspace_member import WorkspaceMember
@@ -400,7 +401,14 @@ def _map_profile_by_username(profiles: list[Profile]) -> dict[str, Profile]:
     return {profile.username: profile for profile in profiles if profile.username}
 
 
-def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile]) -> Profile | None:
+def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile], profile_emails: dict[str, str] | None = None) -> Profile | None:
+    """Match commit author to profile.
+    
+    Args:
+        commit: Commit record with author info
+        profiles: List of profiles to match against
+        profile_emails: Optional dict mapping user_id -> email from auth_credentials
+    """
     author_name = commit.author_name or ""
     author_login = commit.author_login or ""
     author_email = commit.author_email or ""
@@ -408,19 +416,33 @@ def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile]) -> P
     for profile in profiles:
         if not profile.username:
             continue
-        if author_email and profile.git_email:
-            if _normalize(author_email) == _normalize(profile.git_email):
+        
+        # Priority 1: If gitlab_username contains @ (is email), match with author_email
+        if author_email and profile.gitlab_username and "@" in profile.gitlab_username:
+            if _normalize(author_email) == _normalize(profile.gitlab_username):
                 return profile
+        
+        # Priority 2: Match with auth_credentials email (fallback)
+        if author_email and profile_emails:
+            profile_email = profile_emails.get(str(profile.user_id))
+            if profile_email and _normalize(author_email) == _normalize(profile_email):
+                return profile
+        
+        # Priority 3: Match gitlab username
         if author_login and profile.gitlab_username:
             gitlab_user = profile.gitlab_username.lstrip("@")
             if _normalize(gitlab_user) == _normalize(author_login):
                 return profile
+        
+        # Priority 4: Match by username
         if _normalize(profile.username) == _normalize(author_name):
             return profile
         if profile.gitlab_username:
             gitlab_user = profile.gitlab_username.lstrip("@")
             if _normalize(gitlab_user) == _normalize(author_name):
                 return profile
+        
+        # Priority 5: Match by full name
         if _matches_name(author_name, profile.full_name):
             return profile
         if author_login and _normalize(profile.username) == _normalize(author_login):
@@ -443,6 +465,22 @@ async def _get_workspace_member_profiles(
         select(Profile).where(Profile.user_id.in_(member_ids))
     )
     return profiles_result.scalars().all()
+
+
+async def _get_profile_emails(db: AsyncSession, profiles: list[Profile]) -> dict[str, str]:
+    """Get emails from auth_credentials for profiles.
+    
+    Returns dict mapping user_id (str) -> email.
+    """
+    if not profiles:
+        return {}
+    user_ids = [p.user_id for p in profiles]
+    result = await db.execute(
+        select(AuthCredentials.id, AuthCredentials.email).where(
+            AuthCredentials.id.in_(user_ids)
+        )
+    )
+    return {str(row.id): row.email for row in result.fetchall()}
 
 
 async def _get_cached_summary(
@@ -518,6 +556,9 @@ async def run_summarize_daily_work(
             updated_at=updated_at,
         )
 
+    # Get emails from auth_credentials for fallback matching
+    profile_emails = await _get_profile_emails(db, profiles)
+
     git_service = GitProviderService(db)
     provider = await git_service.get_provider_config(workspace_id)
 
@@ -527,7 +568,7 @@ async def run_summarize_daily_work(
     unmatched_commits: list[CommitRecord] = []
 
     for commit in commits:
-        profile = _match_commit_to_profile(commit, profiles)
+        profile = _match_commit_to_profile(commit, profiles, profile_emails)
         if profile and profile.username:
             user_commits_map.setdefault(profile.username, []).append(commit)
         else:
