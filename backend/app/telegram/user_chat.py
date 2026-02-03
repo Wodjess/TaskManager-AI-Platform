@@ -178,12 +178,13 @@ async def _execute_search_my_tasks(
         desc_match = query_lower in (t.description or "").lower()
         
         if title_match or desc_match or not query:
+            description = t.description or ""
             matching_tasks.append({
                 "id": str(t.id),
                 "title": t.title,
                 "status": t.status,
                 "priority": t.priority,
-                "description": (t.description or "")[:200] + "..." if t.description and len(t.description) > 200 else t.description,
+                "description": description,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
             })
     
