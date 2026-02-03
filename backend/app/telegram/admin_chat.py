@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import io
 import json
 import logging
 import uuid
@@ -11,29 +10,36 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, Callbac
 from telegram.helpers import escape_markdown
 from telegram.ext import ContextTypes
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.profile import Profile
-from app.db.models.task import Task
-from app.db.models.workspace import Workspace
-from app.db.models.workspace_member import WorkspaceMember
-from app.db.models.app_role import AppRole
 from app.db.session import SessionLocal as async_session_maker
 from app.services.ai_client import AIClient
 from app.services import tasks as tasks_service
+from app.api.v1.routers.edge_creation_space import (
+    _execute_list_employees as edge_list_employees,
+    _execute_get_employee_tasks as edge_get_employee_tasks,
+    _execute_list_repos as edge_list_repos,
+    _execute_get_employee_commits as edge_get_employee_commits,
+    _execute_search_code as edge_search_code,
+    _execute_get_file_content as edge_get_file_content,
+    _execute_list_repo_files as edge_list_repo_files,
+    _execute_search_old_tasks as edge_search_old_tasks,
+)
 
 import httpx
 
 ACTION_KEY = "creation_space"
 MAX_TOKENS = 8000
 MAX_TOOL_ITERATIONS = 30
+MAX_FILE_CONTENT_CHARS = 8000
 
 _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}
 _chat_history: dict[int, list[dict[str, str]]] = {}
+_chat_memory: dict[int, list[dict[str, Any]]] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +58,7 @@ LIST_EMPLOYEES_TOOL = {
     "type": "function",
     "function": {
         "name": "list_employees",
-        "description": "Получить список сотрудников с их должностями и количеством открытых задач",
+        "description": "Получить список сотрудников (исключая администраторов) с их должностями, git_username и количеством открытых задач",
         "parameters": {"type": "object", "properties": {}, "required": []},
     },
 }
@@ -61,7 +67,7 @@ GET_EMPLOYEE_TASKS_TOOL = {
     "type": "function",
     "function": {
         "name": "get_employee_tasks",
-        "description": "Получить задачи конкретного сотрудника",
+        "description": "Получить задачи конкретного сотрудника для понимания его загрузки и стиля задач",
         "parameters": {
             "type": "object",
             "properties": {
@@ -70,6 +76,82 @@ GET_EMPLOYEE_TASKS_TOOL = {
                 "limit": {"type": "integer", "default": 10},
             },
             "required": ["user_id"],
+        },
+    },
+}
+
+LIST_REPOS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_repos",
+        "description": "Получить список всех доступных репозиториев для workspace. ВЫЗОВИ ПЕРЕД search_code, get_file_content или list_repo_files.",
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+GET_EMPLOYEE_COMMITS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_employee_commits",
+        "description": "Получить последние коммиты сотрудника по всем репозиториям. Требует git_username из list_employees.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "git_username": {"type": "string", "description": "Git username сотрудника (из list_employees поле git_username)"},
+                "days": {"type": "integer", "default": 30, "description": "За сколько дней искать коммиты"},
+            },
+            "required": ["git_username"],
+        },
+    },
+}
+
+SEARCH_CODE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_code",
+        "description": "Поиск по коду в репозитории. Возвращает сниппеты кода с указанием автора",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковый запрос (функции, классы, паттерны)"},
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["query", "repo"],
+        },
+    },
+}
+
+GET_FILE_CONTENT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_file_content",
+        "description": "Получить содержимое файла и информацию о его авторах",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
+                "file_path": {"type": "string"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
+LIST_REPO_FILES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_repo_files",
+        "description": "Получить структуру файлов репозитория",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория в формате owner/repo (из list_repos)"},
+                "branch": {"type": "string", "default": "main"},
+                "path": {"type": "string", "default": "", "description": "Путь к директории"},
+            },
+            "required": ["repo"],
         },
     },
 }
@@ -108,6 +190,22 @@ SEARCH_DOCUMENTATION_TOOL = {
     },
 }
 
+SEARCH_OLD_TASKS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_old_tasks",
+        "description": "Поиск по завершённым задачам для понимания прошлого опыта и стиля описания задач",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "user_id": {"type": "string", "description": "UUID сотрудника из list_employees (опционально)"},
+            },
+            "required": ["query"],
+        },
+    },
+}
+
 WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
@@ -123,12 +221,57 @@ WEB_SEARCH_TOOL = {
     },
 }
 
+SAVE_TO_MEMORY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "save_to_memory",
+        "description": "Сохранить важную информацию для использования в дальнейшем анализе.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": ["architecture", "employee_expertise", "file_structure", "code_pattern", "dependency"],
+                },
+                "key": {"type": "string", "description": "Короткий идентификатор"},
+                "summary": {"type": "string", "description": "Краткое описание до 200 символов"},
+                "related_files": {"type": "array", "items": {"type": "string"}},
+                "related_employees": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["category", "key", "summary"],
+        },
+    },
+}
+
+VIEW_USER_FILES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "view_user_files",
+        "description": "Просмотреть файлы, которые пользователь загрузил в чат. Без file_id вернёт список файлов.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_id": {"type": "string", "description": "ID файла для просмотра содержимого"},
+            },
+            "required": [],
+        },
+    },
+}
+
 ALL_TOOLS = [
     LIST_EMPLOYEES_TOOL,
     GET_EMPLOYEE_TASKS_TOOL,
+    LIST_REPOS_TOOL,
+    GET_EMPLOYEE_COMMITS_TOOL,
+    SEARCH_CODE_TOOL,
+    GET_FILE_CONTENT_TOOL,
+    LIST_REPO_FILES_TOOL,
     CREATE_TASK_TOOL,
     SEARCH_DOCUMENTATION_TOOL,
+    SEARCH_OLD_TASKS_TOOL,
     WEB_SEARCH_TOOL,
+    SAVE_TO_MEMORY_TOOL,
+    VIEW_USER_FILES_TOOL,
 ]
 
 SYSTEM_PROMPT = """Ты — AI-ассистент для создания задач в системе SwiftTask.
@@ -141,89 +284,57 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 Инструменты:
 - list_employees: Получить список сотрудников
 - get_employee_tasks: Посмотреть задачи сотрудника
+- list_repos: Получить список репозиториев
+- get_employee_commits: Получить коммиты сотрудника
+- search_code: Поиск по коду
+- get_file_content: Получить файл и авторов
+- list_repo_files: Структура репозитория
 - search_documentation: Поиск по документации
+- search_old_tasks: Поиск по завершённым задачам
 - web_search: Поиск в интернете
 - create_task: Создать задачу (требует подтверждения)
+- save_to_memory: Сохранить важные выводы
+- view_user_files: Просмотреть файлы, загруженные пользователем
 
 Когда используешь create_task, задача будет показана пользователю для подтверждения.
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
 
+def _build_system_prompt(telegram_id: int) -> str:
+    memory_section = ""
+    memory_items = _chat_memory.get(telegram_id, [])
+    if memory_items:
+        memory_section = "\n\n=== ЗАМЕТКИ ИЗ ПАМЯТИ ===\n"
+        for item in memory_items[-20:]:
+            memory_section += f"[{item.get('category')}] {item.get('key')}: {item.get('summary')}\n"
+            if item.get("related_files"):
+                memory_section += f"  Файлы: {', '.join(item['related_files'])}\n"
+            if item.get("related_employees"):
+                memory_section += f"  Сотрудники: {', '.join(item['related_employees'])}\n"
+
+    files_section = ""
+    files = _uploaded_files.get(telegram_id, [])
+    if files:
+        files_section = "\n\n=== ЗАГРУЖЕННЫЕ ПОЛЬЗОВАТЕЛЕМ ФАЙЛЫ ===\n"
+        files_section += "Используй view_user_files чтобы просмотреть содержимое.\n"
+        for idx, info in enumerate(files):
+            fid = info.get("file_id") or f"file_{idx + 1}"
+            files_section += f"• [{fid}] {info.get('filename', 'unknown')} ({info.get('size', 0) // 1024}KB)\n"
+
+    return f"{SYSTEM_PROMPT}{memory_section}{files_section}"
+
 
 async def _execute_list_employees(db: AsyncSession, workspace_id: uuid.UUID) -> str:
-    result = await db.execute(
-        select(
-            WorkspaceMember.user_id,
-            WorkspaceMember.role,
-            Profile.full_name,
-            Profile.job_title,
-        )
-        .outerjoin(Profile, Profile.user_id == WorkspaceMember.user_id)
-        .where(
-            WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.role.in_([AppRole.USER]),
-        )
-    )
-    rows = result.all()
-
-    employees = []
-    for user_id, role, full_name, title in rows:
-        task_count = await db.scalar(
-            select(func.count())
-            .select_from(Task)
-            .where(
-                Task.assigned_to == user_id,
-                Task.workspace_id == workspace_id,
-                Task.status.in_(["pending", "in_progress"]),
-            )
-        )
-        employees.append({
-            "user_id": str(user_id),
-            "name": full_name or "Без имени",
-            "position": title or "Не указана",
-            "open_tasks": task_count or 0,
-        })
-
-    if not employees:
-        return "Сотрудники не найдены"
-
-    return json.dumps(employees, ensure_ascii=False, indent=2)
+    return await edge_list_employees(db, str(workspace_id))
 
 
 async def _execute_get_employee_tasks(
     db: AsyncSession, workspace_id: uuid.UUID, user_id_str: str, status: str, limit: int
 ) -> str:
-    try:
-        user_uuid = uuid.UUID(user_id_str)
-    except ValueError:
-        return f"Некорректный UUID: {user_id_str}"
-
-    query = select(Task).where(
-        Task.assigned_to == user_uuid,
-        Task.workspace_id == workspace_id,
+    return await edge_get_employee_tasks(
+        db, str(workspace_id), user_id_str, status, limit
     )
-    if status != "all":
-        query = query.where(Task.status == status)
-    query = query.order_by(Task.created_at.desc()).limit(limit)
-
-    result = await db.execute(query)
-    tasks = result.scalars().all()
-
-    if not tasks:
-        return "Задачи не найдены"
-
-    task_list = []
-    for t in tasks:
-        task_list.append({
-            "id": str(t.id),
-            "title": t.title,
-            "status": t.status,
-            "priority": t.priority,
-            "created_at": t.created_at.isoformat() if t.created_at else None,
-        })
-
-    return json.dumps(task_list, ensure_ascii=False, indent=2)
 
 
 async def _execute_search_documentation(
@@ -236,6 +347,89 @@ async def _execute_search_documentation(
 async def _execute_web_search(query: str, workspace_id: uuid.UUID, db: AsyncSession) -> str:
     from app.api.v1.routers.edge_creation_space import _execute_web_search as web_search
     return await web_search(query, str(workspace_id), db)
+
+async def _execute_search_old_tasks(
+    db: AsyncSession, workspace_id: uuid.UUID, query: str, user_id: str | None
+) -> str:
+    return await edge_search_old_tasks(db, str(workspace_id), query, user_id)
+
+
+async def _execute_list_repos(db: AsyncSession, workspace_id: uuid.UUID) -> str:
+    return await edge_list_repos(db, str(workspace_id))
+
+
+async def _execute_get_employee_commits(
+    db: AsyncSession, workspace_id: uuid.UUID, git_username: str, days: int
+) -> str:
+    return await edge_get_employee_commits(db, str(workspace_id), git_username, days)
+
+
+async def _execute_search_code(
+    db: AsyncSession, workspace_id: uuid.UUID, query: str, repo: str, branch: str
+) -> str:
+    return await edge_search_code(db, str(workspace_id), query, repo, branch)
+
+
+async def _execute_get_file_content(
+    db: AsyncSession, workspace_id: uuid.UUID, repo: str, file_path: str, branch: str
+) -> str:
+    return await edge_get_file_content(db, str(workspace_id), repo, file_path, branch)
+
+
+async def _execute_list_repo_files(
+    db: AsyncSession, workspace_id: uuid.UUID, repo: str, branch: str, path: str
+) -> str:
+    return await edge_list_repo_files(db, str(workspace_id), repo, branch, path)
+
+
+def _execute_save_to_memory(telegram_id: int, args: dict) -> str:
+    missing = [key for key in ("category", "key", "summary") if not args.get(key)]
+    if missing:
+        return f"Ошибка: отсутствуют обязательные параметры: {', '.join(missing)}."
+
+    item = {
+        "category": args["category"],
+        "key": args["key"],
+        "summary": (args["summary"] or "")[:200],
+        "related_files": args.get("related_files") or [],
+        "related_employees": args.get("related_employees") or [],
+        "saved_at": datetime.utcnow().isoformat(),
+    }
+    _chat_memory.setdefault(telegram_id, []).append(item)
+    if len(_chat_memory[telegram_id]) > 100:
+        _chat_memory[telegram_id] = _chat_memory[telegram_id][-100:]
+
+    return f"Сохранено в память: [{item['category']}] {item['key']}"
+
+
+def _execute_view_user_files(telegram_id: int, file_id: str | None = None) -> str:
+    files = _uploaded_files.get(telegram_id, [])
+    if not files:
+        return "Пользователь не загружал файлы в этот чат."
+
+    if file_id:
+        for idx, info in enumerate(files):
+            fid = info.get("file_id") or f"file_{idx + 1}"
+            if fid == file_id:
+                content = info.get("content", "")
+                if len(content) > MAX_FILE_CONTENT_CHARS:
+                    content = content[:MAX_FILE_CONTENT_CHARS] + "\n... [содержимое обрезано]"
+                return (
+                    f"📄 Файл: {info.get('filename', 'unknown')}\n"
+                    f"Размер: {info.get('size', 0) // 1024}KB\n\n"
+                    f"Содержимое:\n{content}"
+                )
+        return f"Файл с ID {file_id} не найден."
+
+    result = "📎 Загруженные пользователем файлы:\n\n"
+    for idx, info in enumerate(files):
+        fid = info.get("file_id") or f"file_{idx + 1}"
+        preview = info.get("content", "")
+        if len(preview) > 200:
+            preview = preview[:200] + "..."
+        result += f"• [{fid}] {info.get('filename', 'unknown')} ({info.get('size', 0) // 1024}KB)\n"
+        result += f"  Превью: {preview}\n\n"
+    return result
 
 
 async def _execute_create_task(
@@ -312,15 +506,78 @@ async def _execute_tool(
         )
         return result, None, None
 
+    if tool_name == "list_repos":
+        result = await _execute_list_repos(db, workspace_id)
+        return result, None, None
+
+    if tool_name == "get_employee_commits":
+        result = await _execute_get_employee_commits(
+            db,
+            workspace_id,
+            tool_args.get("git_username", ""),
+            tool_args.get("days", 30),
+        )
+        return result, None, None
+
+    if tool_name == "search_code":
+        result = await _execute_search_code(
+            db,
+            workspace_id,
+            tool_args.get("query", ""),
+            tool_args.get("repo", ""),
+            tool_args.get("branch", "main"),
+        )
+        return result, None, None
+
+    if tool_name == "get_file_content":
+        result = await _execute_get_file_content(
+            db,
+            workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
+        )
+        return result, None, None
+
+    if tool_name == "list_repo_files":
+        result = await _execute_list_repo_files(
+            db,
+            workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("branch", "main"),
+            tool_args.get("path", ""),
+        )
+        return result, None, None
+
     if tool_name == "search_documentation":
         result = await _execute_search_documentation(
             db, workspace_id, tool_args.get("query", ""), client
         )
         return result, None, None
 
+    if tool_name == "search_old_tasks":
+        result = await _execute_search_old_tasks(
+            db,
+            workspace_id,
+            tool_args.get("query", ""),
+            tool_args.get("user_id"),
+        )
+        return result, None, None
+
     if tool_name == "web_search":
         result = await _execute_web_search(
             tool_args.get("query", ""), workspace_id, db
+        )
+        return result, None, None
+
+    if tool_name == "save_to_memory":
+        result = _execute_save_to_memory(telegram_id, tool_args)
+        return result, None, None
+
+    if tool_name == "view_user_files":
+        result = _execute_view_user_files(
+            telegram_id,
+            tool_args.get("file_id"),
         )
         return result, None, None
 
@@ -364,7 +621,7 @@ async def process_admin_message(
     async with async_session_maker() as db:
         client = AIClient(db)
         
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages = [{"role": "system", "content": _build_system_prompt(telegram_id)}]
         messages.extend(_chat_history[telegram_id])
 
         try:
@@ -534,13 +791,18 @@ async def process_admin_document(
     if telegram_id not in _uploaded_files:
         _uploaded_files[telegram_id] = []
 
+    file_id = str(uuid.uuid4())[:8]
     _uploaded_files[telegram_id].append({
+        "file_id": file_id,
         "filename": document.file_name,
         "content": content[:8000],
         "size": len(file_bytes),
     })
 
-    file_context = f"Загружен файл: {document.file_name}\n\nСодержимое:\n{content[:2000]}"
+    file_context = (
+        f"Загружен файл: {document.file_name} (ID: {file_id})\n\n"
+        f"Содержимое:\n{content[:2000]}"
+    )
     
     if telegram_id not in _chat_history:
         _chat_history[telegram_id] = []
@@ -549,6 +811,7 @@ async def process_admin_document(
 
     await update.message.reply_text(
         f"📎 Файл '{document.file_name}' загружен и добавлен в контекст.\n"
+        f"ID файла: {file_id}\n"
         "Теперь вы можете задать вопрос по этому файлу."
     )
 
