@@ -33,6 +33,18 @@ _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}
 _chat_history: dict[int, list[dict[str, str]]] = {}
 
+
+def _ensure_reasoning_content(
+    messages: list[dict],
+    provider: str,
+    model_name: str,
+) -> None:
+    if provider != "deepseek" or model_name != "deepseek-reasoner":
+        return
+    for msg in messages:
+        if msg.get("role") == "assistant" and "reasoning_content" not in msg:
+            msg["reasoning_content"] = ""
+
 LIST_EMPLOYEES_TOOL = {
     "type": "function",
     "function": {
@@ -387,6 +399,7 @@ async def _run_tool_loop(
     preview = None
 
     for iteration in range(MAX_TOOL_ITERATIONS):
+        _ensure_reasoning_content(messages, provider, model_name)
         payload = client.build_tools_payload(
             model_name=model_name,
             provider=provider,
@@ -454,6 +467,7 @@ async def _run_tool_loop(
             message = choices[0].get("message", {})
             content = message.get("content", "")
             tool_calls = message.get("tool_calls", [])
+            reasoning_content = message.get("reasoning_content")
 
             if tool_calls:
                 for tc in tool_calls:
@@ -471,11 +485,15 @@ async def _run_tool_loop(
                         confirmation_id = conf_id
                         preview = prev
 
-                    messages.append({
+                    assistant_msg = {
                         "role": "assistant",
                         "content": content or None,
                         "tool_calls": [tc],
-                    })
+                    }
+                    if provider == "deepseek" and model_name == "deepseek-reasoner":
+                        assistant_msg["reasoning_content"] = reasoning_content or ""
+
+                    messages.append(assistant_msg)
                     messages.append({
                         "role": "tool",
                         "tool_call_id": tc.get("id", ""),
