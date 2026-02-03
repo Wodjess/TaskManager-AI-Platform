@@ -291,18 +291,22 @@ async def _get_commits_for_date_gitlab(
     project_id: int,
     branch: str,
     target_date: str,
+    author_username: str | None = None,
 ) -> list[dict]:
     start_date, end_date = _build_date_range(target_date)
+    params = {
+        "ref_name": branch,
+        "since": start_date,
+        "until": end_date,
+        "per_page": "100",
+    }
+    if author_username:
+        params["author_username"] = author_username.lstrip("@")
     response = await _fetch_with_retry(
         client,
         f"{base_url}/projects/{project_id}/repository/commits",
         headers={"PRIVATE-TOKEN": token, "Content-Type": "application/json"},
-        params={
-            "ref_name": branch,
-            "since": start_date,
-            "until": end_date,
-            "per_page": "100",
-        },
+        params=params,
     )
     if response.status_code >= 400:
         return []
@@ -517,12 +521,9 @@ async def _collect_user_commits(
                         project_id,
                         branch,
                         target_date,
+                        git_username,
                     )
                     for commit in branch_commits:
-                        author_name = commit.get("author_name") or ""
-                        author_email = commit.get("author_email") or ""
-                        if not _matches_author(author_name, "", git_username, author_email):
-                            continue
                         sha = commit.get("id") or ""
                         if not sha or sha in seen_shas:
                             continue

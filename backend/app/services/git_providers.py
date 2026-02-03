@@ -411,6 +411,7 @@ class GitProviderService:
         repo: str,
         branch: str,
         since_iso: str,
+        author: str | None = None,
     ) -> tuple[str, list[dict[str, Any]]]:
         provider = await self._resolve_provider(workspace_id)
         timeout = httpx.Timeout(30.0)
@@ -422,6 +423,7 @@ class GitProviderService:
                     repo,
                     branch,
                     since_iso,
+                    author,
                 )
                 formatted = [
                     {
@@ -450,6 +452,7 @@ class GitProviderService:
                     project["id"],
                     branch,
                     since_iso,
+                    author,
                 )
                 formatted = [
                     {
@@ -1004,17 +1007,21 @@ class GitProviderService:
         full_name: str,
         branch_name: str,
         since_iso: str,
+        author: str | None = None,
     ) -> list[dict[str, Any]]:
         headers = {"Authorization": f"Bearer {token}"}
+        params: dict[str, Any] = {
+            "per_page": 100,
+            "sha": branch_name,
+            "since": since_iso,
+        }
+        if author:
+            params["author"] = author
         return await self._github_paginate(
             client,
             f"{GITHUB_API_BASE}/repos/{full_name}/commits",
             headers,
-            params={
-                "per_page": 100,
-                "sha": branch_name,
-                "since": since_iso,
-            },
+            params=params,
         )
 
     async def _find_github_repo(
@@ -1226,7 +1233,7 @@ class GitProviderService:
             params={
                 "per_page": 100,
                 "ref_name": branch_name,
-                "author": username,
+                "author_username": username.lstrip("@"),
             },
         )
 
@@ -1238,17 +1245,21 @@ class GitProviderService:
         project_id: int,
         branch_name: str,
         since_iso: str,
+        author: str | None = None,
     ) -> list[dict[str, Any]]:
         headers = {"PRIVATE-TOKEN": token}
+        params: dict[str, Any] = {
+            "per_page": 100,
+            "ref_name": branch_name,
+            "since": since_iso,
+        }
+        if author:
+            params["author_username"] = author.lstrip("@")
         return await self._gitlab_paginate(
             client,
             f"{base_url}/projects/{project_id}/repository/commits",
             headers,
-            params={
-                "per_page": 100,
-                "ref_name": branch_name,
-                "since": since_iso,
-            },
+            params=params,
         )
 
     async def _list_gitlab_commits_edge(
@@ -1268,7 +1279,7 @@ class GitProviderService:
         }
         if author:
             # GitLab expects username without @ prefix
-            params["author"] = author.lstrip("@") if author.startswith("@") else author
+            params["author_username"] = author.lstrip("@")
         response = await client.get(
             f"{base_url}/projects/{project_id}/repository/commits",
             headers=headers,

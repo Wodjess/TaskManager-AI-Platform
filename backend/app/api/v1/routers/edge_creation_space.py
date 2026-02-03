@@ -654,8 +654,6 @@ async def _execute_get_employee_commits(
 
     since = datetime.utcnow() - timedelta(days=days)
     results = []
-    git_username_lower = git_username.lower()
-
     # Limit to 10 repos to avoid rate limiting
     for repo in repos[:10]:
         try:
@@ -664,17 +662,12 @@ async def _execute_get_employee_commits(
                 repo["full_name"],
                 repo.get("default_branch", "main"),
                 since.isoformat() + "Z",
+                git_username,
             )
-            # Filter by author (case-insensitive partial match)
-            user_commits = [
-                c for c in commits
-                if git_username_lower in c.get("author", "").lower()
-                or git_username_lower in c.get("committer", "").lower()
-            ]
-            if user_commits:
+            if commits:
                 results.append({
                     "repo": repo["full_name"],
-                    "commits": user_commits[:5]  # Last 5 commits per repo
+                    "commits": commits[:5]  # Last 5 commits per repo
                 })
         except HTTPException:
             continue

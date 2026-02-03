@@ -211,18 +211,22 @@ async def _get_commits_for_period_gitlab(
     branch: str,
     start_time: datetime,
     end_time: datetime,
+    author_username: str | None = None,
 ) -> list[dict]:
     start_str, end_str = _build_date_range_from_period(start_time, end_time)
+    params = {
+        "ref_name": branch,
+        "since": start_str,
+        "until": end_str,
+        "per_page": "100",
+    }
+    if author_username:
+        params["author_username"] = author_username.lstrip("@")
     response = await _fetch_with_retry(
         client,
         f"{base_url}/projects/{project_id}/repository/commits",
         headers={"PRIVATE-TOKEN": token, "Content-Type": "application/json"},
-        params={
-            "ref_name": branch,
-            "since": start_str,
-            "until": end_str,
-            "per_page": "100",
-        },
+        params=params,
     )
     if response.status_code >= 400:
         return []
@@ -334,12 +338,9 @@ async def _collect_commits_for_period(
                         branch,
                         start_time,
                         end_time,
+                        git_username,
                     )
                     for commit in branch_commits:
-                        author_name = commit.get("author_name") or ""
-                        author_email = commit.get("author_email") or ""
-                        if not _matches_author(author_name, "", git_username, author_email):
-                            continue
                         sha = commit.get("id") or ""
                         if not sha or sha in seen_shas:
                             continue

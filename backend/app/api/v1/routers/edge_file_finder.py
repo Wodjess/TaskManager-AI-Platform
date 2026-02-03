@@ -636,8 +636,8 @@ async def _execute_get_employee_commits(
             return f"Указанные репозитории не найдены: {', '.join(repos)}"
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    git_username_lower = git_username.lower().lstrip("@")
-    
+    git_username = git_username.lstrip("@")
+
     # Results grouped by repo -> branch -> commits
     repo_results: dict[str, dict[str, list[dict]]] = {}
     # Track seen commits by SHA to deduplicate
@@ -666,16 +666,12 @@ async def _execute_get_employee_commits(
                     repo_name,
                     branch_name,
                     since.isoformat() + "Z",
+                    git_username,
                 )
-                user_commits = [
-                    c for c in commits
-                    if git_username_lower in c.get("author", "").lower()
-                    or git_username_lower in c.get("committer", "").lower()
-                ]
                 
                 # Deduplicate by SHA
                 new_commits = []
-                for commit in user_commits:
+                for commit in commits:
                     sha = commit.get("sha", "")
                     if sha and sha not in seen_commits:
                         seen_commits.add(sha)
