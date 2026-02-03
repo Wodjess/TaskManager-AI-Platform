@@ -179,18 +179,22 @@ async def _list_commits_gitlab(
     project_path: str,
     branch: str,
     target_date: str,
+    author_username: str | None = None,
 ) -> list[dict]:
     start_date, end_date = _build_date_range(target_date)
+    params = {
+        "ref_name": branch,
+        "since": start_date,
+        "until": end_date,
+        "per_page": "100",
+    }
+    if author_username:
+        params["author_username"] = author_username.lstrip("@")
     response = await _fetch_with_retry(
         client,
         f"{provider.base_url}/projects/{project_path}/repository/commits",
         headers={"PRIVATE-TOKEN": provider.token, "Content-Type": "application/json"},
-        params={
-            "ref_name": branch,
-            "since": start_date,
-            "until": end_date,
-            "per_page": "100",
-        },
+        params=params,
     )
     if response.status_code >= 400:
         return []
@@ -268,7 +272,7 @@ async def _load_diff_github(
 
 
 async def _collect_commits(
-    provider: GitProviderConfig, target_date: str
+    provider: GitProviderConfig, target_date: str, profiles: list[Profile]
 ) -> list[CommitRecord]:
     commits: list[CommitRecord] = []
     seen_shas: set[str] = set()
@@ -276,6 +280,14 @@ async def _collect_commits(
     timeout = httpx.Timeout(60.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
         if provider.provider == "gitlab":
+            usernames = []
+            for profile in profiles:
+                raw_username = (profile.gitlab_username or profile.username or "").strip()
+                if not raw_username:
+                    continue
+                usernames.append(raw_username.lstrip("@"))
+            usernames = sorted(set(usernames))
+
             projects = await _list_projects_gitlab(client, provider)
             for project in projects:
                 project_path = project.get("path_with_namespace")
@@ -287,35 +299,38 @@ async def _collect_commits(
                     branch_name = branch.get("name") or ""
                     if not branch_name:
                         continue
-                    gitlab_commits = await _list_commits_gitlab(
-                        client,
-                        provider,
-                        encoded_path,
-                        branch_name,
-                        target_date,
-                    )
-                    for commit in gitlab_commits:
-                        sha = commit.get("id")
-                        if not sha or sha in seen_shas:
-                            continue
-                        seen_shas.add(sha)
-                        commit_date = commit.get("authored_date")
-                        if not commit_date:
-                            continue
-                        commit_date_str = commit_date.split("T")[0]
-                        if commit_date_str != target_date:
-                            continue
-                        commits.append(
-                            CommitRecord(
-                                sha=sha,
-                                message=commit.get("message") or "",
-                                repo=project.get("name") or "",
-                                branch=branch_name,
-                                date=commit_date,
-                                author_login=commit.get("author_name") or "",
-                                author_name=commit.get("author_name") or "",
-                            )
+                    search_usernames = usernames or [None]
+                    for username in search_usernames:
+                        gitlab_commits = await _list_commits_gitlab(
+                            client,
+                            provider,
+                            encoded_path,
+                            branch_name,
+                            target_date,
+                            username,
                         )
+                        for commit in gitlab_commits:
+                            sha = commit.get("id")
+                            if not sha or sha in seen_shas:
+                                continue
+                            seen_shas.add(sha)
+                            commit_date = commit.get("authored_date")
+                            if not commit_date:
+                                continue
+                            commit_date_str = commit_date.split("T")[0]
+                            if commit_date_str != target_date:
+                                continue
+                            commits.append(
+                                CommitRecord(
+                                    sha=sha,
+                                    message=commit.get("message") or "",
+                                    repo=project.get("name") or "",
+                                    branch=branch_name,
+                                    date=commit_date,
+                                    author_login=username or "",
+                                    author_name=commit.get("author_name") or "",
+                                )
+                            )
             for commit in commits:
                 project = next(
                     (proj for proj in projects if proj.get("name") == commit.repo),
@@ -398,6 +413,10 @@ def _match_commit_to_profile(commit: CommitRecord, profiles: list[Profile]) -> P
     for profile in profiles:
         if not profile.username:
             continue
+        if profile.gitlab_username:
+            gitlab_user = profile.gitlab_username.lstrip("@")
+            if author_login and _normalize(gitlab_user) == _normalize(author_login):
+                return profile
         if _normalize(profile.username) == _normalize(author_name):
             return profile
         if profile.gitlab_username:
@@ -508,7 +527,7 @@ async def run_summarize_daily_work(
     git_service = GitProviderService(db)
     provider = await git_service.get_provider_config(workspace_id)
 
-    commits = await _collect_commits(provider, target_date)
+    commits = await _collect_commits(provider, target_date, profiles)
 
     user_commits_map: dict[str, list[CommitRecord]] = {}
     unmatched_commits: list[CommitRecord] = []
