@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -28,6 +29,7 @@ from app.api.v1.routers.edge_creation_space import (
     _execute_list_repo_files as edge_list_repo_files,
     _execute_search_old_tasks as edge_search_old_tasks,
 )
+from app.telegram.progress import ToolUsageEntry, edit_progress_message, typing_loop
 
 import httpx
 
@@ -42,6 +44,22 @@ _chat_history: dict[int, list[dict[str, str]]] = {}
 _chat_memory: dict[int, list[dict[str, Any]]] = {}
 
 logger = logging.getLogger(__name__)
+
+TOOL_LABELS = {
+    "list_employees": "Поиск сотрудников",
+    "get_employee_tasks": "Получение задач сотрудника",
+    "list_repos": "Список репозиториев",
+    "get_employee_commits": "История коммитов",
+    "search_code": "Поиск по коду",
+    "get_file_content": "Получение содержимого файла",
+    "list_repo_files": "Структура репозитория",
+    "create_task": "Создание задачи",
+    "search_documentation": "Поиск по документации",
+    "search_old_tasks": "Поиск по завершённым задачам",
+    "web_search": "Поиск в интернете",
+    "save_to_memory": "Сохранение в память",
+    "view_user_files": "Просмотр файлов пользователя",
+}
 
 def _ensure_reasoning_content(
     messages: list[dict],
@@ -616,7 +634,12 @@ async def process_admin_message(
     if len(_chat_history[telegram_id]) > 20:
         _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
 
-    await update.message.reply_text("🤔 Обрабатываю запрос...")
+    status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
+    tool_usage: list[ToolUsageEntry] = []
+    stop_event = asyncio.Event()
+    typing_task = asyncio.create_task(
+        typing_loop(context, update.effective_chat.id, stop_event)
+    )
 
     async with async_session_maker() as db:
         client = AIClient(db)
@@ -626,7 +649,13 @@ async def process_admin_message(
 
         try:
             response_text, confirmation_id, preview = await _run_tool_loop(
-                db, workspace_id, client, messages, telegram_id
+                db,
+                workspace_id,
+                client,
+                messages,
+                telegram_id,
+                status_message,
+                tool_usage,
             )
 
             if confirmation_id and preview:
@@ -648,6 +677,9 @@ async def process_admin_message(
         except Exception as e:
             logger.exception("Failed to process admin chat message")
             await update.message.reply_text(f"Произошла ошибка: {str(e)[:500]}")
+        finally:
+            stop_event.set()
+            await typing_task
 
 
 async def _run_tool_loop(
@@ -656,6 +688,8 @@ async def _run_tool_loop(
     client: AIClient,
     messages: list[dict],
     telegram_id: int,
+    status_message,
+    tool_usage: list[ToolUsageEntry],
 ) -> tuple[str, str | None, str | None]:
     model_name, provider, endpoint, headers = await client.get_provider_config(
         ACTION_KEY, workspace_id
@@ -704,12 +738,28 @@ async def _run_tool_loop(
                 tool_name = function_call.get("name")
                 tool_args = function_call.get("args", {})
 
-                result, conf_id, prev = await _execute_tool(
-                    tool_name, tool_args, db, workspace_id, client, telegram_id
-                )
+                try:
+                    result, conf_id, prev = await _execute_tool(
+                        tool_name, tool_args, db, workspace_id, client, telegram_id
+                    )
+                    ok = _is_tool_success(tool_name, result, conf_id)
+                except Exception as exc:
+                    result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                    conf_id = None
+                    prev = None
+                    ok = False
+
                 if conf_id:
                     confirmation_id = conf_id
                     preview = prev
+
+                await _record_tool_usage(
+                    status_message,
+                    tool_usage,
+                    tool_name,
+                    result,
+                    ok=ok,
+                )
 
                 messages.append({"role": "model", "parts": parts})
                 messages.append({
@@ -744,12 +794,28 @@ async def _run_tool_loop(
                     except json.JSONDecodeError:
                         tool_args = {}
 
-                    result, conf_id, prev = await _execute_tool(
-                        tool_name, tool_args, db, workspace_id, client, telegram_id
-                    )
+                    try:
+                        result, conf_id, prev = await _execute_tool(
+                            tool_name, tool_args, db, workspace_id, client, telegram_id
+                        )
+                        ok = _is_tool_success(tool_name, result, conf_id)
+                    except Exception as exc:
+                        result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                        conf_id = None
+                        prev = None
+                        ok = False
+
                     if conf_id:
                         confirmation_id = conf_id
                         preview = prev
+
+                    await _record_tool_usage(
+                        status_message,
+                        tool_usage,
+                        tool_name,
+                        result,
+                        ok=ok,
+                    )
 
                     assistant_msg = {
                         "role": "assistant",
@@ -770,6 +836,32 @@ async def _run_tool_loop(
                 return content, confirmation_id, preview
 
     return "Достигнут лимит итераций", confirmation_id, preview
+
+
+def _is_tool_success(tool_name: str, result: str, conf_id: str | None) -> bool:
+    lowered = (result or "").lower()
+    if lowered.startswith("ошибка") or lowered.startswith("unknown tool") or lowered.startswith("api error"):
+        return False
+    if tool_name == "create_task":
+        return bool(conf_id) or result.startswith("Задача подготовлена")
+    return True
+
+
+async def _record_tool_usage(
+    status_message,
+    tool_usage: list[ToolUsageEntry],
+    tool_name: str,
+    result: str,
+    ok: bool,
+) -> None:
+    label = TOOL_LABELS.get(tool_name, tool_name)
+    if ok:
+        status = "Выполнил успешно"
+    else:
+        snippet = (result or "Неизвестная ошибка")[:200]
+        status = f"Ошибка: {snippet}"
+    tool_usage.append(ToolUsageEntry(label=label, status=status))
+    await edit_progress_message(status_message, tool_usage)
 
 
 async def process_admin_document(
