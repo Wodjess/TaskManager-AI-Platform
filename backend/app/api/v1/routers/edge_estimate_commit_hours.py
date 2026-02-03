@@ -204,21 +204,42 @@ async def _resolve_workspace_access(
     return user, str(resolved_workspace_id)
 
 
-def _matches_author(name: str, login: str, target: str, email: str | None = None) -> bool:
+def _matches_author(
+    name: str, 
+    login: str, 
+    target: str, 
+    commit_email: str | None = None,
+    profile_email: str | None = None,
+) -> bool:
+    """Match commit author to profile.
+    
+    Args:
+        name: Author name from commit (author_name)
+        login: Author login from commit (usually empty for GitLab)
+        target: Target username from profile (gitlab_username)
+        commit_email: Email from commit (author_email from GitLab API)
+        profile_email: Email from profile (git_email field)
+    """
+    # Priority 1: Full email match (most reliable for GitLab)
+    if commit_email and profile_email:
+        if commit_email.lower().strip() == profile_email.lower().strip():
+            return True
+    
+    # Priority 2: Standard matching by username/name
     normalized_target = target.lower().strip()
     author_name = name.lower().strip()
     author_login = login.lower().strip()
-    email_prefix = (email or "").lower().split("@")[0]
+    commit_email_prefix = (commit_email or "").lower().split("@")[0]
 
-    candidates = {author_name, author_login, email_prefix}
+    candidates = {author_name, author_login, commit_email_prefix}
     if normalized_target in candidates:
         return True
     if author_name and (author_name in normalized_target or normalized_target in author_name):
         return True
     if author_login and (author_login in normalized_target or normalized_target in author_login):
         return True
-    if email_prefix and (
-        email_prefix in normalized_target or normalized_target in email_prefix
+    if commit_email_prefix and (
+        commit_email_prefix in normalized_target or normalized_target in commit_email_prefix
     ):
         return True
     return False
@@ -527,7 +548,7 @@ async def _collect_user_commits(
                     for commit in branch_commits:
                         author_name = commit.get("author_name") or ""
                         author_email = commit.get("author_email") or ""
-                        if not _matches_author(author_name, "", git_username, git_email or author_email):
+                        if not _matches_author(author_name, "", git_username, author_email, git_email):
                             continue
                         sha = commit.get("id") or ""
                         if not sha or sha in seen_shas:
