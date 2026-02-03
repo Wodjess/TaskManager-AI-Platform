@@ -115,6 +115,18 @@ async def create_task(
             # Don't fail task creation if notification fails
             import logging
             logging.getLogger(__name__).warning(f"Failed to send push notification: {e}")
+        
+        # Send Telegram notification
+        try:
+            from app.telegram.notifications import notify_user_new_task
+            await notify_user_new_task(
+                user_id=task.assigned_to,
+                task_title=task.title,
+                task_description=task.description or "",
+            )
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"Failed to send Telegram notification: {e}")
 
     return _to_response(task)
 

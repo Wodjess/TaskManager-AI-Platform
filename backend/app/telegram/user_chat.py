@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from telegram import Update
+from telegram.ext import ContextTypes
+
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.telegram_user import TelegramUser
+from app.db.models.task import Task
+from app.db.session import SessionLocal as async_session_maker
+from app.services.ai_client import AIClient
+
+import httpx
+
+ACTION_KEY = "task_help_chat"
+MAX_TOKENS = 8000
+MAX_TOOL_ITERATIONS = 20
+
+_chat_history: dict[int, list[dict[str, str]]] = {}
+
+SEARCH_MY_TASKS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_my_tasks",
+        "description": "Поиск по задачам текущего пользователя. Находит задачи по ключевым словам в названии и описании.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковый запрос"},
+                "status": {
+                    "type": "string",
+                    "enum": ["pending", "in_progress", "completed", "all"],
+                    "default": "all",
+                    "description": "Фильтр по статусу задачи",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+SEARCH_DOCUMENTATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_documentation",
+        "description": "Семантический поиск по документации проекта",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковый запрос"},
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+WEB_SEARCH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "web_search",
+        "description": "Поиск актуальной информации в интернете. Используй для технических вопросов, примеров кода, best practices.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Поисковый запрос"},
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+ALL_TOOLS = [
+    SEARCH_MY_TASKS_TOOL,
+    SEARCH_DOCUMENTATION_TOOL,
+    WEB_SEARCH_TOOL,
+]
+
+SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя задач в системе SwiftTask.
+
+Твоя задача — помочь пользователю:
+1. Найти информацию для выполнения задач
+2. Ответить на технические вопросы
+3. Найти релевантные задачи в истории
+
+Инструменты:
+- search_my_tasks: Поиск по задачам ТОЛЬКО этого пользователя
+- search_documentation: Поиск по документации проекта
+- web_search: Поиск в интернете
+
+ВАЖНО: При использовании search_my_tasks ты видишь ТОЛЬКО задачи текущего пользователя!
+
+Отвечай на русском языке. Будь конкретен и полезен.
+"""
+
+
+async def _execute_search_my_tasks(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    query: str,
+    status: str,
+) -> str:
+    base_query = select(Task).where(
+        Task.assigned_to == user_id,
+        Task.workspace_id == workspace_id,
+    )
+    
+    if status != "all":
+        base_query = base_query.where(Task.status == status)
+    
+    base_query = base_query.order_by(Task.created_at.desc()).limit(20)
+    
+    result = await db.execute(base_query)
+    tasks = result.scalars().all()
+    
+    if not tasks:
+        return "Задачи не найдены"
+    
+    query_lower = query.lower()
+    matching_tasks = []
+    
+    for t in tasks:
+        title_match = query_lower in (t.title or "").lower()
+        desc_match = query_lower in (t.description or "").lower()
+        
+        if title_match or desc_match or not query:
+            matching_tasks.append({
+                "id": str(t.id),
+                "title": t.title,
+                "status": t.status,
+                "priority": t.priority,
+                "description": (t.description or "")[:200] + "..." if t.description and len(t.description) > 200 else t.description,
+                "created_at": t.created_at.isoformat() if t.created_at else None,
+            })
+    
+    if not matching_tasks:
+        return f"Задачи по запросу '{query}' не найдены"
+    
+    return json.dumps(matching_tasks[:10], ensure_ascii=False, indent=2)
+
+
+async def _execute_search_documentation(
+    db: AsyncSession, workspace_id: uuid.UUID, query: str, client: AIClient
+) -> str:
+    from app.api.v1.routers.edge_creation_space import _execute_search_documentation as search_docs
+    return await search_docs(db, str(workspace_id), query, client)
+
+
+async def _execute_web_search(query: str, workspace_id: uuid.UUID, db: AsyncSession) -> str:
+    from app.api.v1.routers.edge_creation_space import _execute_web_search as web_search
+    return await web_search(query, str(workspace_id), db)
+
+
+async def _execute_tool(
+    tool_name: str,
+    tool_args: dict,
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    client: AIClient,
+) -> str:
+    if tool_name == "search_my_tasks":
+        return await _execute_search_my_tasks(
+            db, user_id, workspace_id,
+            tool_args.get("query", ""),
+            tool_args.get("status", "all"),
+        )
+
+    if tool_name == "search_documentation":
+        return await _execute_search_documentation(
+            db, workspace_id, tool_args.get("query", ""), client
+        )
+
+    if tool_name == "web_search":
+        return await _execute_web_search(
+            tool_args.get("query", ""), workspace_id, db
+        )
+
+    return f"Unknown tool: {tool_name}"
+
+
+async def process_user_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    tg_user: TelegramUser,
+    text: str,
+) -> None:
+    telegram_id = tg_user.telegram_id
+    user_id = tg_user.user_id
+    workspace_id = tg_user.workspace_id
+
+    if telegram_id not in _chat_history:
+        _chat_history[telegram_id] = []
+
+    _chat_history[telegram_id].append({"role": "user", "content": text})
+    
+    if len(_chat_history[telegram_id]) > 20:
+        _chat_history[telegram_id] = _chat_history[telegram_id][-20:]
+
+    await update.message.reply_text("🤔 Обрабатываю запрос...")
+
+    async with async_session_maker() as db:
+        client = AIClient(db)
+        
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        messages.extend(_chat_history[telegram_id])
+
+        try:
+            response_text = await _run_tool_loop(
+                db, user_id, workspace_id, client, messages
+            )
+
+            if response_text:
+                _chat_history[telegram_id].append({"role": "assistant", "content": response_text})
+                
+                for i in range(0, len(response_text), 4000):
+                    chunk = response_text[i:i+4000]
+                    await update.message.reply_text(chunk)
+
+        except Exception as e:
+            await update.message.reply_text(f"Произошла ошибка: {str(e)[:500]}")
+
+
+async def _run_tool_loop(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    client: AIClient,
+    messages: list[dict],
+) -> str:
+    model_name, provider, endpoint, headers = await client.get_provider_config(
+        ACTION_KEY, workspace_id
+    )
+
+    for iteration in range(MAX_TOOL_ITERATIONS):
+        payload = client.build_tools_payload(
+            model_name=model_name,
+            provider=provider,
+            messages=messages,
+            tools=ALL_TOOLS,
+            max_tokens=MAX_TOKENS,
+            stream=False,
+        )
+        payload["temperature"] = 0
+
+        timeout = httpx.Timeout(300.0)
+        async with httpx.AsyncClient(timeout=timeout) as http_client:
+            response = await http_client.post(endpoint, json=payload, headers=headers)
+            if response.status_code >= 400:
+                return f"API error: {response.text[:500]}"
+            data = response.json()
+
+        if provider == "google":
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return "Нет ответа от AI"
+
+            content = candidates[0].get("content", {})
+            parts = content.get("parts", [])
+
+            function_call = None
+            text_content = ""
+            for part in parts:
+                if "functionCall" in part:
+                    function_call = part["functionCall"]
+                    break
+                if "text" in part:
+                    text_content += part["text"]
+
+            if function_call:
+                tool_name = function_call.get("name")
+                tool_args = function_call.get("args", {})
+
+                result = await _execute_tool(
+                    tool_name, tool_args, db, user_id, workspace_id, client
+                )
+
+                messages.append({"role": "model", "parts": parts})
+                messages.append({
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": tool_name,
+                            "response": {"result": result},
+                        }
+                    }],
+                })
+                continue
+            else:
+                return text_content
+
+        else:
+            choices = data.get("choices", [])
+            if not choices:
+                return "Нет ответа от AI"
+
+            message = choices[0].get("message", {})
+            content = message.get("content", "")
+            tool_calls = message.get("tool_calls", [])
+
+            if tool_calls:
+                for tc in tool_calls:
+                    fn = tc.get("function", {})
+                    tool_name = fn.get("name", "")
+                    try:
+                        tool_args = json.loads(fn.get("arguments", "{}"))
+                    except json.JSONDecodeError:
+                        tool_args = {}
+
+                    result = await _execute_tool(
+                        tool_name, tool_args, db, user_id, workspace_id, client
+                    )
+
+                    messages.append({
+                        "role": "assistant",
+                        "content": content or None,
+                        "tool_calls": [tc],
+                    })
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", ""),
+                        "content": result,
+                    })
+                continue
+            else:
+                return content
+
+    return "Достигнут лимит итераций"

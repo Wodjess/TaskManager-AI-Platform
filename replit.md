@@ -1,29 +1,52 @@
 # SwiftTask
 
 ## Overview
-SwiftTask is a task management application with user authentication, built with React, Vite, and TypeScript. The application features a login/registration system and task management functionality.
+SwiftTask is a task management application with user authentication and AI-powered features, built with React, Vite, and TypeScript frontend and Python FastAPI backend. The application features a login/registration system, task management, AI code verification, and Telegram bot integration.
 
 ## Project Structure
-- `src/` - Main source code directory
+- `src/` - Frontend source code directory
   - `components/` - React components including UI components
   - `App.tsx` - Main application entry point
 - `public/` - Static assets
-- `backend/` - Backend server code
+- `backend/` - Backend server code (FastAPI + Python)
+  - `app/telegram/` - Telegram bot integration module
+  - `app/api/v1/routers/` - API endpoints
+  - `app/services/` - Business logic services
 - `Documentation/` - Project documentation
 
 ## Tech Stack
 - **Frontend**: React 18 + TypeScript + Vite
+- **Backend**: Python FastAPI + SQLAlchemy
+- **Database**: PostgreSQL (external)
 - **Styling**: Tailwind CSS with shadcn/ui components
 - **State Management**: TanStack React Query
 - **Routing**: React Router DOM
 - **Forms**: React Hook Form with Zod validation
 - **Charts**: Recharts
 - **Date Handling**: date-fns
+- **Telegram**: python-telegram-bot
 
 ## Running the Project
 The application runs on port 5000 with `npm run dev`.
 
+## Telegram Bot Integration
+The Telegram bot (`backend/app/telegram/`) provides:
+- User authentication via login/password
+- **For Admins**: Full Creation Space functionality (create tasks, search docs, web search)
+- **For Executors**: AI assistant with tools (search docs, web search, search my tasks) + notifications
+
+### Required Environment Variable
+- `TELEGRAM_BOT_TOKEN` - Telegram Bot API token
+
+### Database Migration
+Run SQL script `backend/migrations/001_create_telegram_users.sql` on your PostgreSQL database.
+
 ## Recent Changes
+- 2026-02-03: Added Telegram bot integration
+  - Bot with login/password authentication
+  - Admin mode: Creation Space with AI tools
+  - Executor mode: AI assistant + task notifications
+  - Auto-notifications when tasks are assigned
 - 2026-02-02: Migrated from Lovable to Replit environment
   - Updated Vite config to use port 5000 and allow all hosts
   - Installed dependencies with npm

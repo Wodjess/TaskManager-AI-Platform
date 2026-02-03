@@ -12,6 +12,7 @@ from app.db.models.invitation import Invitation
 from app.db.models.kpi_setting import KPISetting
 from app.db.models.profile import Profile
 from app.db.models.task import Task
+from app.db.models.telegram_user import TelegramUser
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.user_role import UserRole
 from app.db.models.verification_job import VerificationJob
@@ -34,6 +35,7 @@ __all__ = [
     "KPISetting",
     "Profile",
     "Task",
+    "TelegramUser",
     "TokenUsageLog",
     "UserRole",
     "VerificationJob",

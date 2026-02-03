@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -13,6 +15,8 @@ from app.db.session import SessionLocal
 from app.scheduler import start_scheduler, stop_scheduler
 
 logger = logging.getLogger(__name__)
+
+_telegram_bot_task = None
 
 
 async def cleanup_stale_file_finder_jobs():
@@ -41,6 +45,36 @@ async def cleanup_stale_file_finder_jobs():
             logger.info(f"Cleaned up {result.rowcount} stale file finder job(s)")
 
 
+async def start_telegram_bot():
+    """Start Telegram bot in background."""
+    global _telegram_bot_task
+    
+    telegram_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not telegram_token:
+        logger.info("TELEGRAM_BOT_TOKEN not set, skipping Telegram bot")
+        return
+    
+    try:
+        from app.telegram.bot import run_bot
+        _telegram_bot_task = asyncio.create_task(run_bot())
+        logger.info("Telegram bot started")
+    except Exception as e:
+        logger.error(f"Failed to start Telegram bot: {e}")
+
+
+async def stop_telegram_bot():
+    """Stop Telegram bot."""
+    global _telegram_bot_task
+    
+    if _telegram_bot_task:
+        _telegram_bot_task.cancel()
+        try:
+            await _telegram_bot_task
+        except asyncio.CancelledError:
+            pass
+        logger.info("Telegram bot stopped")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage application lifespan - startup and shutdown events."""
@@ -48,9 +82,11 @@ async def lifespan(app: FastAPI):
     logger.info("Starting application...")
     await cleanup_stale_file_finder_jobs()
     start_scheduler()
+    await start_telegram_bot()
     yield
     # Shutdown
     logger.info("Shutting down application...")
+    await stop_telegram_bot()
     stop_scheduler()
 
 
