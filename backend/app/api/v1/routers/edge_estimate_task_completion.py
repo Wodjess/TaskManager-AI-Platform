@@ -314,6 +314,7 @@ async def _collect_commits_for_period(
     end_time: datetime,
     provider: GitProviderConfig,
     projects: list[dict],
+    git_email: str | None = None,
 ) -> list[CommitData]:
     """Collect all commits from a user within a time period."""
     commits: list[CommitData] = []
@@ -338,9 +339,13 @@ async def _collect_commits_for_period(
                         branch,
                         start_time,
                         end_time,
-                        git_username,
+                        None,
                     )
                     for commit in branch_commits:
+                        author_name = commit.get("author_name") or ""
+                        author_email = commit.get("author_email") or ""
+                        if not _matches_author(author_name, "", git_username, git_email or author_email):
+                            continue
                         sha = commit.get("id") or ""
                         if not sha or sha in seen_shas:
                             continue
@@ -638,7 +643,9 @@ async def estimate_task_from_commits(
         return None, reason
     
     git_username = raw_git_username.lstrip("@")
+    git_email = profile.git_email
     logger.info(f"[ESTIMATION] Using git_username: '{git_username}' (raw: '{raw_git_username}')")
+    logger.info(f"[ESTIMATION] Using git_email: '{git_email}'")
     
     # Get git provider and projects
     logger.info(f"[ESTIMATION] Getting git provider for workspace: {task.workspace_id}")
@@ -676,6 +683,7 @@ async def estimate_task_from_commits(
         completed_at,
         provider,
         projects,
+        git_email,
     )
     
     logger.info(f"[ESTIMATION] Found {len(commits) if commits else 0} commits")
@@ -794,6 +802,7 @@ async def estimate_task_completion_endpoint(
         )
     
     git_username = profile.gitlab_username.lstrip("@")
+    git_email = profile.git_email
     
     # Get git provider and projects
     git_service = GitProviderService(db)
@@ -818,6 +827,7 @@ async def estimate_task_completion_endpoint(
         completed_at,
         provider,
         projects,
+        git_email,
     )
     
     if not commits:

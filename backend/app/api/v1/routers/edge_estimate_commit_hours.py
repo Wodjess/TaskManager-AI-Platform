@@ -499,6 +499,7 @@ async def _collect_user_commits(
     target_date: str,
     provider: GitProviderConfig,
     projects: list[dict],
+    git_email: str | None = None,
 ) -> list[CommitData]:
     commits: list[CommitData] = []
     seen_shas: set[str] = set()
@@ -521,9 +522,13 @@ async def _collect_user_commits(
                         project_id,
                         branch,
                         target_date,
-                        git_username,
+                        None,
                     )
                     for commit in branch_commits:
+                        author_name = commit.get("author_name") or ""
+                        author_email = commit.get("author_email") or ""
+                        if not _matches_author(author_name, "", git_username, git_email or author_email):
+                            continue
                         sha = commit.get("id") or ""
                         if not sha or sha in seen_shas:
                             continue
@@ -764,12 +769,14 @@ async def run_estimate_commit_hours(
         git_username = user.gitlab_username or username
         if git_username.startswith("@"):
             git_username = git_username[1:]
+        git_email = user.git_email
 
         commits = await _collect_user_commits(
             git_username,
             target_date,
             provider,
             projects,
+            git_email,
         )
         if not commits:
             results.append(
