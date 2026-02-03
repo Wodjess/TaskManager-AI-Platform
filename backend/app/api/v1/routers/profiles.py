@@ -29,6 +29,7 @@ def _to_response(profile: Profile) -> ProfileResponse:
         safety_score_last_updated=profile.safety_score_last_updated,
         auto_time_enabled=profile.auto_time_enabled,
         gitlab_username=profile.gitlab_username,
+        git_email=profile.git_email,
         timezone=profile.timezone,
         job_title=profile.job_title,
     )

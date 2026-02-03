@@ -26,5 +26,6 @@ class Profile(Base):
     safety_score_last_updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     auto_time_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     gitlab_username: Mapped[str | None] = mapped_column(String)
+    git_email: Mapped[str | None] = mapped_column(String)
     timezone: Mapped[str] = mapped_column(String, default="Europe/Moscow")
     job_title: Mapped[str | None] = mapped_column(String)
