@@ -47,7 +47,7 @@ def _get_sessionmaker() -> async_sessionmaker[AsyncSession]:
 
 
 async def get_telegram_id_for_user(user_id: uuid.UUID) -> int | None:
-    async with _get_sessionmaker() as db:
+    async with _get_sessionmaker()() as db:
         result = await db.execute(
             select(TelegramUser.telegram_id).where(TelegramUser.user_id == user_id)
         )
