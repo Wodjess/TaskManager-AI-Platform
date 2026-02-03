@@ -3,21 +3,51 @@ from __future__ import annotations
 import os
 import uuid
 import logging
+import asyncio
 
 from telegram import Bot
 from telegram.helpers import escape_markdown
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
+from app.core.config import settings
 from app.db.models.telegram_user import TelegramUser
-from app.db.session import SessionLocal as async_session_maker
+from app.db.session import _normalize_database_url
 
 logger = logging.getLogger(__name__)
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
+_engine_by_loop: dict[int, object] = {}
+_sessionmaker_by_loop: dict[int, async_sessionmaker[AsyncSession]] = {}
+
+
+def _get_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    loop_id = id(asyncio.get_running_loop())
+    sessionmaker = _sessionmaker_by_loop.get(loop_id)
+    if sessionmaker:
+        return sessionmaker
+
+    database_url = _normalize_database_url(settings.database_url)
+    engine = create_async_engine(
+        database_url,
+        pool_pre_ping=True,
+        echo=settings.sql_echo,
+        poolclass=NullPool,
+    )
+    sessionmaker = async_sessionmaker(
+        engine,
+        expire_on_commit=False,
+        class_=AsyncSession,
+    )
+    _engine_by_loop[loop_id] = engine
+    _sessionmaker_by_loop[loop_id] = sessionmaker
+    return sessionmaker
+
 
 async def get_telegram_id_for_user(user_id: uuid.UUID) -> int | None:
-    async with async_session_maker() as db:
+    async with _get_sessionmaker() as db:
         result = await db.execute(
             select(TelegramUser.telegram_id).where(TelegramUser.user_id == user_id)
         )

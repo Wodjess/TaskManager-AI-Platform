@@ -76,7 +76,6 @@ def _to_response(task: Task) -> TaskResponse:
     )
 
 
-import asyncio
 import logging as _logging
 
 _tasks_logger = _logging.getLogger(__name__)
@@ -111,26 +110,19 @@ async def _send_task_notifications(
         _tasks_logger.warning(f"Failed to send Telegram notification: {e}")
 
 
-def _send_task_notifications_sync(
+async def _send_task_notifications_bg(
     user_id,
     task_title: str,
     task_id: str,
     task_description: str,
 ):
-    async def _run():
-        try:
-            async with SessionLocal() as db:
-                await _send_task_notifications(
-                    db, user_id, task_title, task_id, task_description
-                )
-        except Exception as e:
-            _tasks_logger.warning(f"Background notification error: {e}")
-    
-    loop = asyncio.new_event_loop()
     try:
-        loop.run_until_complete(_run())
-    finally:
-        loop.close()
+        async with SessionLocal() as db:
+            await _send_task_notifications(
+                db, user_id, task_title, task_id, task_description
+            )
+    except Exception as e:
+        _tasks_logger.warning(f"Background notification error: {e}")
 
 
 @router.post("/create", response_model=TaskResponse)
@@ -160,7 +152,7 @@ async def create_task(
 
     if task.assigned_to and task.assigned_to != current_user.id:
         background_tasks.add_task(
-            _send_task_notifications_sync,
+            _send_task_notifications_bg,
             task.assigned_to,
             task.title,
             str(task.id),
