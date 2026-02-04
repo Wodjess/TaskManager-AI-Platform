@@ -6,6 +6,20 @@
     <title>SwiftTask - Task Manager</title>
     <meta name="description" content="SwiftTask by Bright Minds">
     <meta name="author" content="SwiftTask" />
+    <script>
+      (function () {
+        const ua = navigator.userAgent || "";
+        const uaData = navigator.userAgentData;
+        const isMobile =
+          (uaData && typeof uaData.mobile === "boolean" && uaData.mobile) ||
+          /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) ||
+          window.matchMedia("(max-width: 768px)").matches;
+        if (isMobile && !window.location.pathname.endsWith("/mobile.html")) {
+          const target = "/mobile.html" + window.location.search + window.location.hash;
+          window.location.replace(target);
+        }
+      })();
+    </script>
 
     
     

@@ -40,10 +40,10 @@ from app.telegram.markdown import (
 import httpx
 
 ACTION_KEY = "creation_space"
-MAX_TOKENS = 8000
-MAX_TOOL_ITERATIONS = 30
-MAX_FILE_CONTENT_CHARS = 8000
-MAX_CONTEXT_CHARS = 10_000
+MAX_TOKENS = 10196
+MAX_TOOL_ITERATIONS = 60
+MAX_FILE_CONTENT_CHARS = 12000
+MAX_CONTEXT_CHARS = 20_000
 
 _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}

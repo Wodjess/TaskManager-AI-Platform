@@ -10,6 +10,14 @@ export default defineConfig(({ mode }) => ({
     port: 5000,
     allowedHosts: true,
   },
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        mobile: path.resolve(__dirname, "mobile.html"),
+      },
+    },
+  },
   plugins: [
     react(),
     mode === 'development' &&
