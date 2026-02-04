@@ -2,4 +2,12 @@ import { createRoot } from "react-dom/client";
 import MobileApp from "./MobileApp";
 import "../index.css";
 
-createRoot(document.getElementById("root")!).render(<MobileApp />);
+const root = document.getElementById("root");
+if (root) {
+  createRoot(root).render(<MobileApp />);
+}
+
+const loader = document.getElementById("app-loader");
+if (loader) {
+  loader.remove();
+}

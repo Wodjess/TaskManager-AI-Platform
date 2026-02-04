@@ -321,6 +321,7 @@ const MobileApp = () => {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [telegramAuthAttempted, setTelegramAuthAttempted] = useState(false);
+  const [statusUpdatingTaskId, setStatusUpdatingTaskId] = useState<string | null>(null);
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
 
   const [submissionTaskId, setSubmissionTaskId] = useState<string | null>(null);
@@ -372,6 +373,20 @@ const MobileApp = () => {
     () => tasks.filter((task) => task.status !== "completed"),
     [tasks]
   );
+
+  const loadingMessage = useMemo(() => {
+    if (authLoading && telegramAuthAttempted) {
+      return "Авторизуемся через Telegram...";
+    }
+    if (user && !isAdmin && !workspaceId) {
+      return "Загружаем рабочее пространство...";
+    }
+    return "Загружаем задачи...";
+  }, [authLoading, telegramAuthAttempted, user, isAdmin, workspaceId]);
+
+  const showAppLoader =
+    (authLoading && telegramAuthAttempted) ||
+    (user && !isAdmin && !tasksError && (!workspaceId || (tasksLoading && tasks.length === 0)));
 
   const handleAuthExpired = useCallback(() => {
     clearAuthTokens();
@@ -629,6 +644,10 @@ const MobileApp = () => {
   };
 
   const openSubmission = (task: Task) => {
+    if (task.status === "pending") {
+      setTasksError("Сначала примите задачу, затем сдайте её.");
+      return;
+    }
     closeVerification();
     resetFileFinderState();
     resetUploadState();
@@ -646,6 +665,41 @@ const MobileApp = () => {
     if (submissionTaskId) {
       verificationTaskIdRef.current = submissionTaskId;
     }
+  };
+
+  const updateTaskStatus = async (task: Task, newStatus: TaskStatus) => {
+    if (!workspaceId) return null;
+    setStatusUpdatingTaskId(task.id);
+    try {
+      const patch: Record<string, any> = { status: newStatus };
+      patch.completed_at = newStatus === "completed" ? new Date().toISOString() : null;
+      const updated = await mobileApi.post<Task>("/tasks/update", {
+        workspace_uuid: workspaceId,
+        task_id: task.id,
+        patch,
+      });
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+      if (submissionTaskId === task.id) {
+        setSubmissionTaskSnapshot(updated);
+      }
+      setTasksError(null);
+      return updated;
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        handleAuthExpired();
+        return null;
+      }
+      const message =
+        error instanceof Error ? error.message : "Не удалось обновить статус задачи";
+      setTasksError(message);
+      return null;
+    } finally {
+      setStatusUpdatingTaskId(null);
+    }
+  };
+
+  const handleAcceptTask = async (task: Task) => {
+    await updateTaskStatus(task, "in_progress");
   };
 
   const loadCommits = async (taskId: string, repo: string, branch: string) => {
@@ -1332,6 +1386,17 @@ const MobileApp = () => {
     }
   };
 
+  if (showAppLoader) {
+    return (
+      <div className="min-h-screen bg-background text-foreground">
+        <div className="mx-auto flex min-h-screen max-w-sm flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          <p className="text-sm text-muted-foreground">{loadingMessage}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div className="min-h-screen bg-background text-foreground">
@@ -1515,22 +1580,32 @@ const MobileApp = () => {
                   />
                 </div>
 
-                <div className="mt-4 flex items-center justify-end">
-                  <button
-                    onClick={() =>
-                      isActiveSubmission ? closeSubmission() : openSubmission(task)
-                    }
-                    disabled={isCompleted || isSubmissionRunning}
-                    className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-                  >
-                    {isCompleted
-                      ? "Сдано"
-                      : isSubmissionRunning
-                      ? "Проверяем..."
-                      : isActiveSubmission
-                      ? "Скрыть"
-                      : "Сдать"}
-                  </button>
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  {task.status === "pending" ? (
+                    <button
+                      onClick={() => handleAcceptTask(task)}
+                      disabled={isSubmissionRunning || statusUpdatingTaskId === task.id}
+                      className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                    >
+                      {statusUpdatingTaskId === task.id ? "Принимаем..." : "Принять"}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() =>
+                        isActiveSubmission ? closeSubmission() : openSubmission(task)
+                      }
+                      disabled={isCompleted || isSubmissionRunning}
+                      className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                    >
+                      {isCompleted
+                        ? "Сдано"
+                        : isSubmissionRunning
+                        ? "Проверяем..."
+                        : isActiveSubmission
+                        ? "Скрыть"
+                        : "Сдать"}
+                    </button>
+                  )}
                 </div>
               </div>
             );
