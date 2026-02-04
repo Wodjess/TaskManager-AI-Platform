@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { AlertTriangle, CalendarDays, CheckCircle2, Clock, Play } from "lucide-react";
 import {
   AccessTokenPayload,
   clearAuthTokens,
@@ -28,26 +29,72 @@ interface Task {
 
 const CURRENT_WORKSPACE_KEY = "current_workspace_id";
 
-const statusLabels: Record<TaskStatus, string> = {
-  pending: "Ожидает",
-  in_progress: "В работе",
-  completed: "Выполнено",
+const getStatusIcon = (status: TaskStatus) => {
+  switch (status) {
+    case "completed":
+      return <CheckCircle2 className="h-3.5 w-3.5" />;
+    case "in_progress":
+      return <Play className="h-3.5 w-3.5" />;
+    default:
+      return <Clock className="h-3.5 w-3.5" />;
+  }
 };
 
-const statusStyles: Record<TaskStatus, string> = {
-  pending: "bg-amber-500/15 text-amber-200 border-amber-500/20",
-  in_progress: "bg-sky-500/15 text-sky-200 border-sky-500/20",
-  completed: "bg-emerald-500/15 text-emerald-200 border-emerald-500/20",
+const getStatusColor = (status: TaskStatus) => {
+  switch (status) {
+    case "completed":
+      return "bg-emerald-500/10 text-emerald-400 border-emerald-600/30 dark:text-emerald-300 dark:border-emerald-600/40";
+    case "in_progress":
+      return "bg-blue-500/10 text-blue-400 border-blue-600/30 dark:text-blue-300 dark:border-blue-600/40";
+    default:
+      return "bg-slate-500/10 text-slate-400 border-slate-600/30 dark:text-slate-300 dark:border-slate-600/40";
+  }
 };
 
-const formatDate = (value?: string | null) => {
-  if (!value) return "Без дедлайна";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Без дедлайна";
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "short",
-  }).format(date);
+const getStatusText = (status: TaskStatus) => {
+  switch (status) {
+    case "completed":
+      return "Выполнено";
+    case "in_progress":
+      return "В работе";
+    default:
+      return "Ожидает";
+  }
+};
+
+const getPriorityColor = (priority: number) => {
+  if (priority >= 8) return "text-purple-400 dark:text-purple-300";
+  if (priority >= 6) return "text-blue-400 dark:text-blue-300";
+  if (priority >= 4) return "text-cyan-400 dark:text-cyan-300";
+  return "text-muted-foreground";
+};
+
+const getPriorityText = (priority: number) => {
+  if (priority >= 8) return "Высокий";
+  if (priority >= 6) return "Средний";
+  if (priority >= 4) return "Низкий";
+  return "Очень низкий";
+};
+
+const isOverdue = (deadline?: string | null) => {
+  if (!deadline) return false;
+  return new Date(deadline) < new Date();
+};
+
+const getDeadlineColor = (deadline: string | null | undefined, status: TaskStatus) => {
+  if (status === "completed") return "text-muted-foreground";
+  if (!deadline) return "text-muted-foreground";
+  if (isOverdue(deadline)) return "text-purple-400 dark:text-purple-300";
+
+  const deadlineDate = new Date(deadline);
+  const now = new Date();
+  const diffDays = Math.ceil(
+    (deadlineDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+  );
+
+  if (diffDays <= 1) return "text-blue-400 dark:text-blue-300";
+  if (diffDays <= 3) return "text-cyan-400 dark:text-cyan-300";
+  return "text-muted-foreground";
 };
 
 const isAdminPayload = (payload: AccessTokenPayload | null) => {
@@ -69,7 +116,7 @@ const MarkdownContent = ({ content }: { content: string }) => {
       remarkPlugins={[remarkGfm]}
       components={{
         h1: ({ children }) => (
-          <h1 className="text-base font-semibold text-foreground mb-2">
+          <h1 className="text-sm font-semibold text-foreground mb-2">
             {children}
           </h1>
         ),
@@ -84,28 +131,28 @@ const MarkdownContent = ({ content }: { content: string }) => {
           </h3>
         ),
         p: ({ children }) => (
-          <p className="text-sm leading-6 text-foreground/90 mb-2 last:mb-0">
+          <p className="text-sm leading-6 text-foreground mb-2 last:mb-0">
             {children}
           </p>
         ),
         ul: ({ children }) => (
-          <ul className="list-disc ml-5 text-sm text-foreground/90 mb-2 last:mb-0">
+          <ul className="list-disc ml-5 text-sm text-foreground mb-2 last:mb-0">
             {children}
           </ul>
         ),
         ol: ({ children }) => (
-          <ol className="list-decimal ml-5 text-sm text-foreground/90 mb-2 last:mb-0">
+          <ol className="list-decimal ml-5 text-sm text-foreground mb-2 last:mb-0">
             {children}
           </ol>
         ),
         li: ({ children }) => <li className="mb-1">{children}</li>,
         code: ({ inline, children }) =>
           inline ? (
-            <code className="rounded bg-white/10 px-1 py-0.5 text-xs text-foreground/90">
+            <code className="rounded bg-muted/50 px-1 py-0.5 text-xs text-foreground">
               {children}
             </code>
           ) : (
-            <pre className="rounded-lg bg-black/40 p-3 text-xs text-foreground/90 overflow-x-auto">
+            <pre className="rounded-md bg-muted/40 p-3 text-xs text-foreground overflow-x-auto">
               <code>{children}</code>
             </pre>
           ),
@@ -114,13 +161,13 @@ const MarkdownContent = ({ content }: { content: string }) => {
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-sky-200 underline underline-offset-4"
+            className="text-primary underline underline-offset-4"
           >
             {children}
           </a>
         ),
         blockquote: ({ children }) => (
-          <blockquote className="border-l-2 border-white/20 pl-3 text-sm text-foreground/80 italic mb-2 last:mb-0">
+          <blockquote className="border-l-2 border-border pl-3 text-sm text-muted-foreground mb-2 last:mb-0">
             {children}
           </blockquote>
         ),
@@ -304,49 +351,43 @@ const MobileApp = () => {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top,_hsl(215_20%_16%),_hsl(220_15%_6%)_55%)] text-foreground">
-        <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10">
-          <div className="rounded-3xl border border-white/10 bg-card/80 p-6 shadow-2xl backdrop-blur">
-            <p className="text-xs uppercase tracking-[0.35em] text-muted-foreground">
-              SwiftTask
-            </p>
-            <h1 className="mt-3 text-2xl font-semibold">Вход для исполнителей</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Легкая мобильная версия для выполнения задач.
-            </p>
+      <div className="min-h-screen bg-background text-foreground">
+        <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
+          <div className="rounded-lg border border-border bg-card p-6 shadow-lg">
+            <div className="mb-6">
+              <p className="text-sm text-muted-foreground">SwiftTask</p>
+              <h1 className="mt-2 text-xl font-semibold">Вход</h1>
+              <p className="text-sm text-muted-foreground">Только для исполнителей</p>
+            </div>
             <form className="mt-6 space-y-4" onSubmit={handleLogin}>
               <div>
-                <label className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                  Email
-                </label>
+                <label className="text-xs text-muted-foreground">Email</label>
                 <input
                   name="email"
                   type="email"
                   required
-                  className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-foreground outline-none focus:border-sky-400/60"
+                  className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                   placeholder="name@company.com"
                 />
               </div>
               <div>
-                <label className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                  Пароль
-                </label>
+                <label className="text-xs text-muted-foreground">Пароль</label>
                 <input
                   name="password"
                   type="password"
                   required
-                  className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm text-foreground outline-none focus:border-sky-400/60"
+                  className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
                   placeholder="Введите пароль"
                 />
               </div>
               {authError && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground">
                   {authError}
                 </div>
               )}
               <button
                 type="submit"
-                className="w-full rounded-xl bg-sky-400/90 px-4 py-3 text-sm font-semibold text-slate-900 transition hover:bg-sky-300 disabled:opacity-60"
+                className="w-full rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60"
                 disabled={authLoading}
               >
                 {authLoading ? "Входим..." : "Войти"}
@@ -360,18 +401,16 @@ const MobileApp = () => {
 
   if (isAdmin) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top,_hsl(215_20%_16%),_hsl(220_15%_6%)_55%)] text-foreground">
-        <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10">
-          <div className="rounded-3xl border border-white/10 bg-card/80 p-6 text-center shadow-2xl backdrop-blur">
-            <p className="text-xs uppercase tracking-[0.35em] text-muted-foreground">
-              SwiftTask
-            </p>
-            <h1 className="mt-4 text-xl font-semibold">
+      <div className="min-h-screen bg-background text-foreground">
+        <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
+          <div className="rounded-lg border border-border bg-card p-6 text-center shadow-lg">
+            <p className="text-sm text-muted-foreground">SwiftTask</p>
+            <h1 className="mt-4 text-base font-semibold">
               Администраторы должны заходить только через компьютер
             </h1>
             <button
               onClick={handleSignOut}
-              className="mt-6 w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-foreground transition hover:bg-white/10"
+              className="mt-6 w-full rounded-md border border-border bg-background px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-muted/60"
             >
               Выйти
             </button>
@@ -382,21 +421,16 @@ const MobileApp = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_hsl(215_20%_16%),_hsl(220_15%_6%)_55%)] text-foreground">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col px-5 pb-10 pt-8">
-        <header className="mb-6 flex items-center justify-between">
+    <div className="min-h-screen bg-background text-foreground">
+      <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 pb-8 pt-6">
+        <header className="mb-4 flex items-center justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.35em] text-muted-foreground">
-              SwiftTask
-            </p>
-            <h1 className="mt-2 text-2xl font-semibold">Мои задачи</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Легкая мобильная версия
-            </p>
+            <p className="text-sm text-muted-foreground">SwiftTask</p>
+            <h1 className="mt-1 text-2xl font-semibold">Мои задачи</h1>
           </div>
           <button
             onClick={handleSignOut}
-            className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-foreground/90 transition hover:bg-white/10"
+            className="rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted/60"
           >
             Выйти
           </button>
@@ -406,7 +440,7 @@ const MobileApp = () => {
           <span>Всего задач: {tasks.length}</span>
           <button
             onClick={loadTasks}
-            className="rounded-full border border-white/10 px-3 py-1 text-xs font-semibold text-foreground/90 transition hover:bg-white/10 disabled:opacity-50"
+            className="rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground transition hover:bg-muted/60 disabled:opacity-50"
             disabled={tasksLoading}
           >
             {tasksLoading ? "Обновляем..." : "Обновить"}
@@ -414,19 +448,19 @@ const MobileApp = () => {
         </div>
 
         {tasksError && (
-          <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+          <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground">
             {tasksError}
           </div>
         )}
 
         {tasksLoading && tasks.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-card/70 p-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-md border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             Загрузка задач...
           </div>
         ) : null}
 
         {!tasksLoading && tasks.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-card/70 p-6 text-center text-sm text-muted-foreground">
+          <div className="rounded-md border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             Активных задач пока нет.
           </div>
         ) : null}
@@ -437,37 +471,71 @@ const MobileApp = () => {
             return (
               <div
                 key={task.id}
-                className="rounded-2xl border border-white/10 bg-card/80 p-4 shadow-lg backdrop-blur animate-fade-in"
+                className="rounded-lg border border-border bg-card p-4 shadow-sm animate-fade-in"
                 style={{ animationDelay: `${index * 40}ms` }}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
-                      Приоритет {task.priority}
-                    </p>
-                    <h2 className="mt-2 text-lg font-semibold">{task.title}</h2>
+                    <h2 className="text-base font-semibold">{task.title}</h2>
                   </div>
-                  <span
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${statusStyles[task.status]}`}
-                  >
-                    {statusLabels[task.status]}
-                  </span>
                 </div>
 
-                <div className="mt-3 rounded-xl border border-white/5 bg-black/20 p-3">
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="rounded-md border border-border/60 bg-muted/30 p-2">
+                    <p className="text-xs text-muted-foreground">Статус</p>
+                    <span
+                      className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold ${getStatusColor(task.status)}`}
+                    >
+                      {getStatusIcon(task.status)}
+                      {getStatusText(task.status)}
+                    </span>
+                  </div>
+                  <div className="rounded-md border border-border/60 bg-muted/30 p-2">
+                    <p className="text-xs text-muted-foreground">Приоритет</p>
+                    <span
+                      className={`mt-1 inline-flex items-center gap-1 text-[11px] font-semibold ${getPriorityColor(task.priority)}`}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      {task.priority} ({getPriorityText(task.priority)})
+                    </span>
+                  </div>
+                </div>
+
+                {task.deadline && (
+                  <div
+                    className={`mt-3 flex items-center gap-1 text-xs ${getDeadlineColor(
+                      task.deadline,
+                      task.status
+                    )}`}
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    <span>
+                      До:{" "}
+                      {new Date(task.deadline).toLocaleString("ru-RU", {
+                        year: "numeric",
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                      {isOverdue(task.deadline) && task.status !== "completed"
+                        ? " (просрочено)"
+                        : ""}
+                    </span>
+                  </div>
+                )}
+
+                <div className="mt-3 rounded-md border border-border/60 bg-muted/30 p-3">
                   <MarkdownContent
                     content={task.description?.trim() || "Описание отсутствует."}
                   />
                 </div>
 
-                <div className="mt-4 flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">
-                    Дедлайн: {formatDate(task.deadline)}
-                  </span>
+                <div className="mt-4 flex items-center justify-end">
                   <button
                     onClick={() => handleSubmitTask(task.id)}
                     disabled={isCompleted || submitLoading === task.id}
-                    className="rounded-full bg-emerald-400/90 px-4 py-2 text-xs font-semibold text-emerald-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:bg-white/10 disabled:text-muted-foreground"
+                    className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                   >
                     {isCompleted ? "Сдано" : submitLoading === task.id ? "Сдаём..." : "Сдать"}
                   </button>
