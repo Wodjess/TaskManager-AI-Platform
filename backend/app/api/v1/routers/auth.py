@@ -72,7 +72,9 @@ def _verify_telegram_webapp_data(init_data: str, bot_token: str) -> dict[str, st
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing hash")
 
     data_check_string = _build_telegram_data_check_string(values)
-    secret_key = hashlib.sha256(bot_token.encode("utf-8")).digest()
+    secret_key = hmac.new(
+        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
+    ).digest()
     computed_hash = hmac.new(
         secret_key, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
