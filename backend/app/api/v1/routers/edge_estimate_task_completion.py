@@ -727,7 +727,11 @@ async def estimate_task_from_commits(
     logger.info(f"[ESTIMATION] Found {len(commits) if commits else 0} commits")
     if commits:
         for c in commits[:10]:  # Log first 10 commits
-            logger.info(f"[ESTIMATION]   - Commit: {c.get('short_id', c.get('sha', 'unknown')[:7])} | {c.get('author_name', 'unknown')} | {c.get('title', c.get('message', 'no message'))[:50]}")
+            sha_short = c.sha[:7] if c.sha else "unknown"
+            message_preview = (c.message or "no message").replace("\n", " ")[:50]
+            logger.info(
+                f"[ESTIMATION]   - Commit: {sha_short} | {c.repo} ({c.branch}) | {c.timestamp} | {message_preview}"
+            )
         if len(commits) > 10:
             logger.info(f"[ESTIMATION]   ... and {len(commits) - 10} more commits")
     
