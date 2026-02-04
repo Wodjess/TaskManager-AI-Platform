@@ -89,6 +89,44 @@ const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, "");
 const MAX_UPLOAD_FILES = 10;
 const MAX_UPLOAD_FILE_SIZE = 50 * 1024 * 1024;
 
+const getTelegramInitData = () => {
+  const telegram = (window as any).Telegram;
+  if (telegram?.WebApp?.ready) {
+    try {
+      telegram.WebApp.ready();
+    } catch {
+      // ignore
+    }
+  }
+
+  const initData =
+    typeof telegram?.WebApp?.initData === "string" ? telegram.WebApp.initData : "";
+  if (initData) {
+    return initData;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  let urlInitData = params.get("tgWebAppData");
+  if (!urlInitData && window.location.hash) {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    urlInitData = hashParams.get("tgWebAppData") || "";
+  }
+  if (!urlInitData) {
+    return "";
+  }
+
+  const url = new URL(window.location.href);
+  url.searchParams.delete("tgWebAppData");
+  if (url.hash) {
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+    hashParams.delete("tgWebAppData");
+    const nextHash = hashParams.toString();
+    url.hash = nextHash ? `#${nextHash}` : "";
+  }
+  window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
+  return urlInitData;
+};
+
 const getStatusIcon = (status: TaskStatus) => {
   switch (status) {
     case "completed":
@@ -282,6 +320,7 @@ const MobileApp = () => {
   const [tasksError, setTasksError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [telegramAuthAttempted, setTelegramAuthAttempted] = useState(false);
   const [profileUsername, setProfileUsername] = useState<string | null>(null);
 
   const [submissionTaskId, setSubmissionTaskId] = useState<string | null>(null);
@@ -387,6 +426,36 @@ const MobileApp = () => {
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
+
+  useEffect(() => {
+    if (user || telegramAuthAttempted) return;
+    const initData = getTelegramInitData();
+    if (!initData) return;
+
+    setTelegramAuthAttempted(true);
+    setAuthLoading(true);
+    setAuthError(null);
+
+    (async () => {
+      try {
+        const response = await mobileApi.post<TokenPair>("/auth/telegram-webapp", {
+          init_data: initData,
+        });
+        setAuthTokens(response.access_token, response.refresh_token);
+        setUser(parseAccessToken());
+      } catch (error) {
+        const message =
+          error instanceof SessionExpiredError
+            ? "Не удалось автоматически авторизоваться через Telegram. Войдите вручную."
+            : error instanceof Error
+              ? error.message
+              : "Не удалось автоматически авторизоваться через Telegram";
+        setAuthError(message);
+      } finally {
+        setAuthLoading(false);
+      }
+    })();
+  }, [user, telegramAuthAttempted]);
 
   useEffect(() => {
     if (!user) return;
@@ -1271,6 +1340,11 @@ const MobileApp = () => {
             <div className="mb-6">
               <h1 className="mt-2 text-xl font-semibold">Вход</h1>
               <p className="text-sm text-muted-foreground">Только для исполнителей</p>
+              {authLoading && telegramAuthAttempted && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Пробуем авторизоваться через Telegram…
+                </p>
+              )}
             </div>
             <form className="mt-6 space-y-4" onSubmit={handleLogin}>
               <div>

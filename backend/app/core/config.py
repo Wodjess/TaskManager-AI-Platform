@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     # Debug
     sql_echo: bool = False
 
+    # Telegram
+    telegram_bot_token: str = ""
+
     # CORS
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
 

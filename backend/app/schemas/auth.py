@@ -12,6 +12,10 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class TelegramWebAppLoginRequest(BaseModel):
+    init_data: str
+
+
 class RefreshRequest(BaseModel):
     refresh_token: str
 

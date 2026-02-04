@@ -1,9 +1,16 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
+import os
+import time
+from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.deps import get_db, get_current_user, require_super_admin
 from app.core.security import (
     create_access_token,
@@ -16,6 +23,7 @@ from app.db.models.app_role import AppRole, parse_app_role, role_to_api
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.invitation import Invitation
 from app.db.models.profile import Profile
+from app.db.models.telegram_user import TelegramUser
 from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
@@ -25,6 +33,7 @@ from app.schemas.auth import (
     InvitationCheckResponse,
     InvitationEligibilityResponse,
     LoginRequest,
+    TelegramWebAppLoginRequest,
     RefreshRequest,
     RegisterRequest,
     TokenPair,
@@ -34,6 +43,7 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 ADMIN_ROLES = {AppRole.ADMIN}
+TELEGRAM_WEBAPP_MAX_AGE_SECONDS = 24 * 60 * 60
 
 
 async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
@@ -42,6 +52,46 @@ async def _get_user_workspace_id(db: AsyncSession, user_id: str) -> str | None:
     )
     membership = result.scalars().first()
     return str(membership.workspace_id) if membership else None
+
+
+def _parse_telegram_init_data(init_data: str) -> dict[str, str]:
+    pairs = parse_qsl(init_data, keep_blank_values=True)
+    return {key: value for key, value in pairs}
+
+
+def _build_telegram_data_check_string(values: dict[str, str]) -> str:
+    pairs = [(key, value) for key, value in values.items() if key != "hash"]
+    pairs.sort(key=lambda item: item[0])
+    return "\n".join(f"{key}={value}" for key, value in pairs)
+
+
+def _verify_telegram_webapp_data(init_data: str, bot_token: str) -> dict[str, str]:
+    values = _parse_telegram_init_data(init_data)
+    received_hash = values.get("hash")
+    if not received_hash:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing hash")
+
+    data_check_string = _build_telegram_data_check_string(values)
+    secret_key = hashlib.sha256(bot_token.encode("utf-8")).digest()
+    computed_hash = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(computed_hash, received_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Telegram data")
+
+    auth_date = values.get("auth_date")
+    if auth_date:
+        try:
+            auth_ts = int(auth_date)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid auth_date"
+            ) from exc
+        if time.time() - auth_ts > TELEGRAM_WEBAPP_MAX_AGE_SECONDS:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Auth data expired")
+
+    return values
 
 
 @router.post("/login", response_model=TokenPair)
@@ -60,6 +110,73 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
         str(user.id),
         role_to_api(role) or role_to_api(AppRole.USER),
         workspace_id,
+        is_super_admin=user.is_super_admin,
+    )
+    refresh_token = create_refresh_token(str(user.id))
+    return TokenPair(access_token=access_token, refresh_token=refresh_token)
+
+
+@router.post("/telegram-webapp", response_model=TokenPair)
+async def telegram_webapp_login(
+    payload: TelegramWebAppLoginRequest, db: AsyncSession = Depends(get_db)
+) -> TokenPair:
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip() or settings.telegram_bot_token.strip()
+    if not bot_token:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Telegram bot token not configured",
+        )
+
+    init_data = payload.init_data.strip()
+    if not init_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Missing init_data"
+        )
+
+    values = _verify_telegram_webapp_data(init_data, bot_token)
+    telegram_id: int | None = None
+    user_raw = values.get("user")
+    if user_raw:
+        try:
+            user_data = json.loads(user_raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Telegram user data"
+            ) from exc
+        try:
+            telegram_id = int(user_data.get("id"))
+        except (TypeError, ValueError):
+            telegram_id = None
+    else:
+        try:
+            telegram_id = int(values.get("id"))
+        except (TypeError, ValueError):
+            telegram_id = None
+
+    if telegram_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Missing Telegram user id"
+        )
+
+    result = await db.execute(
+        select(TelegramUser).where(TelegramUser.telegram_id == telegram_id)
+    )
+    tg_user = result.scalars().first()
+    if not tg_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Telegram account not linked. Login in the bot first.",
+        )
+
+    user = await db.get(AuthCredentials, tg_user.user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive")
+
+    role = await UserRole.fetch_primary_role(db, user.id)
+    access_token = create_access_token(
+        str(user.id),
+        role_to_api(role) or role_to_api(AppRole.USER),
+        str(tg_user.workspace_id),
         is_super_admin=user.is_super_admin,
     )
     refresh_token = create_refresh_token(str(user.id))
