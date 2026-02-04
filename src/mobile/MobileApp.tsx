@@ -103,11 +103,11 @@ const getStatusIcon = (status: TaskStatus) => {
 const getStatusColor = (status: TaskStatus) => {
   switch (status) {
     case "completed":
-      return "bg-emerald-500/10 text-emerald-400 border-emerald-600/30 dark:text-emerald-300 dark:border-emerald-600/40";
+      return "text-emerald-400 dark:text-emerald-300";
     case "in_progress":
-      return "bg-blue-500/10 text-blue-400 border-blue-600/30 dark:text-blue-300 dark:border-blue-600/40";
+      return "text-blue-400 dark:text-blue-300";
     default:
-      return "bg-slate-500/10 text-slate-400 border-slate-600/30 dark:text-slate-300 dark:border-slate-600/40";
+      return "text-slate-400 dark:text-slate-300";
   }
 };
 
@@ -329,6 +329,10 @@ const MobileApp = () => {
     if (!submissionTaskId) return null;
     return tasks.find((task) => task.id === submissionTaskId) ?? submissionTaskSnapshot;
   }, [submissionTaskId, submissionTaskSnapshot, tasks]);
+  const visibleTasks = useMemo(
+    () => tasks.filter((task) => task.status !== "completed"),
+    [tasks]
+  );
 
   const handleAuthExpired = useCallback(() => {
     clearAuthTokens();
@@ -1265,7 +1269,6 @@ const MobileApp = () => {
         <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
           <div className="rounded-lg border border-border bg-card p-6 shadow-lg">
             <div className="mb-6">
-              <p className="text-sm text-muted-foreground">SwiftTask</p>
               <h1 className="mt-2 text-xl font-semibold">Вход</h1>
               <p className="text-sm text-muted-foreground">Только для исполнителей</p>
             </div>
@@ -1314,7 +1317,6 @@ const MobileApp = () => {
       <div className="min-h-screen bg-background text-foreground">
         <div className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4 py-8">
           <div className="rounded-lg border border-border bg-card p-6 text-center shadow-lg">
-            <p className="text-sm text-muted-foreground">SwiftTask</p>
             <h1 className="mt-4 text-base font-semibold">
               Администраторы должны заходить только через компьютер
             </h1>
@@ -1335,7 +1337,6 @@ const MobileApp = () => {
       <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 pb-8 pt-6">
         <header className="mb-4 flex items-center justify-between">
           <div>
-            <p className="text-sm text-muted-foreground">SwiftTask</p>
             <h1 className="mt-1 text-2xl font-semibold">Мои задачи</h1>
           </div>
           <button
@@ -1346,16 +1347,7 @@ const MobileApp = () => {
           </button>
         </header>
 
-        <div className="mb-4 flex items-center justify-between text-xs text-muted-foreground">
-          <span>Всего задач: {tasks.length}</span>
-          <button
-            onClick={loadTasks}
-            className="rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground transition hover:bg-muted/60 disabled:opacity-50"
-            disabled={tasksLoading}
-          >
-            {tasksLoading ? "Обновляем..." : "Обновить"}
-          </button>
-        </div>
+        <div className="mb-2" />
 
         {tasksError && (
           <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive-foreground">
@@ -1363,20 +1355,20 @@ const MobileApp = () => {
           </div>
         )}
 
-        {tasksLoading && tasks.length === 0 ? (
+        {tasksLoading && visibleTasks.length === 0 ? (
           <div className="rounded-md border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             Загрузка задач...
           </div>
         ) : null}
 
-        {!tasksLoading && tasks.length === 0 ? (
+        {!tasksLoading && visibleTasks.length === 0 ? (
           <div className="rounded-md border border-border bg-card p-6 text-center text-sm text-muted-foreground">
             Активных задач пока нет.
           </div>
         ) : null}
 
         <div className="space-y-4">
-          {tasks.map((task, index) => {
+          {visibleTasks.map((task, index) => {
             const isCompleted = task.status === "completed";
             const isActiveSubmission = submissionTaskId === task.id;
             const isManualRunning =
@@ -1403,9 +1395,7 @@ const MobileApp = () => {
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <div className="rounded-md border border-border/60 bg-muted/30 p-2">
                     <p className="text-xs text-muted-foreground">Статус</p>
-                    <span
-                      className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold ${getStatusColor(task.status)}`}
-                    >
+                    <span className={`mt-1 inline-flex items-center gap-1 text-[11px] font-semibold ${getStatusColor(task.status)}`}>
                       {getStatusIcon(task.status)}
                       {getStatusText(task.status)}
                     </span>
@@ -1479,7 +1469,7 @@ const MobileApp = () => {
               className="absolute inset-0 bg-black/50"
               onClick={closeSubmission}
             />
-            <div className="relative z-10 w-full max-w-md rounded-t-2xl bg-background p-4 pb-6 shadow-xl sm:rounded-2xl max-h-[90vh] overflow-y-auto">
+            <div className="relative z-10 w-full max-w-md rounded-t-2xl bg-background p-4 pb-6 shadow-xl sm:rounded-2xl max-h-[90vh] overflow-y-auto animate-fade-in">
               <div className="flex items-center justify-between">
                 {submissionMethod ? (
                   <button
@@ -1508,7 +1498,7 @@ const MobileApp = () => {
               </div>
 
               {submissionMethod === null && (
-                <div className="mt-4 space-y-3">
+                <div className="mt-4 space-y-3 animate-fade-in">
                   <button
                     type="button"
                     onClick={() => handleSelectAI(activeTask)}
@@ -1566,7 +1556,7 @@ const MobileApp = () => {
               )}
 
               {submissionMethod === "manual" && (
-                <div className="mt-4 space-y-4">
+                <div className="mt-4 space-y-4 animate-fade-in">
                   {(verificationStep === "form" || verificationStep === "idle") && (
                     <div className="space-y-3">
                       <p className="text-xs text-muted-foreground">
@@ -1749,7 +1739,7 @@ const MobileApp = () => {
               )}
 
               {submissionMethod === "ai" && (
-                <div className="mt-4 space-y-4">
+                <div className="mt-4 space-y-4 animate-fade-in">
                   {aiFinding && (
                     <div className="space-y-3 text-sm text-muted-foreground">
                       <div className="flex flex-col items-center gap-2">
@@ -1864,7 +1854,7 @@ const MobileApp = () => {
               )}
 
               {submissionMethod === "upload" && (
-                <div className="mt-4 space-y-4">
+                <div className="mt-4 space-y-4 animate-fade-in">
                   {!isUploading && !uploadResult && (
                     <div className="space-y-3">
                       <p className="text-xs text-muted-foreground">
