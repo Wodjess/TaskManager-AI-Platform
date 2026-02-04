@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, CalendarDays, CheckCircle2, Clock, Play } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Play,
+  XCircle,
+} from "lucide-react";
 import {
   AccessTokenPayload,
   clearAuthTokens,
@@ -25,6 +33,21 @@ interface Task {
   priority: number;
   deadline?: string | null;
   created_at: string;
+  last_ai_verification_at?: string | null;
+}
+
+interface Commit {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+}
+
+interface VerificationResult {
+  passed: boolean;
+  confidence: number;
+  feedback: string;
+  issues: string[];
 }
 
 const CURRENT_WORKSPACE_KEY = "current_workspace_id";
@@ -95,6 +118,21 @@ const getDeadlineColor = (deadline: string | null | undefined, status: TaskStatu
   if (diffDays <= 1) return "text-blue-400 dark:text-blue-300";
   if (diffDays <= 3) return "text-cyan-400 dark:text-cyan-300";
   return "text-muted-foreground";
+};
+
+const checkCooldown = (
+  lastAiVerificationAt?: string | null
+): { blocked: boolean; remainingMinutes: number } => {
+  if (lastAiVerificationAt) {
+    const lastVerification = new Date(lastAiVerificationAt);
+    const now = new Date();
+    const diffMinutes = (now.getTime() - lastVerification.getTime()) / (1000 * 60);
+
+    if (diffMinutes < 30) {
+      return { blocked: true, remainingMinutes: Math.ceil(30 - diffMinutes) };
+    }
+  }
+  return { blocked: false, remainingMinutes: 0 };
 };
 
 const isAdminPayload = (payload: AccessTokenPayload | null) => {
@@ -188,9 +226,37 @@ const MobileApp = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksError, setTasksError] = useState<string | null>(null);
-  const [submitLoading, setSubmitLoading] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [profileUsername, setProfileUsername] = useState<string | null>(null);
+
+  const [verificationTaskId, setVerificationTaskId] = useState<string | null>(null);
+  const [verificationStep, setVerificationStep] = useState<
+    "idle" | "form" | "running" | "result"
+  >("idle");
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [verificationResult, setVerificationResult] =
+    useState<VerificationResult | null>(null);
+  const [verificationResultType, setVerificationResultType] = useState<
+    "cooldown" | "verification" | null
+  >(null);
+  const [verificationJobId, setVerificationJobId] = useState<string | null>(null);
+  const [repos, setRepos] = useState<string[]>([]);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [commits, setCommits] = useState<Commit[]>([]);
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const [selectedCommit, setSelectedCommit] = useState<string | null>(null);
+  const [loadingRepos, setLoadingRepos] = useState(false);
+  const [loadingBranches, setLoadingBranches] = useState(false);
+  const [loadingCommits, setLoadingCommits] = useState(false);
+  const verificationParamsRef = useRef<{
+    repo: string;
+    branch: string;
+    commitSha: string;
+  } | null>(null);
+  const verificationTaskIdRef = useRef<string | null>(null);
+  const pollRef = useRef<number | null>(null);
 
   const isAdmin = useMemo(() => isAdminPayload(user), [user]);
 
@@ -210,6 +276,29 @@ const MobileApp = () => {
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    let active = true;
+    (async () => {
+      try {
+        const profile = await mobileApi.get<{ username?: string }>("/profiles/me");
+        if (!active) return;
+        setProfileUsername(profile?.username ?? null);
+      } catch (error) {
+        if (error instanceof SessionExpiredError) {
+          handleAuthExpired();
+          return;
+        }
+        setProfileUsername(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user?.sub, handleAuthExpired]);
 
   useEffect(() => {
     if (!user || isAdmin) {
@@ -293,28 +382,365 @@ const MobileApp = () => {
     loadTasks();
   }, [user, isAdmin, workspaceId, loadTasks]);
 
-  const handleSubmitTask = async (taskId: string) => {
-    if (!workspaceId) return;
-    setSubmitLoading(taskId);
+  useEffect(() => {
+    return () => {
+      if (pollRef.current) {
+        window.clearTimeout(pollRef.current);
+      }
+    };
+  }, []);
+
+  const closeVerification = () => {
+    if (pollRef.current) {
+      window.clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+    verificationParamsRef.current = null;
+    verificationTaskIdRef.current = null;
+    setVerificationTaskId(null);
+    setVerificationStep("idle");
+    setVerificationError(null);
+    setVerificationResult(null);
+    setVerificationResultType(null);
+    setVerificationJobId(null);
+    setRepos([]);
+    setBranches([]);
+    setCommits([]);
+    setSelectedRepo("");
+    setSelectedBranch("");
+    setSelectedCommit(null);
+    setLoadingRepos(false);
+    setLoadingBranches(false);
+    setLoadingCommits(false);
+  };
+
+  const loadCommits = async (taskId: string, repo: string, branch: string) => {
+    if (!repo || !branch) return;
+    setLoadingCommits(true);
+    setCommits([]);
+    setSelectedCommit(null);
     try {
-      const updated = await mobileApi.post<Task>("/tasks/update", {
-        workspace_uuid: workspaceId,
-        task_id: taskId,
-        patch: {
-          status: "completed",
-          completed_at: new Date().toISOString(),
-        },
-      });
-      setTasks((prev) => prev.map((task) => (task.id === taskId ? updated : task)));
+      const payload: { repo: string; branch: string; author?: string } = {
+        repo,
+        branch,
+      };
+      if (profileUsername) {
+        payload.author = profileUsername;
+      }
+      const data = await mobileApi.post<{ commits?: Commit[]; error?: string }>(
+        "/edge/get-gitlab-commits",
+        payload
+      );
+      if (verificationTaskIdRef.current !== taskId) return;
+      if (data.error) throw new Error(data.error);
+      setCommits(data.commits || []);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         handleAuthExpired();
         return;
       }
-      setTasksError("Не удалось сдать задачу");
+      setVerificationError("Не удалось загрузить коммиты");
     } finally {
-      setSubmitLoading(null);
+      if (verificationTaskIdRef.current === taskId) {
+        setLoadingCommits(false);
+      }
     }
+  };
+
+  const loadBranches = async (taskId: string, repo: string) => {
+    if (!repo) return;
+    setLoadingBranches(true);
+    setBranches([]);
+    setSelectedBranch("");
+    setCommits([]);
+    setSelectedCommit(null);
+    try {
+      const data = await mobileApi.post<{ branches: { name: string }[]; error?: string }>(
+        "/edge/get-gitlab-branches",
+        { repo }
+      );
+      if (verificationTaskIdRef.current !== taskId) return;
+      if (data.error) throw new Error(data.error);
+      const branchNames = data.branches.map((branch) => branch.name);
+      setBranches(branchNames);
+      let nextBranch = "";
+      if (branchNames.includes("main")) nextBranch = "main";
+      else if (branchNames.includes("master")) nextBranch = "master";
+      else if (branchNames.length > 0) nextBranch = branchNames[0];
+      setSelectedBranch(nextBranch);
+      if (nextBranch) {
+        await loadCommits(taskId, repo, nextBranch);
+      }
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        handleAuthExpired();
+        return;
+      }
+      setVerificationError("Не удалось загрузить ветки");
+    } finally {
+      if (verificationTaskIdRef.current === taskId) {
+        setLoadingBranches(false);
+      }
+    }
+  };
+
+  const loadRepos = async (taskId: string) => {
+    setLoadingRepos(true);
+    setRepos([]);
+    setSelectedRepo("");
+    setBranches([]);
+    setSelectedBranch("");
+    setCommits([]);
+    setSelectedCommit(null);
+    try {
+      const data = await mobileApi.post<{ repos: { full_name: string }[]; error?: string }>(
+        "/edge/get-gitlab-repos",
+        {}
+      );
+      if (verificationTaskIdRef.current !== taskId) return;
+      if (data.error) throw new Error(data.error);
+      const repoNames = data.repos.map((repo) => repo.full_name);
+      setRepos(repoNames);
+      const firstRepo = repoNames[0] || "";
+      setSelectedRepo(firstRepo);
+      if (firstRepo) {
+        await loadBranches(taskId, firstRepo);
+      }
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        handleAuthExpired();
+        return;
+      }
+      setVerificationError("Не удалось загрузить репозитории");
+    } finally {
+      if (verificationTaskIdRef.current === taskId) {
+        setLoadingRepos(false);
+      }
+    }
+  };
+
+  const openVerification = async (task: Task) => {
+    if (verificationTaskId === task.id) {
+      closeVerification();
+      return;
+    }
+    if (pollRef.current) {
+      window.clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+    verificationParamsRef.current = null;
+    verificationTaskIdRef.current = task.id;
+    setVerificationTaskId(task.id);
+    setVerificationStep("form");
+    setVerificationError(null);
+    setVerificationResult(null);
+    setVerificationResultType(null);
+    setVerificationJobId(null);
+    setRepos([]);
+    setBranches([]);
+    setCommits([]);
+    setSelectedRepo("");
+    setSelectedBranch("");
+    setSelectedCommit(null);
+    setLoadingRepos(false);
+    setLoadingBranches(false);
+    setLoadingCommits(false);
+    await loadRepos(task.id);
+  };
+
+  const handleRepoChange = async (taskId: string, repo: string) => {
+    setSelectedRepo(repo);
+    setVerificationError(null);
+    if (repo) {
+      await loadBranches(taskId, repo);
+    }
+  };
+
+  const handleBranchChange = async (taskId: string, branch: string) => {
+    setSelectedBranch(branch);
+    setVerificationError(null);
+    if (selectedRepo && branch) {
+      await loadCommits(taskId, selectedRepo, branch);
+    }
+  };
+
+  const pollVerificationStatus = async (jobId: string, task: Task, attempt = 0) => {
+    if (verificationTaskIdRef.current !== task.id) return;
+    if (attempt > 180) {
+      setVerificationStep("result");
+      setVerificationResultType("verification");
+      setVerificationResult({
+        passed: false,
+        confidence: 0,
+        feedback: "Проверка заняла слишком много времени",
+        issues: [],
+      });
+      return;
+    }
+
+    try {
+      const data = await mobileApi.post<any>("/edge/check-verification", { jobId });
+      if (verificationTaskIdRef.current !== task.id) return;
+
+      if (data.status === "completed") {
+        const passed = Boolean(data.result?.passed);
+        const result: VerificationResult = {
+          passed,
+          confidence: data.result?.confidence || 0,
+          feedback: data.result?.feedback || "",
+          issues: data.result?.issues || [],
+        };
+        setVerificationStep("result");
+        setVerificationResultType("verification");
+        setVerificationResult(result);
+        setVerificationJobId(null);
+
+        if (workspaceId) {
+          try {
+            if (passed && verificationParamsRef.current) {
+              const params = verificationParamsRef.current;
+              const updated = await mobileApi.post<Task>("/tasks/update", {
+                workspace_uuid: workspaceId,
+                task_id: task.id,
+                patch: {
+                  github_repo: params.repo,
+                  commit_sha: params.commitSha,
+                  branch: params.branch,
+                  code_review_passed: true,
+                  status: "completed",
+                  completed_at: new Date().toISOString(),
+                  last_ai_verification_at: new Date().toISOString(),
+                  last_ai_verification_by: user?.sub,
+                },
+              });
+              setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
+            } else {
+              await mobileApi.post("/tasks/update", {
+                workspace_uuid: workspaceId,
+                task_id: task.id,
+                patch: {
+                  last_ai_verification_at: new Date().toISOString(),
+                  last_ai_verification_by: user?.sub,
+                },
+              });
+              setTasks((prev) =>
+                prev.map((t) =>
+                  t.id === task.id
+                    ? { ...t, last_ai_verification_at: new Date().toISOString() }
+                    : t
+                )
+              );
+            }
+          } catch (error) {
+            if (error instanceof SessionExpiredError) {
+              handleAuthExpired();
+              return;
+            }
+          }
+        }
+        return;
+      }
+
+      if (data.status === "failed") {
+        setVerificationStep("result");
+        setVerificationResultType("verification");
+        setVerificationResult({
+          passed: false,
+          confidence: 0,
+          feedback: data.errorMessage || "Проверка не удалась",
+          issues: [],
+        });
+        setVerificationJobId(null);
+        return;
+      }
+
+      pollRef.current = window.setTimeout(() => {
+        pollVerificationStatus(jobId, task, attempt + 1);
+      }, 1000);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        handleAuthExpired();
+        return;
+      }
+      setVerificationStep("result");
+      setVerificationResultType("verification");
+      setVerificationResult({
+        passed: false,
+        confidence: 0,
+        feedback: error instanceof Error ? error.message : "Ошибка при получении результата",
+        issues: [],
+      });
+      setVerificationJobId(null);
+    }
+  };
+
+  const startVerification = async (task: Task) => {
+    if (!selectedRepo || !selectedBranch || !selectedCommit) {
+      setVerificationError("Выберите репозиторий, ветку и коммит");
+      return;
+    }
+
+    const cooldown = checkCooldown(task.last_ai_verification_at);
+    if (cooldown.blocked) {
+      setVerificationStep("result");
+      setVerificationResultType("cooldown");
+      setVerificationResult({
+        passed: false,
+        confidence: 0,
+        feedback: `Вы можете делать 1 AI запрос раз в 30 минут. Осталось ${cooldown.remainingMinutes} мин.`,
+        issues: [],
+      });
+      return;
+    }
+
+    if (pollRef.current) {
+      window.clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+    setVerificationStep("running");
+    setVerificationError(null);
+    setVerificationResult(null);
+    setVerificationResultType(null);
+
+    verificationParamsRef.current = {
+      repo: selectedRepo,
+      branch: selectedBranch,
+      commitSha: selectedCommit,
+    };
+
+    try {
+      const data = await mobileApi.post<{ jobId?: string; error?: string; detail?: string }>(
+        "/edge/start-verification",
+        {
+          repo: selectedRepo,
+          commitSha: selectedCommit,
+          taskDescription: `${task.title}\n\n${task.description || "Нет описания"}`,
+          taskId: task.id,
+        }
+      );
+
+      if (data.error) throw new Error(data.error);
+      if (data.detail) throw new Error(data.detail);
+      if (!data.jobId) throw new Error("Не удалось запустить проверку");
+
+      setVerificationJobId(data.jobId);
+      pollVerificationStatus(data.jobId, task, 0);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        handleAuthExpired();
+        return;
+      }
+      const message = error instanceof Error ? error.message : "Не удалось запустить проверку";
+      setVerificationError(message);
+      setVerificationStep("form");
+    }
+  };
+
+  const restartVerification = () => {
+    setVerificationStep("form");
+    setVerificationResult(null);
+    setVerificationResultType(null);
+    setVerificationError(null);
   };
 
   const handleSignOut = () => {
@@ -468,6 +894,13 @@ const MobileApp = () => {
         <div className="space-y-4">
           {tasks.map((task, index) => {
             const isCompleted = task.status === "completed";
+            const isVerificationOpen = verificationTaskId === task.id;
+            const isVerificationRunning =
+              isVerificationOpen && verificationStep === "running";
+            const isVerificationForm =
+              isVerificationOpen && verificationStep === "form";
+            const isVerificationResult =
+              isVerificationOpen && verificationStep === "result";
             return (
               <div
                 key={task.id}
@@ -531,13 +964,204 @@ const MobileApp = () => {
                   />
                 </div>
 
+                {isVerificationOpen && (
+                  <div className="mt-3 rounded-md border border-border bg-background p-3 space-y-3">
+                    {isVerificationForm && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-muted-foreground">
+                          Чтобы сдать задачу, выберите репозиторий, ветку и коммит —
+                          AI проверит выполнение.
+                        </p>
+                        <div>
+                          <label className="text-xs text-muted-foreground">
+                            Репозиторий
+                          </label>
+                          <select
+                            value={selectedRepo}
+                            onChange={(event) =>
+                              handleRepoChange(task.id, event.target.value)
+                            }
+                            disabled={loadingRepos}
+                            className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
+                          >
+                            <option value="" disabled>
+                              {loadingRepos ? "Загрузка..." : "Выберите репозиторий"}
+                            </option>
+                            {repos.map((repo) => (
+                              <option key={repo} value={repo}>
+                                {repo}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-xs text-muted-foreground">Ветка</label>
+                          <select
+                            value={selectedBranch}
+                            onChange={(event) =>
+                              handleBranchChange(task.id, event.target.value)
+                            }
+                            disabled={loadingBranches || !selectedRepo}
+                            className="mt-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring"
+                          >
+                            <option value="" disabled>
+                              {loadingBranches ? "Загрузка..." : "Выберите ветку"}
+                            </option>
+                            {branches.map((branch) => (
+                              <option key={branch} value={branch}>
+                                {branch}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs text-muted-foreground">
+                              Коммит
+                            </label>
+                            {loadingCommits && (
+                              <span className="text-[11px] text-muted-foreground">
+                                Загрузка...
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-2 max-h-40 space-y-2 overflow-y-auto pr-1">
+                            {!loadingCommits && commits.length === 0 && (
+                              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                Коммиты не найдены
+                              </div>
+                            )}
+                            {commits.map((commit) => {
+                              const isSelected = selectedCommit === commit.sha;
+                              return (
+                                <button
+                                  key={commit.sha}
+                                  type="button"
+                                  onClick={() => setSelectedCommit(commit.sha)}
+                                  className={`w-full rounded-md border px-3 py-2 text-left text-xs transition ${
+                                    isSelected
+                                      ? "border-primary bg-primary/10"
+                                      : "border-border bg-background hover:bg-muted/30"
+                                  }`}
+                                >
+                                  <p className="font-semibold text-foreground">
+                                    {commit.message}
+                                  </p>
+                                  <p className="mt-1 text-[11px] text-muted-foreground">
+                                    {commit.sha.slice(0, 7)} • {commit.author} •{" "}
+                                    {new Date(commit.date).toLocaleDateString("ru-RU")}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {verificationError && (
+                          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive-foreground">
+                            {verificationError}
+                          </div>
+                        )}
+
+                        <button
+                          onClick={() => startVerification(task)}
+                          disabled={
+                            !selectedRepo ||
+                            !selectedBranch ||
+                            !selectedCommit ||
+                            loadingRepos ||
+                            loadingBranches ||
+                            loadingCommits
+                          }
+                          className="w-full rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                        >
+                          Начать проверку
+                        </button>
+                      </div>
+                    )}
+
+                    {isVerificationRunning && (
+                      <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                        <span>AI проверяет ваш коммит...</span>
+                      </div>
+                    )}
+
+                    {isVerificationResult && verificationResult && (
+                      <div className="space-y-3">
+                        <div className="flex items-center gap-2">
+                          {verificationResult.passed ? (
+                            <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+                          ) : (
+                            <XCircle className="h-5 w-5 text-red-400" />
+                          )}
+                          <span className="text-sm font-semibold">
+                            {verificationResult.passed
+                              ? "Проверка пройдена"
+                              : "Проверка не пройдена"}
+                          </span>
+                        </div>
+
+                        {verificationResult.confidence > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            Уверенность: {verificationResult.confidence}%
+                          </p>
+                        )}
+
+                        {verificationResult.feedback && (
+                          <div className="rounded-md border border-border bg-card p-2 text-xs text-foreground whitespace-pre-wrap">
+                            {verificationResult.feedback}
+                          </div>
+                        )}
+
+                        {verificationResult.issues.length > 0 && (
+                          <div className="rounded-md border border-border bg-muted/30 p-2 text-xs text-foreground">
+                            <p className="font-semibold mb-1">Замечания:</p>
+                            <ul className="space-y-1">
+                              {verificationResult.issues.map((issue, idx) => (
+                                <li key={`${issue}-${idx}`}>• {issue}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        <div className="flex gap-2">
+                          {!verificationResult.passed &&
+                            verificationResultType !== "cooldown" && (
+                              <button
+                                onClick={restartVerification}
+                                className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition hover:bg-muted/60"
+                              >
+                                Повторить
+                              </button>
+                            )}
+                          <button
+                            onClick={closeVerification}
+                            className="flex-1 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90"
+                          >
+                            Закрыть
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="mt-4 flex items-center justify-end">
                   <button
-                    onClick={() => handleSubmitTask(task.id)}
-                    disabled={isCompleted || submitLoading === task.id}
+                    onClick={() => openVerification(task)}
+                    disabled={isCompleted || isVerificationRunning}
                     className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
                   >
-                    {isCompleted ? "Сдано" : submitLoading === task.id ? "Сдаём..." : "Сдать"}
+                    {isCompleted
+                      ? "Сдано"
+                      : isVerificationRunning
+                      ? "Проверяем..."
+                      : isVerificationOpen
+                      ? "Скрыть"
+                      : "Сдать"}
                   </button>
                 </div>
               </div>
