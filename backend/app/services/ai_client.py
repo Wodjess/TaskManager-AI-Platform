@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -664,7 +665,31 @@ class AIClient:
     ) -> dict:
         timeout = httpx.Timeout(900.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(endpoint, json=payload, headers=headers)
+            response: httpx.Response | None = None
+            last_error: Exception | None = None
+            for attempt in range(1, 4):
+                try:
+                    response = await client.post(endpoint, json=payload, headers=headers)
+                except httpx.RequestError as exc:
+                    last_error = exc
+                    if attempt >= 3:
+                        break
+                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                    continue
+                if response.status_code in (502, 503, 504) and attempt < 3:
+                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                    continue
+                break
+            if response is None:
+                error_text = str(last_error).strip() if last_error else ""
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        f"LLM provider request failed: {type(last_error).__name__}: {error_text}"
+                        if error_text
+                        else f"LLM provider request failed: {type(last_error).__name__}"
+                    ),
+                )
         if response.status_code >= 400:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import io
 import json
@@ -43,6 +44,7 @@ ACTION_KEY = "file_finder"
 MAX_TOOL_ITERATIONS = 60
 MAX_TOOL_LOG_SIZE = 100
 CONFIDENCE_THRESHOLD = 75
+LLM_MAX_REQUEST_ATTEMPTS = 3
 
 # === TOOLS ===
 
@@ -1146,11 +1148,47 @@ async def _run_file_finder_job(
                     max_tokens=6096,
                     stream=False,
                 )
-                payload["temperature"] = 0
+                use_responses_api = client.is_responses_api_model(model_name)
+                # Keep outputs deterministic, but don't send unsupported params to Responses API (codex models)
+                if provider == "google":
+                    generation_config = payload.get("generationConfig")
+                    if isinstance(generation_config, dict):
+                        generation_config["temperature"] = 0
+                elif provider == "anthropic":
+                    payload["temperature"] = 0
+                elif not use_responses_api:
+                    payload["temperature"] = 0
 
                 timeout = httpx.Timeout(300.0)
                 async with httpx.AsyncClient(timeout=timeout) as http_client:
-                    http_response = await http_client.post(endpoint, json=payload, headers=headers)
+                    last_error: Exception | None = None
+                    for attempt in range(1, LLM_MAX_REQUEST_ATTEMPTS + 1):
+                        try:
+                            http_response = await http_client.post(
+                                endpoint, json=payload, headers=headers
+                            )
+                            if http_response.status_code in (502, 503, 504) and attempt < LLM_MAX_REQUEST_ATTEMPTS:
+                                print(
+                                    f"[FILE-FINDER] LLM temporary error {http_response.status_code} "
+                                    f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
+                                    flush=True,
+                                )
+                                await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                                continue
+                            break
+                        except httpx.RequestError as exc:
+                            last_error = exc
+                            if attempt >= LLM_MAX_REQUEST_ATTEMPTS:
+                                raise
+                            print(
+                                f"[FILE-FINDER] LLM request failed ({type(exc).__name__}) "
+                                f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
+                                flush=True,
+                            )
+                            await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                    else:
+                        # Should be unreachable, but keep for safety
+                        raise last_error or RuntimeError("LLM request failed")
 
                     if http_response.status_code == 429:
                         job.status = "failed"
@@ -1407,7 +1445,10 @@ async def _run_file_finder_job(
             traceback.print_exc()
             now = datetime.now(timezone.utc)
             job.status = "failed"
-            job.error_message = str(exc)
+            exc_text = str(exc).strip()
+            job.error_message = (
+                f"{type(exc).__name__}: {exc_text}" if exc_text else type(exc).__name__
+            )
             job.completed_at = now
             job.updated_at = now
             await db.commit()
