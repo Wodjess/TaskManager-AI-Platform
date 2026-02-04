@@ -751,7 +751,7 @@ async def estimate_task_from_commits(
         logger.info(f"[ESTIMATION] System prompt length: {len(system_prompt)} chars")
         logger.info(f"[ESTIMATION] User prompt length: {len(user_prompt)} chars")
         
-        parsed_response, raw_response = await client.chat_json(
+        parsed_response = await client.chat_json_payload(
             action_key=ACTION_KEY,
             workspace_id=uuid.UUID(str(task.workspace_id)),
             messages=[
@@ -891,7 +891,7 @@ async def estimate_task_completion_endpoint(
     # AI analysis
     client = AIClient(db)
     try:
-        parsed_response, _ = await client.chat_json(
+        parsed_response = await client.chat_json_payload(
             action_key=ACTION_KEY,
             workspace_id=uuid.UUID(workspace_id),
             messages=[

@@ -87,6 +87,42 @@ ACTION_JSON_SCHEMAS: dict[str, dict] = {
         "required": ["estimated_hours", "reasoning"],
         "additionalProperties": False,
     },
+    "task_completion_estimation": {
+        "type": "object",
+        "properties": {
+            "relevant_commits": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "irrelevant_commits": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "break_periods": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "start": {"type": "string"},
+                        "end": {"type": "string"},
+                        "duration_hours": {"type": "number"},
+                    },
+                    "required": ["start", "end", "duration_hours"],
+                    "additionalProperties": False,
+                },
+            },
+            "estimated_hours": {"type": "number"},
+            "reasoning": {"type": "string"},
+        },
+        "required": [
+            "relevant_commits",
+            "irrelevant_commits",
+            "break_periods",
+            "estimated_hours",
+            "reasoning",
+        ],
+        "additionalProperties": False,
+    },
 }
 
 # Default schema for unknown action types
