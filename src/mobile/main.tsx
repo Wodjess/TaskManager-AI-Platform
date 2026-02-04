@@ -9,5 +9,6 @@ if (root) {
 
 const loader = document.getElementById("app-loader");
 if (loader) {
-  loader.remove();
+  // Give React a chance to paint its own loading UI to avoid a white flash.
+  window.requestAnimationFrame(() => loader.remove());
 }

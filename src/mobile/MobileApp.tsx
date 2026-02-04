@@ -1389,9 +1389,14 @@ const MobileApp = () => {
   if (showAppLoader) {
     return (
       <div className="min-h-screen bg-background text-foreground">
-        <div className="mx-auto flex min-h-screen max-w-sm flex-col items-center justify-center gap-3 px-4 py-8 text-center">
-          <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          <p className="text-sm text-muted-foreground">{loadingMessage}</p>
+        <div className="mx-auto flex min-h-screen max-w-sm flex-col items-center justify-center px-4 py-8 text-center">
+          <div className="w-full rounded-lg border border-border bg-card p-6 shadow-lg">
+            <div className="mx-auto flex flex-col items-center gap-2">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <p className="text-sm font-semibold">SwiftTask</p>
+              <p className="text-xs text-muted-foreground">{loadingMessage}</p>
+            </div>
+          </div>
         </div>
       </div>
     );
