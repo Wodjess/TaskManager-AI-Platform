@@ -1149,7 +1149,7 @@ async def _run_file_finder_job(
                     provider=provider,
                     messages=messages,
                     tools=ALL_TOOLS,
-                    max_tokens=6096,
+                    max_tokens=12192,
                     stream=False,
                 )
                 use_responses_api = client.is_responses_api_model(model_name)
