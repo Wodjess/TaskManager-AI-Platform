@@ -205,18 +205,31 @@ const TaskSubmissionWizard = ({
   }, [open, activeJobData]);
 
   useEffect(() => {
-    const completionEntry = [...toolLog]
+    if (toolLog.length === 0) return;
+    const boundaryEntry = [...toolLog]
       .reverse()
       .find(
         (entry) =>
-          entry.tool === 'submit_files_for_verification' &&
-          entry.status === 'completed'
+          entry.status === 'completed' &&
+          (entry.tool === 'submit_files_for_verification' ||
+            entry.tool === 'request_phase1_retry')
       );
-    if (!completionEntry) return;
+    if (!boundaryEntry) return;
+
+    if (boundaryEntry.tool === 'request_phase1_retry') {
+      if (phase1Complete) {
+        setPhase1Complete(false);
+      }
+      if (phase1Criteria.length > 0) {
+        setPhase1Criteria([]);
+      }
+      return;
+    }
+
     if (!phase1Complete) {
       setPhase1Complete(true);
     }
-    const normalized = normalizeCriteria(completionEntry.args?.criteria);
+    const normalized = normalizeCriteria(boundaryEntry.args?.criteria);
     if (normalized.length === 0) return;
     setPhase1Criteria((prev) => {
       if (
@@ -232,7 +245,7 @@ const TaskSubmissionWizard = ({
       }
       return normalized;
     });
-  }, [toolLog, phase1Complete]);
+  }, [toolLog, phase1Complete, phase1Criteria.length]);
 
   // Load repos when dialog opens
   useEffect(() => {
