@@ -31,6 +31,10 @@ class EdgeCheckFileFinderRequest(BaseModel):
 
 class FileFinderResult(BaseModel):
     files_found: list[str] = Field(default_factory=list, alias="filesFound")
+    commits_checked: list[dict] = Field(default_factory=list, alias="commitsChecked")
+    criteria_results: list[dict] = Field(default_factory=list, alias="criteriaResults")
+    evidence: list[dict] = Field(default_factory=list, alias="evidence")
+    passed: bool = False
     reasoning: str
     confidence: int
 

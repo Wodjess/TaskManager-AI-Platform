@@ -358,7 +358,13 @@ const CommitSelector = ({
           setFileFinderResult(data.result);
           setIsFindingFiles(false);
 
-          if (data.result?.confidence >= 75 && data.result?.filesFound?.length > 0) {
+          const filesFound = data.result?.filesFound || [];
+          const commitsChecked = data.result?.commitsChecked || [];
+          const passed =
+            data.result?.passed ??
+            (data.result?.confidence >= 75 &&
+              (filesFound.length > 0 || commitsChecked.length > 0));
+          if (passed) {
             toast({
               title: "✅ Файлы найдены!",
               description: "AI агент нашёл код, соответствующий ТЗ. Задача завершена."

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import hashlib
 import io
 import json
 import os
@@ -92,6 +93,72 @@ GET_FILE_CONTENT_TOOL = {
                 "branch": {"type": "string", "default": "main"},
             },
             "required": ["repo", "file_path"],
+        },
+    },
+}
+
+GET_FILE_CONTENT_FULL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_file_content_full",
+        "description": "Получить полное содержимое файла и информацию об авторах (без обрезки)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "file_path": {"type": "string"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
+GET_COMMIT_FILES_FULL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_commit_files_full",
+        "description": "Получить полные изменения коммита (diff и/или полный контент файлов)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "commit_sha": {"type": "string", "description": "SHA коммита"},
+                "branch": {"type": "string", "default": "main"},
+            },
+            "required": ["repo", "commit_sha"],
+        },
+    },
+}
+
+REQUEST_PHASE1_RETRY_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "request_phase1_retry",
+        "description": "Запросить повторный запуск фазы 1, если не хватает файлов для уверенной проверки",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "reasoning": {
+                    "type": "string",
+                    "description": "Полное объяснение, почему не хватает файлов или проверок",
+                },
+                "missing_context": {
+                    "type": "string",
+                    "description": "Кратко: чего не хватает (например: не нашли X / нет проверки Y / нужно посмотреть Z)",
+                },
+                "files_checked": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Список файлов, которые уже проверены (пути, без содержимого)",
+                },
+                "commits_checked": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Список коммитов, которые уже проверены (repo|sha|branch)",
+                },
+            },
+            "required": ["reasoning", "missing_context"],
         },
     },
 }
@@ -254,14 +321,99 @@ VERIFY_COMPLETION_TOOL = {
     "type": "function",
     "function": {
         "name": "verify_completion",
-        "description": "ФИНАЛЬНЫЙ ШАГ: Вызови когда нашёл файлы, которые реализуют ТЗ. Передай пути файлов и объяснение.",
+        "description": "ФИНАЛЬНЫЙ ШАГ: Вызови когда проверил файлы на соответствие ТЗ. Передай результаты по критериям и доказательства.",
         "parameters": {
             "type": "object",
             "properties": {
                 "files_found": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Пути к найденным файлам",
+                    "description": "Пути к проверенным файлам",
+                },
+                "commits_checked": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                            "commit_sha": {"type": "string", "description": "SHA коммита"},
+                            "branch": {"type": "string", "default": "main"},
+                        },
+                        "required": ["repo", "commit_sha"],
+                    },
+                    "description": "Коммиты, по которым выполнялась проверка",
+                },
+                "criteria_results": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Идентификатор критерия"},
+                            "requirement": {
+                                "type": "string",
+                                "enum": ["must", "optional"],
+                                "description": "Тип критерия: must или optional",
+                            },
+                            "text": {"type": "string", "description": "Формулировка критерия"},
+                            "status": {
+                                "type": "string",
+                                "enum": ["pass", "fail", "partial", "unknown"],
+                                "description": "Статус выполнения критерия",
+                            },
+                        },
+                        "required": ["id", "requirement", "text", "status"],
+                    },
+                    "description": "Результаты проверки по каждому критерию ТЗ",
+                },
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion_id": {
+                                "type": "string",
+                                "description": "ID критерия, к которому относится доказательство",
+                            },
+                            "repo": {
+                                "type": "string",
+                                "description": "Полное имя репозитория (owner/repo)",
+                            },
+                            "commit_sha": {
+                                "type": "string",
+                                "description": "SHA коммита (если evidence относится к конкретному коммиту)",
+                            },
+                            "file_path": {
+                                "type": "string",
+                                "description": "Файл, где найдено соответствие",
+                            },
+                            "branch": {
+                                "type": "string",
+                                "description": "Ветка репозитория (по умолчанию main)",
+                            },
+                            "start_line": {
+                                "type": "integer",
+                                "description": "Начальная строка (1-based)",
+                            },
+                            "end_line": {
+                                "type": "integer",
+                                "description": "Конечная строка (1-based, включительно)",
+                            },
+                            "snippet": {
+                                "type": "string",
+                                "description": "Короткий фрагмент кода (если нет line range)",
+                            },
+                            "location": {
+                                "type": "string",
+                                "description": "Функция/класс/блок/примерный диапазон строк",
+                            },
+                            "summary": {
+                                "type": "string",
+                                "description": "Краткое описание/пересказ доказательства (без длинных цитат)",
+                            },
+                        },
+                        "required": ["criterion_id", "repo", "file_path", "summary"],
+                    },
+                    "description": "Доказательства соответствия критериям",
                 },
                 "reasoning": {
                     "type": "string",
@@ -274,15 +426,78 @@ VERIFY_COMPLETION_TOOL = {
                     "description": "Уверенность в соответствии (0-100). Должен быть > 75 для успеха.",
                 },
             },
-            "required": ["files_found", "reasoning", "confidence"],
+            "required": ["files_found", "criteria_results", "evidence", "reasoning", "confidence"],
         },
     },
 }
 
-ALL_TOOLS = [
+SUBMIT_FILES_FOR_VERIFICATION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "submit_files_for_verification",
+        "description": "Завершить фазу 1 и передать список файлов для проверки",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                            "file_path": {"type": "string", "description": "Путь к файлу в репозитории"},
+                            "branch": {"type": "string", "default": "main"},
+                        },
+                        "required": ["repo", "file_path"],
+                    },
+                    "description": "Список файлов для проверки во 2 фазе",
+                },
+                "commits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                            "commit_sha": {"type": "string", "description": "SHA коммита"},
+                            "branch": {"type": "string", "default": "main"},
+                        },
+                        "required": ["repo", "commit_sha"],
+                    },
+                    "description": "Список коммитов для проверки во 2 фазе",
+                },
+                "criteria": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "Идентификатор критерия (например C1)"},
+                            "requirement": {
+                                "type": "string",
+                                "enum": ["must", "optional"],
+                                "description": "Тип критерия: must или optional",
+                            },
+                            "text": {"type": "string", "description": "Формулировка критерия"},
+                        },
+                        "required": ["id", "requirement", "text"],
+                    },
+                    "description": "Чек-лист критериев из ТЗ",
+                },
+                "reasoning": {
+                    "type": "string",
+                    "description": "Краткое объяснение почему эти файлы нужно проверить",
+                },
+            },
+            "required": ["files", "reasoning"],
+        },
+    },
+}
+
+MAX_PHASE1_FILES = 8
+MAX_PHASE1_RETRIES = 1
+
+PHASE1_TOOLS = [
     LIST_REPOS_TOOL,
     SEARCH_CODE_TOOL,
-    GET_FILE_CONTENT_TOOL,
     LIST_REPO_FILES_TOOL,
     SEARCH_FILES_BY_NAME_TOOL,
     LIST_BRANCHES_TOOL,
@@ -290,55 +505,175 @@ ALL_TOOLS = [
     GET_FILE_BLAME_TOOL,
     GET_COMMIT_DETAILS_TOOL,
     GET_FILE_HISTORY_TOOL,
+    SUBMIT_FILES_FOR_VERIFICATION_TOOL,
+]
+
+PHASE2_TOOLS = [
+    GET_FILE_CONTENT_FULL_TOOL,
+    GET_COMMIT_FILES_FULL_TOOL,
+    GET_FILE_BLAME_TOOL,
+    GET_FILE_HISTORY_TOOL,
     OPEN_OFFICE_TOOL,
+    REQUEST_PHASE1_RETRY_TOOL,
     VERIFY_COMPLETION_TOOL,
 ]
 
 
-def _build_system_prompt(assignee_username: str) -> str:
-    return f"""Ты - AI агент для проверки задачи. Тебе нужно выяснить сделал ли исполнитель задачу в соответствии с ТЗ, для этого ты можешь искать файлы и проверять в них содержание на соответствие тз. 
+def _build_phase1_system_prompt(assignee_username: str) -> str:
+    return f"""Ты - AI агент фазы 1 (поиск файлов для проверки). Твоя задача - найти минимальный список файлов, которые нужно проверить на соответствие ТЗ. НЕ открывай содержимое файлов и НЕ оценивай выполнение задачи.
 
-ТВОЯ ЗАДАЧА:
+ТВОЯ ЗАДАЧА (ФАЗА 1):
 1. Изучи описание задачи
-2. Найди файлы/код, которые реализуют требования задачи
-3. Убедись что код принадлежит исполнителю (проверь через get_employee_commits или get_file_blame)
-4. Когда уверен, что исполнитель выполнил задачу в соответствии с ТЗ - вызови verify_completion, не забудь указать полный перечень файлов, которые ты искал.
+2. Найди файлы/код, которые потенциально реализуют требования задачи
+3. Убедись, что файлы имеют отношение к исполнителю (используй get_employee_commits, get_file_blame, get_file_history)
+4. Сформируй чек-лист критериев из ТЗ (id, must/optional, формулировка)
+5. При возможности выбери релевантные коммиты исполнителя (repo + commit_sha + branch)
+6. Заверши фазу 1 вызовом submit_files_for_verification и передай список файлов/коммитов и критерии
 
 ОГРАНИЧЕНИЯ:
 - Ищи только код, написанный исполнителем: {assignee_username}
 - Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
-- Используй get_employee_commits чтобы узнать какие файлы изменял исполнитель (возвращает список файлов в каждом коммите)
-- Используй get_file_blame или get_file_history чтобы проверить авторство конкретного файла
-- Confidence должен быть > 75% для успешного закрытия
+- Не открывай содержимое файлов (get_file_content/get_file_content_full запрещены в фазе 1)
+- Верни минимальный список (желательно <= {MAX_PHASE1_FILES})
 
 ПОСЛЕДОВАТЕЛЬНОСТЬ ДЕЙСТВИЙ:
 1. list_repos - получить список репозиториев
 2. get_employee_commits - узнать где работал исполнитель (покажет коммиты с файлами)
-3. search_code / list_repo_files - найти файлы по ключевым словам из ТЗ (можно фильтровать по языку)
-4. get_file_content - изучить содержимое потенциальных файлов
-5. open_office - открыть офисные документы (PDF, Word, Excel) если нужно прочитать техзадание или спецификацию
-6. get_commit_details - если нужны подробности конкретного коммита
-7. get_file_blame / get_file_history - подтвердить авторство файла
-8. verify_completion - завершить поиск когда найдены соответствующие файлы с кодом, которые соответствуют ТЗ
-
-ИНСТРУМЕНТЫ:
-- list_repos: Список доступных репозиториев
-- search_code: Поиск по коду (можно фильтровать по языку: python, typescript, javascript, go, java и др.)
-- get_file_content: Содержимое файла с авторами
-- list_repo_files: Структура репозитория (поддерживает рекурсивный обход с max_depth)
-- get_employee_commits: Коммиты сотрудника с изменёнными файлами (repo опционален)
-- get_commit_details: Детали коммита (автор, сообщение, все изменённые файлы, статистика)
-- get_file_history: История изменений файла
-- get_file_blame: Авторы файла (проверить владение)
-- open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
-- verify_completion: ФИНАЛЬНЫЙ ШАГ когда нашёл файлы
+3. search_code / list_repo_files / search_files_by_name - найти файлы по ключевым словам из ТЗ
+4. get_commit_details - если нужны подробности конкретного коммита
+5. get_file_blame / get_file_history - подтвердить авторство файла
+6. submit_files_for_verification - завершить фазу 1 и передать список файлов/коммитов и критерии
 
 ВАЖНО:
-- Если не можешь найти файлы или не уверен - вызови verify_completion с confidence < 75
+- Если не можешь найти файлы - вызови submit_files_for_verification с пустым списком
+- Всегда передавай критерии в submit_files_for_verification
+- Если подходящие коммиты найдены, передай их в commits
 - Не выдумывай файлы - используй только реально найденные
-- get_employee_commits теперь показывает изменённые файлы в каждом коммите - это ключевой инструмент!
-- open_office поддерживает: PDF (.pdf), Word (.docx), Excel (.xlsx, .xls)
 """
+
+
+def _build_phase2_system_prompt(assignee_username: str) -> str:
+    return f"""Ты - AI агент фазы 2 (проверка выполнения). Тебе передан список файлов для проверки. Твоя задача - проверить соответствие ТЗ, используя ПОЛНОЕ содержимое файлов, и завершить проверку.
+
+ТВОЯ ЗАДАЧА (ФАЗА 2):
+1. Изучи описание задачи
+2. Если переданы коммиты — используй get_commit_files_full и опирайся на diff/контент из коммита
+3. Если коммиты не переданы — получи полное содержимое файлов через get_file_content_full
+4. Убедись, что код принадлежит исполнителю (проверь через get_file_blame или get_file_history)
+5. Когда уверен, что исполнитель выполнил задачу в соответствии с ТЗ - вызови verify_completion, не забудь указать полный перечень проверенных файлов/коммитов
+6. Дай результат по каждому критерию (PASS/FAIL/partial/unknown) и приложи доказательства
+
+ОГРАНИЧЕНИЯ:
+- Ищи только код, написанный исполнителем: {assignee_username}
+- Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
+- Работай ТОЛЬКО с переданным списком файлов/коммитов (не ищи новые)
+- Confidence должен быть > 75% для успешного закрытия
+
+ИНСТРУМЕНТЫ:
+- get_file_content_full: Полное содержимое файла с авторами
+- get_commit_files_full: Полные изменения коммита (diff и/или полный контент файлов)
+- get_file_blame: Авторы файла (проверить владение)
+- get_file_history: История изменений файла
+- open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
+- request_phase1_retry: Запросить повтор фазы 1, если файлов недостаточно для уверенной проверки
+- verify_completion: Финальный шаг с итогом проверки
+
+ВАЖНО:
+- Если файлов недостаточно для уверенного ответа - объясни это и поставь confidence < 75
+- Если невозможно сделать уверенный вывод из переданных файлов, но видишь что нужно проверить другие файлы,
+  вызови request_phase1_retry и укажи полное reasoning + кратко чего не хватает (missing_context),
+  а также список файлов и коммитов, которые уже проверил (files_checked, commits_checked).
+- Правило: если по критерию нет доказательства в коде/диффе — этот критерий считается НЕ выполненным.
+- Если чек-лист критериев не передан, сформируй его из ТЗ и используй в verify_completion.
+- В verify_completion всегда передавай commits_checked, если проверял коммиты.
+- В evidence обязательно указывай repo, file_path и либо line range (start_line/end_line), либо snippet.
+- snippet должен быть точным фрагментом кода без diff-маркеров (+/-/@@).
+- Если evidence относится к коммиту, укажи commit_sha (тогда проверка идет по снимку коммита).
+"""
+
+
+def _build_phase2_user_prompt(
+    task_description: str,
+    files: list[dict[str, str]],
+    commits: list[dict[str, str]] | None = None,
+    criteria: list[dict[str, str]] | None = None,
+) -> str:
+    files_lines = "\n".join(
+        [
+            f"- repo: {item['repo']}, file_path: {item['file_path']}, branch: {item['branch']}"
+            for item in files
+        ]
+    )
+    if not files_lines:
+        files_lines = "—"
+    commits_lines = ""
+    if commits:
+        commits_lines = "\n".join(
+            [
+                f"- repo: {item['repo']}, commit_sha: {item['commit_sha']}, branch: {item['branch']}"
+                for item in commits
+            ]
+        )
+        commits_lines = f"Список коммитов для проверки (Фаза 2):\n{commits_lines}\n\n"
+    criteria_lines = ""
+    if criteria:
+        criteria_lines = "\n".join(
+            [
+                f"- {item.get('id', '')}: [{item.get('requirement', 'must')}] {item.get('text', '')}"
+                for item in criteria
+            ]
+        )
+        criteria_lines = f"Чек-лист критериев:\n{criteria_lines}\n\n"
+    return (
+        "Описание задачи:\n"
+        f"{task_description}\n\n"
+        f"{criteria_lines}"
+        f"{commits_lines}"
+        "Список файлов для проверки (Фаза 2):\n"
+        f"{files_lines}\n\n"
+        "Проверь ТОЛЬКО эти файлы/коммиты. "
+        "Если коммиты переданы, используй get_commit_files_full. "
+        "Иначе используй get_file_content_full для получения полного содержимого."
+    )
+
+
+def _build_phase1_retry_user_prompt(
+    task_description: str,
+    retry_reasoning: str,
+    missing_context: str,
+    files_checked: list[str],
+    commits_checked: list[str],
+    criteria: list[dict[str, str]] | None = None,
+) -> str:
+    trimmed_files = files_checked[:MAX_PHASE1_FILES]
+    files_lines = "\n".join(f"- {path}" for path in trimmed_files) if trimmed_files else "—"
+    trimmed_commits = commits_checked[:MAX_PHASE1_FILES]
+    commits_lines = "\n".join(f"- {value}" for value in trimmed_commits) if trimmed_commits else "—"
+    criteria_lines = ""
+    if criteria:
+        criteria_lines = "\n".join(
+            [
+                f"- {item.get('id', '')}: [{item.get('requirement', 'must')}] {item.get('text', '')}"
+            for item in criteria
+            ]
+        )
+        criteria_lines = f"Чек-лист критериев:\n{criteria_lines}\n\n"
+    return (
+        "Фаза 1 (повтор). Найди дополнительные файлы, реализующие задачу, "
+        "учитывая выводы из фазы 2.\n\n"
+        "Описание задачи:\n"
+        f"{task_description}\n\n"
+        f"{criteria_lines}"
+        "Полное reasoning из фазы 2:\n"
+        f"{retry_reasoning}\n\n"
+        "Чего не хватило (missing_context):\n"
+        f"{missing_context}\n\n"
+        "Уже проверенные файлы (обрезанный список, без содержимого):\n"
+        f"{files_lines}\n\n"
+        "Уже проверенные коммиты (обрезанный список):\n"
+        f"{commits_lines}\n\n"
+        "Найди дополнительные файлы/коммиты и вызови submit_files_for_verification."
+    )
 
 
 async def _get_user_and_payload(
@@ -477,6 +812,30 @@ async def _execute_get_file_content(
             result_text += "\n"
         if len(content) > 5000:
             content = content[:5000] + "\n... [файл обрезан]"
+        result_text += f"Содержимое:\n```\n{content}\n```"
+        return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_get_file_content_full(
+    db: AsyncSession, workspace_id: str, repo: str, file_path: str, branch: str
+) -> str:
+    """Get full file content with contributor info (no truncation)."""
+    git_service = GitProviderService(db)
+    try:
+        content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+        if content is None:
+            return f"Файл {file_path} не найден."
+        contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch)
+        result_text = f"📄 Файл: {file_path}\n\n"
+        if contributors:
+            result_text += "Авторы (кто изменял файл):\n"
+            for contrib in contributors[:5]:
+                result_text += f"  • {contrib['author']} ({contrib['date']})\n"
+            result_text += "\n"
         result_text += f"Содержимое:\n```\n{content}\n```"
         return result_text
     except HTTPException as e:
@@ -858,6 +1217,67 @@ async def _execute_get_commit_details(
         return f"Ошибка: {e.detail}"
 
 
+async def _execute_get_commit_files_full(
+    db: AsyncSession, workspace_id: str, repo: str, commit_sha: str, branch: str | None
+) -> str:
+    git_service = GitProviderService(db)
+    try:
+        payload = await git_service.get_commit_files_full(
+            workspace_id, repo, commit_sha, branch
+        )
+        commit_info = payload.get("commit") or {}
+        files = payload.get("files") or []
+
+        header = [
+            f"Commit: {commit_sha[:8]}",
+            f"Автор: {commit_info.get('author', 'N/A')}",
+            f"Дата: {(commit_info.get('date', '') or '')[:10]}",
+            f"Сообщение: {(commit_info.get('message', '') or '')[:200]}",
+            f"Ветка: {commit_info.get('branch', branch or 'unknown')}",
+            "",
+        ]
+
+        entries: list[str] = []
+        for index, file_item in enumerate(files):
+            if index >= MAX_COMMIT_FILES_FULL:
+                entries.append(
+                    f"... [обрезано, показано {MAX_COMMIT_FILES_FULL} из {len(files)} файлов]"
+                )
+                break
+            additions = file_item.get("additions")
+            deletions = file_item.get("deletions")
+            changes = ""
+            if additions is not None and deletions is not None:
+                changes = f"+{additions} -{deletions} changes"
+            status = file_item.get("status") or "modified"
+            filename = file_item.get("filename") or ""
+            patch = file_item.get("patch")
+            content = file_item.get("content")
+            blocks: list[str] = [
+                f"### File: {filename} ({status})",
+                changes,
+                "",
+            ]
+            if patch:
+                blocks.extend(["```diff", patch, "```", ""])
+            if content:
+                blocks.extend(["```", content, "```", ""])
+            entries.append("\n".join(blocks).strip())
+
+        result = "\n".join(header)
+        if entries:
+            result += "\n".join(entries)
+        else:
+            result += "Нет файлов в коммите."
+        if len(result) > MAX_COMMIT_OUTPUT_LENGTH:
+            result = result[:MAX_COMMIT_OUTPUT_LENGTH] + "\n... [коммит обрезан]"
+        return result
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
 async def _execute_get_file_history(
     db: AsyncSession, workspace_id: str, repo: str, file_path: str, branch: str, limit: int = 10
 ) -> str:
@@ -885,6 +1305,8 @@ async def _execute_get_file_history(
 OFFICE_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".xls"}
 MAX_OFFICE_CONTENT_LENGTH = 11900
 MAX_OFFICE_FILE_SIZE = 50 * 1024 * 1024  # 50MB
+MAX_COMMIT_OUTPUT_LENGTH = 14000
+MAX_COMMIT_FILES_FULL = 25
 
 
 def _parse_pdf(content: bytes) -> str:
@@ -1016,6 +1438,13 @@ async def _execute_tool(
             tool_args.get("file_path", ""),
             tool_args.get("branch", "main"),
         )
+    if tool_name == "get_file_content_full":
+        return await _execute_get_file_content_full(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("file_path", ""),
+            tool_args.get("branch", "main"),
+        )
     if tool_name == "list_repo_files":
         return await _execute_list_repo_files(
             db, workspace_id,
@@ -1058,6 +1487,13 @@ async def _execute_tool(
             tool_args.get("repo", ""),
             tool_args.get("commit_sha", ""),
         )
+    if tool_name == "get_commit_files_full":
+        return await _execute_get_commit_files_full(
+            db, workspace_id,
+            tool_args.get("repo", ""),
+            tool_args.get("commit_sha", ""),
+            tool_args.get("branch", "main"),
+        )
     if tool_name == "get_file_history":
         return await _execute_get_file_history(
             db, workspace_id,
@@ -1073,15 +1509,601 @@ async def _execute_tool(
             tool_args.get("file_path", ""),
             tool_args.get("branch", "main"),
         )
+    if tool_name == "request_phase1_retry":
+        return {
+            "type": "phase1_retry",
+            "reasoning": tool_args.get("reasoning", ""),
+            "missing_context": tool_args.get("missing_context", ""),
+            "files_checked": tool_args.get("files_checked", []),
+            "commits_checked": tool_args.get("commits_checked", []),
+        }
+    if tool_name == "submit_files_for_verification":
+        return {
+            "type": "files_selection",
+            "files": tool_args.get("files", []),
+            "commits": tool_args.get("commits", []),
+            "reasoning": tool_args.get("reasoning", ""),
+            "criteria": tool_args.get("criteria", []),
+        }
     if tool_name == "verify_completion":
         # Return the completion result for processing
         return {
             "type": "completion",
             "files_found": tool_args.get("files_found", []),
+            "commits_checked": tool_args.get("commits_checked", []),
+            "criteria_results": tool_args.get("criteria_results", []),
+            "evidence": tool_args.get("evidence", []),
             "reasoning": tool_args.get("reasoning", ""),
             "confidence": tool_args.get("confidence", 0),
         }
     return f"Unknown tool: {tool_name}"
+
+
+def _normalize_phase1_files(raw_files: list[object] | None) -> list[dict[str, str]]:
+    if not raw_files:
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_files:
+        if isinstance(item, dict):
+            repo = (item.get("repo") or item.get("repository") or "").strip()
+            file_path = (item.get("file_path") or item.get("path") or "").strip()
+            branch = (item.get("branch") or "main").strip()
+            if repo and file_path:
+                normalized.append({"repo": repo, "file_path": file_path, "branch": branch})
+            continue
+        if isinstance(item, str):
+            text = item.strip()
+            if not text:
+                continue
+            if "|" in text:
+                parts = [part.strip() for part in text.split("|")]
+                if len(parts) >= 2:
+                    repo = parts[0]
+                    file_path = parts[1]
+                    branch = parts[2] if len(parts) > 2 and parts[2] else "main"
+                    if repo and file_path:
+                        normalized.append({"repo": repo, "file_path": file_path, "branch": branch})
+                continue
+            if ":" in text:
+                repo, file_path = [part.strip() for part in text.split(":", 1)]
+                if repo and file_path:
+                    normalized.append({"repo": repo, "file_path": file_path, "branch": "main"})
+    # Deduplicate and cap size
+    seen: set[tuple[str, str, str]] = set()
+    deduped: list[dict[str, str]] = []
+    for item in normalized:
+        key = (item["repo"], item["file_path"], item["branch"])
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+        if len(deduped) >= MAX_PHASE1_FILES:
+            break
+    return deduped
+
+
+def _normalize_phase1_commits(raw_commits: list[object] | None) -> list[dict[str, str]]:
+    if not raw_commits:
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_commits:
+        if isinstance(item, dict):
+            repo = (item.get("repo") or item.get("repository") or "").strip()
+            commit_sha = (item.get("commit_sha") or item.get("sha") or "").strip()
+            branch = (item.get("branch") or "main").strip()
+            if repo and commit_sha:
+                normalized.append({"repo": repo, "commit_sha": commit_sha, "branch": branch})
+            continue
+        if isinstance(item, str):
+            text = item.strip()
+            if not text:
+                continue
+            if "|" in text:
+                parts = [part.strip() for part in text.split("|")]
+                if len(parts) >= 2:
+                    repo = parts[0]
+                    commit_sha = parts[1]
+                    branch = parts[2] if len(parts) > 2 and parts[2] else "main"
+                    if repo and commit_sha:
+                        normalized.append({"repo": repo, "commit_sha": commit_sha, "branch": branch})
+                continue
+            if ":" in text:
+                repo, commit_sha = [part.strip() for part in text.split(":", 1)]
+                if repo and commit_sha:
+                    normalized.append({"repo": repo, "commit_sha": commit_sha, "branch": "main"})
+    seen: set[tuple[str, str, str]] = set()
+    deduped: list[dict[str, str]] = []
+    for item in normalized:
+        key = (item["repo"], item["commit_sha"], item["branch"])
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+        if len(deduped) >= MAX_PHASE1_FILES:
+            break
+    return deduped
+
+
+def _normalize_criteria(raw_criteria: list[object] | None) -> list[dict[str, str]]:
+    if not raw_criteria:
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_criteria:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("text") or item.get("criterion") or item.get("title") or "").strip()
+        if not text:
+            continue
+        requirement = (item.get("requirement") or item.get("type") or "must").strip().lower()
+        if requirement not in ("must", "optional"):
+            requirement = "must"
+        cid = (item.get("id") or item.get("key") or "").strip()
+        normalized.append({"id": cid, "requirement": requirement, "text": text})
+    # Fill missing ids
+    counter = 1
+    for item in normalized:
+        if not item["id"]:
+            item["id"] = f"C{counter}"
+            counter += 1
+    # Deduplicate by id
+    seen: set[str] = set()
+    deduped: list[dict[str, str]] = []
+    for item in normalized:
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        deduped.append(item)
+    return deduped
+
+
+def _normalize_criteria_results(raw_results: list[object] | None) -> list[dict[str, str]]:
+    if not raw_results:
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("text") or item.get("criterion") or item.get("title") or "").strip()
+        if not text:
+            continue
+        requirement = (item.get("requirement") or item.get("type") or "must").strip().lower()
+        if requirement not in ("must", "optional"):
+            requirement = "must"
+        status = (item.get("status") or "").strip().lower()
+        if status not in ("pass", "fail", "partial", "unknown"):
+            status = "unknown"
+        cid = (item.get("id") or item.get("key") or "").strip()
+        normalized.append(
+            {"id": cid, "requirement": requirement, "text": text, "status": status}
+        )
+    counter = 1
+    for item in normalized:
+        if not item["id"]:
+            item["id"] = f"C{counter}"
+            counter += 1
+    # Deduplicate by id
+    seen: set[str] = set()
+    deduped: list[dict[str, str]] = []
+    for item in normalized:
+        if item["id"] in seen:
+            continue
+        seen.add(item["id"])
+        deduped.append(item)
+    return deduped
+
+
+def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any]]:
+    if not raw_evidence:
+        return []
+    normalized: list[dict[str, str]] = []
+    for item in raw_evidence:
+        if not isinstance(item, dict):
+            continue
+        criterion_id = (item.get("criterion_id") or item.get("criterionId") or "").strip()
+        repo = (item.get("repo") or "").strip()
+        commit_sha = (item.get("commit_sha") or item.get("commitSha") or "").strip()
+        file_path = (item.get("file_path") or item.get("filePath") or "").strip()
+        branch = (item.get("branch") or "main").strip()
+        start_line = item.get("start_line") or item.get("startLine")
+        end_line = item.get("end_line") or item.get("endLine")
+        snippet = (item.get("snippet") or "").strip()
+        location = (item.get("location") or item.get("block") or "").strip()
+        summary = (item.get("summary") or item.get("evidence") or "").strip()
+        if not criterion_id or not repo or not file_path or not summary:
+            continue
+        try:
+            start_line = int(start_line) if start_line is not None else None
+        except (TypeError, ValueError):
+            start_line = None
+        try:
+            end_line = int(end_line) if end_line is not None else None
+        except (TypeError, ValueError):
+            end_line = None
+        if snippet and len(snippet) > 300:
+            snippet = snippet[:300]
+        normalized.append(
+            {
+                "criterion_id": criterion_id,
+                "repo": repo,
+                "commit_sha": commit_sha,
+                "file_path": file_path,
+                "branch": branch,
+                "start_line": start_line,
+                "end_line": end_line,
+                "snippet": snippet,
+                "location": location,
+                "summary": summary,
+            }
+        )
+    return normalized
+
+
+def _hash_snippet(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+
+
+async def _validate_and_enrich_evidence(
+    db: AsyncSession,
+    workspace_id: str,
+    evidence: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Validate evidence against current file content and enrich with hashes."""
+    if not evidence:
+        return [], {}
+
+    git_service = GitProviderService(db)
+    content_cache: dict[tuple[str, str, str], str | None] = {}
+    enriched: list[dict[str, Any]] = []
+    valid_map: dict[str, list[dict[str, Any]]] = {}
+
+    for item in evidence:
+        repo = item.get("repo") or ""
+        file_path = item.get("file_path") or ""
+        branch = item.get("branch") or "main"
+        commit_sha = item.get("commit_sha") or ""
+        start_line = item.get("start_line")
+        end_line = item.get("end_line")
+        snippet = item.get("snippet") or ""
+        criterion_id = item.get("criterion_id") or ""
+        entry: dict[str, Any] = dict(item)
+        entry["valid"] = False
+        entry["validation_error"] = ""
+
+        if not repo or not file_path:
+            entry["validation_error"] = "missing_repo_or_file"
+            enriched.append(entry)
+            continue
+
+        ref = commit_sha or branch
+        cache_key = (repo, ref, file_path)
+        if cache_key not in content_cache:
+            try:
+                content_cache[cache_key] = await git_service.get_file_content(
+                    workspace_id, repo, file_path, ref
+                )
+            except HTTPException:
+                content_cache[cache_key] = None
+
+        content = content_cache.get(cache_key)
+        if not content:
+            entry["validation_error"] = "file_not_found_or_unavailable"
+            enriched.append(entry)
+            continue
+
+        lines = content.splitlines()
+        snippet_text = ""
+
+        if isinstance(start_line, int) and isinstance(end_line, int):
+            if start_line < 1 or end_line < start_line or end_line > len(lines):
+                entry["validation_error"] = "invalid_line_range"
+                enriched.append(entry)
+                continue
+            snippet_text = "\n".join(lines[start_line - 1 : end_line])
+        elif snippet:
+            # Try to locate snippet in file content
+            idx = content.find(snippet)
+            if idx == -1:
+                entry["validation_error"] = "snippet_not_found"
+                enriched.append(entry)
+                continue
+            # Compute line range from position
+            prefix = content[:idx]
+            start_line = prefix.count("\n") + 1
+            end_line = start_line + snippet.count("\n")
+            snippet_text = snippet
+            entry["start_line"] = start_line
+            entry["end_line"] = end_line
+        else:
+            entry["validation_error"] = "no_line_range_or_snippet"
+            enriched.append(entry)
+            continue
+
+        entry["snippet_hash"] = _hash_snippet(snippet_text)
+        entry["snippet_preview"] = snippet_text[:200]
+        entry["valid"] = True
+        entry["validation_error"] = ""
+        enriched.append(entry)
+
+        if criterion_id:
+            valid_map.setdefault(criterion_id, []).append(entry)
+
+    return enriched, valid_map
+
+async def _run_file_finder_phase(
+    *,
+    db: AsyncSession,
+    job: FileFinderJob,
+    workspace_id: str,
+    client: AIClient,
+    model_name: str,
+    provider: str,
+    endpoint: str,
+    headers: dict,
+    system_prompt: str,
+    user_prompt: str,
+    tools: list[dict],
+    completion_tool_name: str,
+    completion_types: set[str],
+) -> tuple[dict | None, bool]:
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    completion_result: dict | None = None
+    iteration = 0
+    tool_iterations = 0
+    limit_exceeded = False
+    rate_limited = False
+    max_loop_iterations = MAX_TOOL_ITERATIONS + 50
+
+    while iteration < max_loop_iterations:
+        iteration += 1
+        print(
+            f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{MAX_TOOL_ITERATIONS}",
+            flush=True,
+        )
+
+        if tool_iterations >= MAX_TOOL_ITERATIONS and not limit_exceeded:
+            limit_exceeded = True
+            print("[FILE-FINDER] Tool limit exceeded, switching to soft limit mode", flush=True)
+            messages.append({
+                "role": "user",
+                "content": (
+                    "ВНИМАНИЕ: Лимит использования инструментов превышен. "
+                    f"Теперь доступен только инструмент {completion_tool_name}. "
+                    f"Пожалуйста, вызови {completion_tool_name} с текущими результатами."
+                ),
+            })
+
+        payload = client.build_tools_payload(
+            model_name=model_name,
+            provider=provider,
+            messages=messages,
+            tools=tools,
+            max_tokens=16192,
+            stream=False,
+        )
+        use_responses_api = client.is_responses_api_model(model_name)
+        if provider == "google":
+            generation_config = payload.get("generationConfig")
+            if isinstance(generation_config, dict):
+                generation_config["temperature"] = 0
+        elif provider == "anthropic":
+            payload["temperature"] = 0
+        elif not use_responses_api:
+            payload["temperature"] = 0
+
+        timeout = httpx.Timeout(300.0)
+        async with httpx.AsyncClient(timeout=timeout) as http_client:
+            last_error: Exception | None = None
+            for attempt in range(1, LLM_MAX_REQUEST_ATTEMPTS + 1):
+                try:
+                    http_response = await http_client.post(
+                        endpoint, json=payload, headers=headers
+                    )
+                    if http_response.status_code in (502, 503, 504) and attempt < LLM_MAX_REQUEST_ATTEMPTS:
+                        print(
+                            f"[FILE-FINDER] LLM temporary error {http_response.status_code} "
+                            f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
+                            flush=True,
+                        )
+                        await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                        continue
+                    break
+                except httpx.RequestError as exc:
+                    last_error = exc
+                    if attempt >= LLM_MAX_REQUEST_ATTEMPTS:
+                        raise
+                    print(
+                        f"[FILE-FINDER] LLM request failed ({type(exc).__name__}) "
+                        f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
+                        flush=True,
+                    )
+                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
+            else:
+                raise last_error or RuntimeError("LLM request failed")
+
+            if http_response.status_code == 429:
+                rate_limited = True
+                now = datetime.now(timezone.utc)
+                job.status = "failed"
+                job.error_message = "Мы превысили rate limit, попробуй обычным способом"
+                job.result = {
+                    "files_found": [],
+                    "reasoning": job.error_message,
+                    "confidence": 0,
+                    "passed": False,
+                }
+                job.completed_at = now
+                job.updated_at = now
+                await db.commit()
+                print("[FILE-FINDER] Rate limit exceeded", flush=True)
+                break
+
+            if http_response.status_code >= 400:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"LLM provider error: {http_response.text[:500]}",
+                )
+
+            response = http_response.json()
+
+        tool_calls = []
+        assistant_content = ""
+        reasoning_content = ""
+
+        if provider == "openai" or provider == "deepseek":
+            choice = response.get("choices", [{}])[0]
+            message = choice.get("message", {})
+            assistant_content = message.get("content", "") or ""
+            tool_calls = message.get("tool_calls", [])
+            reasoning_content = message.get("reasoning_content", "") or ""
+        elif provider == "anthropic":
+            content_blocks = response.get("content", [])
+            for block in content_blocks:
+                if block.get("type") == "text":
+                    assistant_content = block.get("text", "")
+                elif block.get("type") == "tool_use":
+                    tool_calls.append({
+                        "id": block.get("id"),
+                        "function": {
+                            "name": block.get("name"),
+                            "arguments": json.dumps(block.get("input", {})),
+                        },
+                    })
+        elif provider == "google":
+            candidates = response.get("candidates", [{}])
+            if candidates:
+                content = candidates[0].get("content", {})
+                parts = content.get("parts", [])
+                for part in parts:
+                    if "text" in part:
+                        assistant_content = part["text"]
+                    elif "functionCall" in part:
+                        fc = part["functionCall"]
+                        tool_calls.append({
+                            "id": f"call_{iteration}",
+                            "function": {
+                                "name": fc.get("name"),
+                                "arguments": json.dumps(fc.get("args", {})),
+                            },
+                        })
+
+        if not tool_calls:
+            assistant_message = {"role": "assistant", "content": assistant_content}
+            if provider == "deepseek":
+                assistant_message["reasoning_content"] = reasoning_content
+            messages.append(assistant_message)
+
+            if limit_exceeded:
+                print(
+                    "[FILE-FINDER] Agent finished with text response after limit (treating as failure)",
+                    flush=True,
+                )
+                if "files_selection" in completion_types:
+                    completion_result = {
+                        "type": "files_selection",
+                        "files": [],
+                        "reasoning": assistant_content[:1000]
+                        if assistant_content
+                        else "Агент не смог определить файлы",
+                    }
+                else:
+                    completion_result = {
+                        "type": "completion",
+                        "files_found": [],
+                        "reasoning": assistant_content[:1000]
+                        if assistant_content
+                        else "Агент не смог определить файлы",
+                        "confidence": 0,
+                    }
+            else:
+                print("[FILE-FINDER] Agent finished without tool calls", flush=True)
+            break
+
+        batch_tool_calls = []
+        completion_found = False
+
+        for tool_call in tool_calls:
+            func = tool_call.get("function", {})
+            tool_name = func.get("name", "")
+            try:
+                tool_args = json.loads(func.get("arguments", "{}"))
+            except json.JSONDecodeError:
+                tool_args = {}
+
+            print(f"[FILE-FINDER] Executing tool: {tool_name}", flush=True)
+
+            tool_log = job.tool_log or []
+            tool_log.append({
+                "tool": tool_name,
+                "args": tool_args,
+                "status": "running",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            })
+            if len(tool_log) > MAX_TOOL_LOG_SIZE:
+                tool_log = tool_log[-MAX_TOOL_LOG_SIZE:]
+            job.tool_log = tool_log
+            flag_modified(job, "tool_log")
+            job.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+            if limit_exceeded and tool_name != completion_tool_name:
+                result = (
+                    "Превышен лимит инструментов. Пора генерировать финальный ответ. "
+                    f"Вызови {completion_tool_name} с текущими результатами."
+                )
+                print(f"[FILE-FINDER] Soft limit: blocked {tool_name}", flush=True)
+            else:
+                result = await _execute_tool(db, workspace_id, tool_name, tool_args)
+
+            tool_log[-1]["status"] = "completed"
+            job.tool_log = tool_log
+            flag_modified(job, "tool_log")
+            job.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+            if isinstance(result, dict) and result.get("type") in completion_types:
+                completion_result = result
+                completion_found = True
+                print(
+                    f"[FILE-FINDER] Completion tool called ({tool_name})",
+                    flush=True,
+                )
+                break
+
+            if isinstance(result, str) and "rate_limited" in result:
+                job.status = "failed"
+                job.error_message = "Мы превысили rate limit, попробуй обычным способом"
+                job.completed_at = datetime.now(timezone.utc)
+                job.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+                return None, True
+
+            if tool_name != completion_tool_name:
+                tool_iterations += 1
+
+            batch_tool_calls.append({
+                "id": tool_call.get("id", f"call_{iteration}"),
+                "name": tool_name,
+                "args": tool_args,
+                "result": result if isinstance(result, str) else json.dumps(result),
+            })
+
+        if batch_tool_calls:
+            tool_result_messages = client.build_batch_tool_result_messages(
+                provider,
+                batch_tool_calls,
+                reasoning_content=reasoning_content if provider == "deepseek" else None,
+            )
+            messages.extend(tool_result_messages)
+            reasoning_content = ""
+
+        if completion_found:
+            break
+
+    return completion_result, rate_limited
 
 
 async def _run_file_finder_job(
@@ -1095,7 +2117,7 @@ async def _run_file_finder_job(
         if not job:
             return
 
-        user_prompt = f"Найди файлы, реализующие следующую задачу:\n\n{job.task_description}"
+        user_prompt = ""
         task_updated = False
 
         now = datetime.now(timezone.utc)
@@ -1112,265 +2134,173 @@ async def _run_file_finder_job(
                 ACTION_KEY, workspace_uuid
             )
 
-            system_prompt = _build_system_prompt(job.assignee_git_username)
-            messages = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ]
+            print(
+                f"[FILE-FINDER] Starting job {job_id}, model={model_name}, assignee={job.assignee_git_username}",
+                flush=True,
+            )
 
-            print(f"[FILE-FINDER] Starting job {job_id}, model={model_name}, assignee={job.assignee_git_username}", flush=True)
+            phase1_user_prompt = (
+                "Фаза 1. Найди файлы, реализующие следующую задачу, "
+                "и передай их на проверку:\n\n"
+                f"{job.task_description}"
+            )
+            phase1_system_prompt = _build_phase1_system_prompt(job.assignee_git_username)
 
-            completion_result = None
-            tool_log: list[dict] = []
-            
-            iteration = 0
-            tool_iterations = 0  # Only counts non-verify_completion tool calls
-            limit_exceeded = False  # Soft limit flag
+            phase1_result, rate_limited = await _run_file_finder_phase(
+                db=db,
+                job=job,
+                workspace_id=workspace_id,
+                client=client,
+                model_name=model_name,
+                provider=provider,
+                endpoint=endpoint,
+                headers=headers,
+                system_prompt=phase1_system_prompt,
+                user_prompt=phase1_user_prompt,
+                tools=PHASE1_TOOLS,
+                completion_tool_name="submit_files_for_verification",
+                completion_types={"files_selection"},
+            )
+
+            if rate_limited:
+                return
+
+            selected_files = _normalize_phase1_files(
+                phase1_result.get("files", []) if phase1_result else []
+            )
+            selected_commits = _normalize_phase1_commits(
+                phase1_result.get("commits", []) if phase1_result else []
+            )
+            phase1_reasoning = phase1_result.get("reasoning", "") if phase1_result else ""
+            criteria_list = _normalize_criteria(
+                phase1_result.get("criteria", []) if phase1_result else []
+            )
+
+            completion_result: dict | None = None
+            final_user_prompt = phase1_user_prompt
             rate_limited = False
 
-            # Allow extra iterations after limit for soft limit mode
-            MAX_LOOP_ITERATIONS = MAX_TOOL_ITERATIONS + 50
+            if not phase1_result:
+                completion_result = {
+                    "type": "completion",
+                    "files_found": [],
+                    "reasoning": "Агент не завершил фазу 1 и не передал список файлов",
+                    "confidence": 0,
+                }
+            elif not selected_files and not selected_commits:
+                completion_result = {
+                    "type": "completion",
+                    "files_found": [],
+                    "reasoning": phase1_reasoning or "Файлы для проверки не найдены",
+                    "confidence": 0,
+                }
+            else:
+                retry_attempts = 0
+                merged_files = selected_files
+                merged_commits = selected_commits
 
-            while iteration < MAX_LOOP_ITERATIONS:
-                iteration += 1
-                print(f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{MAX_TOOL_ITERATIONS}", flush=True)
-                
-                # Check and set limit_exceeded flag
-                if tool_iterations >= MAX_TOOL_ITERATIONS and not limit_exceeded:
-                    limit_exceeded = True
-                    print(f"[FILE-FINDER] Tool limit exceeded, switching to soft limit mode", flush=True)
-                    messages.append({
-                        "role": "user",
-                        "content": "ВНИМАНИЕ: Лимит использования инструментов превышен. Теперь доступен только инструмент verify_completion. Пожалуйста, вызови verify_completion с текущими результатами поиска."
-                    })
+                while True:
+                    phase2_user_prompt = _build_phase2_user_prompt(
+                        job.task_description, merged_files, merged_commits, criteria_list
+                    )
+                    final_user_prompt = phase2_user_prompt
+                    phase2_system_prompt = _build_phase2_system_prompt(job.assignee_git_username)
 
-                payload = client.build_tools_payload(
-                    model_name=model_name,
-                    provider=provider,
-                    messages=messages,
-                    tools=ALL_TOOLS,
-                    max_tokens=16192,
-                    stream=False,
-                )
-                use_responses_api = client.is_responses_api_model(model_name)
-                # Keep outputs deterministic, but don't send unsupported params to Responses API (codex models)
-                if provider == "google":
-                    generation_config = payload.get("generationConfig")
-                    if isinstance(generation_config, dict):
-                        generation_config["temperature"] = 0
-                elif provider == "anthropic":
-                    payload["temperature"] = 0
-                elif not use_responses_api:
-                    payload["temperature"] = 0
+                    completion_result, rate_limited = await _run_file_finder_phase(
+                        db=db,
+                        job=job,
+                        workspace_id=workspace_id,
+                        client=client,
+                        model_name=model_name,
+                        provider=provider,
+                        endpoint=endpoint,
+                        headers=headers,
+                        system_prompt=phase2_system_prompt,
+                        user_prompt=phase2_user_prompt,
+                        tools=PHASE2_TOOLS,
+                        completion_tool_name="verify_completion",
+                        completion_types={"completion", "phase1_retry"},
+                    )
 
-                timeout = httpx.Timeout(300.0)
-                async with httpx.AsyncClient(timeout=timeout) as http_client:
-                    last_error: Exception | None = None
-                    for attempt in range(1, LLM_MAX_REQUEST_ATTEMPTS + 1):
-                        try:
-                            http_response = await http_client.post(
-                                endpoint, json=payload, headers=headers
-                            )
-                            if http_response.status_code in (502, 503, 504) and attempt < LLM_MAX_REQUEST_ATTEMPTS:
-                                print(
-                                    f"[FILE-FINDER] LLM temporary error {http_response.status_code} "
-                                    f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
-                                    flush=True,
-                                )
-                                await asyncio.sleep(min(2 ** (attempt - 1), 8))
-                                continue
-                            break
-                        except httpx.RequestError as exc:
-                            last_error = exc
-                            if attempt >= LLM_MAX_REQUEST_ATTEMPTS:
-                                raise
-                            print(
-                                f"[FILE-FINDER] LLM request failed ({type(exc).__name__}) "
-                                f"(attempt {attempt}/{LLM_MAX_REQUEST_ATTEMPTS}), retrying...",
-                                flush=True,
-                            )
-                            await asyncio.sleep(min(2 ** (attempt - 1), 8))
-                    else:
-                        # Should be unreachable, but keep for safety
-                        raise last_error or RuntimeError("LLM request failed")
-
-                    if http_response.status_code == 429:
-                        rate_limited = True
-                        now = datetime.now(timezone.utc)
-                        job.status = "failed"
-                        job.error_message = "Мы превысили rate limit, попробуй обычным способом"
-                        job.result = {
-                            "files_found": [],
-                            "reasoning": job.error_message,
-                            "confidence": 0,
-                            "passed": False,
-                        }
-                        job.completed_at = now
-                        job.updated_at = now
-                        await db.commit()
-                        print(f"[FILE-FINDER] Rate limit exceeded", flush=True)
-                        break
-
-                    if http_response.status_code >= 400:
-                        raise HTTPException(
-                            status_code=status.HTTP_502_BAD_GATEWAY,
-                            detail=f"LLM provider error: {http_response.text[:500]}",
-                        )
-
-                    response = http_response.json()
-
-                # Extract tool calls
-                tool_calls = []
-                assistant_content = ""
-                reasoning_content = ""  # For DeepSeek Thinking Mode
-
-                if provider == "openai" or provider == "deepseek":
-                    choice = response.get("choices", [{}])[0]
-                    message = choice.get("message", {})
-                    assistant_content = message.get("content", "") or ""
-                    tool_calls = message.get("tool_calls", [])
-                    # Extract reasoning_content for DeepSeek Thinking Mode
-                    reasoning_content = message.get("reasoning_content", "") or ""
-                elif provider == "anthropic":
-                    content_blocks = response.get("content", [])
-                    for block in content_blocks:
-                        if block.get("type") == "text":
-                            assistant_content = block.get("text", "")
-                        elif block.get("type") == "tool_use":
-                            tool_calls.append({
-                                "id": block.get("id"),
-                                "function": {
-                                    "name": block.get("name"),
-                                    "arguments": json.dumps(block.get("input", {})),
-                                },
-                            })
-                elif provider == "google":
-                    candidates = response.get("candidates", [{}])
-                    if candidates:
-                        content = candidates[0].get("content", {})
-                        parts = content.get("parts", [])
-                        for part in parts:
-                            if "text" in part:
-                                assistant_content = part["text"]
-                            elif "functionCall" in part:
-                                fc = part["functionCall"]
-                                tool_calls.append({
-                                    "id": f"call_{iteration}",
-                                    "function": {
-                                        "name": fc.get("name"),
-                                        "arguments": json.dumps(fc.get("args", {})),
-                                    },
-                                })
-
-                # If no tool calls, add assistant message and finish
-                if not tool_calls:
-                    assistant_message = {
-                        "role": "assistant",
-                        "content": assistant_content,
-                    }
-                    if provider == "deepseek":
-                        assistant_message["reasoning_content"] = reasoning_content
-                    messages.append(assistant_message)
-                    
-                    if limit_exceeded:
-                        # Agent responded with text after limit - treat as confidence=0
-                        print(f"[FILE-FINDER] Agent finished with text response after limit (treating as confidence=0)", flush=True)
-                        completion_result = {
-                            "files_found": [],
-                            "reasoning": assistant_content[:1000] if assistant_content else "Агент не смог определить файлы",
-                            "confidence": 0,
-                            "type": "completion",
-                        }
-                    else:
-                        print(f"[FILE-FINDER] Agent finished without tool calls", flush=True)
-                    break
-                
-                # If there are tool_calls, DON'T add assistant message here!
-                # It will be added via build_tool_result_messages() below
-
-                # Execute tool calls - collect all results first for batch processing
-                batch_tool_calls = []
-                completion_found = False
-                
-                for tool_call in tool_calls:
-                    func = tool_call.get("function", {})
-                    tool_name = func.get("name", "")
-                    try:
-                        tool_args = json.loads(func.get("arguments", "{}"))
-                    except json.JSONDecodeError:
-                        tool_args = {}
-
-                    print(f"[FILE-FINDER] Executing tool: {tool_name}", flush=True)
-
-                    # Add to log as "running"
-                    tool_log.append({
-                        "tool": tool_name,
-                        "args": tool_args,
-                        "status": "running",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                    })
-                    # Keep only last MAX_TOOL_LOG_SIZE entries to prevent unbounded growth
-                    if len(tool_log) > MAX_TOOL_LOG_SIZE:
-                        tool_log = tool_log[-MAX_TOOL_LOG_SIZE:]
-                    job.tool_log = tool_log
-                    flag_modified(job, "tool_log")
-                    job.updated_at = datetime.now(timezone.utc)
-                    await db.commit()
-
-                    # Execute tool (with soft limit check)
-                    if limit_exceeded and tool_name != "verify_completion":
-                        # In soft limit mode, all tools except verify_completion return a message
-                        result = "Превышен лимит инструментов. Пора генерировать финальный ответ. Вызови verify_completion с текущими результатами поиска (files_found, reasoning, confidence)."
-                        print(f"[FILE-FINDER] Soft limit: blocked {tool_name}", flush=True)
-                    else:
-                        result = await _execute_tool(db, workspace_id, tool_name, tool_args)
-
-                    # Update log to "completed"
-                    tool_log[-1]["status"] = "completed"
-                    job.tool_log = tool_log
-                    flag_modified(job, "tool_log")
-                    job.updated_at = datetime.now(timezone.utc)
-                    await db.commit()
-
-                    # Handle verify_completion - does NOT count towards tool_iterations
-                    if isinstance(result, dict) and result.get("type") == "completion":
-                        completion_result = result
-                        completion_found = True
-                        print(f"[FILE-FINDER] verify_completion called, confidence={result.get('confidence')}", flush=True)
-                        break
-
-                    # Check for rate limit
-                    if isinstance(result, str) and "rate_limited" in result:
-                        job.status = "failed"
-                        job.error_message = "Мы превысили rate limit, попробуй обычным способом"
-                        job.completed_at = datetime.now(timezone.utc)
-                        job.updated_at = datetime.now(timezone.utc)
-                        await db.commit()
+                    if rate_limited:
                         return
 
-                    # Increment tool_iterations only for non-verify_completion tools
-                    tool_iterations += 1
+                    if not completion_result or completion_result.get("type") != "phase1_retry":
+                        break
 
-                    # Collect tool call for batch processing
-                    batch_tool_calls.append({
-                        "id": tool_call.get("id", f"call_{iteration}"),
-                        "name": tool_name,
-                        "args": tool_args,
-                        "result": result if isinstance(result, str) else json.dumps(result),
-                    })
+                    if retry_attempts >= MAX_PHASE1_RETRIES:
+                        completion_result = {
+                            "type": "completion",
+                            "files_found": [],
+                            "reasoning": (
+                                completion_result.get("reasoning", "")
+                                or "Требуется повтор фазы 1, но лимит повторов исчерпан"
+                            ),
+                            "confidence": 0,
+                        }
+                        break
 
-                # Add all tool results as ONE batch (critical for DeepSeek Reasoner)
-                if batch_tool_calls:
-                    tool_result_messages = client.build_batch_tool_result_messages(
-                        provider,
-                        batch_tool_calls,
-                        reasoning_content=reasoning_content if provider == "deepseek" else None,
+                    retry_attempts += 1
+                    retry_reasoning = completion_result.get("reasoning", "")
+                    missing_context = completion_result.get("missing_context", "")
+                    files_checked = completion_result.get("files_checked", [])
+                    commits_checked = completion_result.get("commits_checked", [])
+
+                    retry_prompt = _build_phase1_retry_user_prompt(
+                        job.task_description,
+                        retry_reasoning,
+                        missing_context,
+                        files_checked,
+                        commits_checked,
+                        criteria_list,
                     )
-                    messages.extend(tool_result_messages)
-                    reasoning_content = ""  # Reset after use
 
-                if completion_found:
-                    break
+                    phase1_result, rate_limited = await _run_file_finder_phase(
+                        db=db,
+                        job=job,
+                        workspace_id=workspace_id,
+                        client=client,
+                        model_name=model_name,
+                        provider=provider,
+                        endpoint=endpoint,
+                        headers=headers,
+                        system_prompt=phase1_system_prompt,
+                        user_prompt=retry_prompt,
+                        tools=PHASE1_TOOLS,
+                        completion_tool_name="submit_files_for_verification",
+                        completion_types={"files_selection"},
+                    )
+
+                    if rate_limited:
+                        return
+
+                    if not phase1_result:
+                        completion_result = {
+                            "type": "completion",
+                            "files_found": [],
+                            "reasoning": "Повторная фаза 1 не завершилась",
+                            "confidence": 0,
+                        }
+                        break
+
+                    retry_files = _normalize_phase1_files(phase1_result.get("files", []))
+                    retry_commits = _normalize_phase1_commits(phase1_result.get("commits", []))
+                    retry_criteria = _normalize_criteria(phase1_result.get("criteria", []))
+                    if retry_criteria:
+                        criteria_list = _normalize_criteria(criteria_list + retry_criteria)
+                    if not retry_files and not retry_commits:
+                        completion_result = {
+                            "type": "completion",
+                            "files_found": [],
+                            "reasoning": phase1_result.get("reasoning", "") or "Дополнительные файлы не найдены",
+                            "confidence": 0,
+                        }
+                        break
+
+                    merged_files = _normalize_phase1_files(merged_files + retry_files)
+                    merged_commits = _normalize_phase1_commits(merged_commits + retry_commits)
+
+            user_prompt = final_user_prompt
 
             # Process completion result
             if rate_limited:
@@ -1381,14 +2311,81 @@ async def _run_file_finder_job(
                 if completion_result:
                     confidence = completion_result.get("confidence", 0)
                     files_found = completion_result.get("files_found", [])
+                    commits_checked = _normalize_phase1_commits(
+                        completion_result.get("commits_checked", [])
+                    )
                     reasoning = completion_result.get("reasoning", "")
+                    criteria_results = _normalize_criteria_results(
+                        completion_result.get("criteria_results", [])
+                    )
+                    raw_evidence = _normalize_evidence(completion_result.get("evidence", []))
+                    evidence, evidence_map = await _validate_and_enrich_evidence(
+                        db, workspace_id, raw_evidence
+                    )
 
-                    if confidence >= CONFIDENCE_THRESHOLD and files_found:
+                    criteria_ok = True
+                    missing_evidence: list[str] = []
+                    failed_required: list[str] = []
+                    if not evidence_map:
+                        evidence_map = {}
+
+                    if criteria_list:
+                        existing = {item["id"]: item for item in criteria_results}
+                        for item in criteria_list:
+                            cid = item.get("id", "")
+                            if not cid:
+                                continue
+                            if cid not in existing:
+                                status = "fail"
+                                criteria_results.append(
+                                    {
+                                        "id": cid,
+                                        "requirement": item.get("requirement", "must"),
+                                        "text": item.get("text", ""),
+                                        "status": status,
+                                    }
+                                )
+
+                    if not criteria_results:
+                        criteria_ok = False
+                    else:
+                        for item in criteria_results:
+                            cid = item.get("id", "")
+                            if cid and not evidence_map.get(cid):
+                                item["status"] = "fail"
+                            if item.get("requirement") != "must":
+                                continue
+                            if item.get("status") != "pass":
+                                failed_required.append(cid)
+                            if not evidence_map.get(cid):
+                                missing_evidence.append(cid)
+                        if failed_required or missing_evidence:
+                            criteria_ok = False
+
+                    if not criteria_ok:
+                        issues: list[str] = []
+                        if failed_required:
+                            issues.append(
+                                "Не выполнены обязательные критерии: " + ", ".join(failed_required)
+                            )
+                        if missing_evidence:
+                            issues.append(
+                                "Нет доказательств по критериям: " + ", ".join(missing_evidence)
+                            )
+                        if issues:
+                            reasoning = (reasoning + "\n\n" + "\n".join(issues)).strip()
+
+                    has_targets = bool(files_found) or bool(commits_checked)
+
+                    if confidence >= CONFIDENCE_THRESHOLD and has_targets and criteria_ok:
                         job.status = "completed"
                         job.result = {
                             "files_found": files_found,
+                            "commits_checked": commits_checked,
                             "reasoning": reasoning,
                             "confidence": confidence,
+                            "criteria_results": criteria_results,
+                            "evidence": evidence,
                             "passed": True,
                         }
                         print(f"[FILE-FINDER] Success! Files: {files_found}", flush=True)
@@ -1396,18 +2393,26 @@ async def _run_file_finder_job(
                         job.status = "completed"
                         job.result = {
                             "files_found": files_found,
+                            "commits_checked": commits_checked,
                             "reasoning": reasoning,
                             "confidence": confidence,
+                            "criteria_results": criteria_results,
+                            "evidence": evidence,
                             "passed": False,
                         }
-                        job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
+                        if not criteria_ok:
+                            job.error_message = "Не пройдены критерии или отсутствуют доказательства"
+                        else:
+                            job.error_message = (
+                                f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
+                            )
                         print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
                 else:
                     # No completion_result after loop exhaustion - should not happen with soft limit
                     # but handle as a fallback
                     print(f"[FILE-FINDER] Loop exhausted without completion result", flush=True)
                     job.status = "failed"
-                    job.error_message = f"Агент не смог завершить поиск (использовано итераций: {iteration})"
+                    job.error_message = "Агент не смог завершить поиск (нет завершения от модели)"
 
                 job.completed_at = now
                 job.updated_at = now
@@ -1717,6 +2722,10 @@ async def check_file_finder(
     if job.result:
         result = FileFinderResult(
             files_found=job.result.get("files_found", []),
+            commits_checked=job.result.get("commits_checked", []),
+            criteria_results=job.result.get("criteria_results", []),
+            evidence=job.result.get("evidence", []),
+            passed=bool(job.result.get("passed")),
             reasoning=job.result.get("reasoning", ""),
             confidence=job.result.get("confidence", 0),
         )

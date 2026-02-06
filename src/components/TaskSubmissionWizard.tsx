@@ -340,12 +340,17 @@ const TaskSubmissionWizard = ({
 
         if (data.status === 'completed') {
           setIsFindingFiles(false);
-          const passed = data.result?.confidence >= 75 && data.result?.filesFound?.length > 0;
+          const filesFound = data.result?.filesFound || [];
+          const commitsChecked = data.result?.commitsChecked || [];
+          const passed =
+            data.result?.passed ??
+            (data.result?.confidence >= 75 &&
+              (filesFound.length > 0 || commitsChecked.length > 0));
           setResultPassed(passed);
           setResultData({
             confidence: data.result?.confidence || 0,
             reasoning: data.result?.reasoning || '',
-            filesFound: data.result?.filesFound || [],
+            filesFound,
             type: 'file-finder'
           });
           setStep('result');

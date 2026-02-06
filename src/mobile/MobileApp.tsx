@@ -1116,7 +1116,11 @@ const MobileApp = () => {
       if (data.status === "completed") {
         const confidence = data.result?.confidence || 0;
         const filesFound = data.result?.filesFound || [];
-        const passed = confidence >= 75 && filesFound.length > 0;
+        const commitsChecked = data.result?.commitsChecked || [];
+        const passed =
+          data.result?.passed ??
+          (confidence >= 75 &&
+            (filesFound.length > 0 || commitsChecked.length > 0));
         setAiFinding(false);
         setAiResult({
           passed,
