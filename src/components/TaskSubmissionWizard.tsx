@@ -1016,7 +1016,7 @@ const TaskSubmissionWizard = ({
                           {phase1Criteria.length > 0 ? `${phase1Criteria.length} шт.` : '—'}
                         </span>
                       </div>
-                      <ScrollArea className="max-h-44 pr-2">
+                      <ScrollArea className="h-44 pr-2">
                         <div className="space-y-2">
                           {phase1Criteria.length > 0 ? (
                             phase1Criteria.map((criterion, index) => (
@@ -1037,9 +1037,6 @@ const TaskSubmissionWizard = ({
                           )}
                         </div>
                       </ScrollArea>
-                      <p className="mt-3 text-sm text-muted-foreground">
-                        Теперь AI проверяет вашу задачу по критериям...
-                      </p>
                     </div>
                   </div>
                 </div>
