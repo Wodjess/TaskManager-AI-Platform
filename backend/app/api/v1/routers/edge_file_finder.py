@@ -1095,6 +1095,9 @@ async def _run_file_finder_job(
         if not job:
             return
 
+        user_prompt = f"Найди файлы, реализующие следующую задачу:\n\n{job.task_description}"
+        task_updated = False
+
         now = datetime.now(timezone.utc)
         job.status = "processing"
         job.updated_at = now
@@ -1112,7 +1115,7 @@ async def _run_file_finder_job(
             system_prompt = _build_system_prompt(job.assignee_git_username)
             messages = [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Найди файлы, реализующие следующую задачу:\n\n{job.task_description}"},
+                {"role": "user", "content": user_prompt},
             ]
 
             print(f"[FILE-FINDER] Starting job {job_id}, model={model_name}, assignee={job.assignee_git_username}", flush=True)
@@ -1123,7 +1126,8 @@ async def _run_file_finder_job(
             iteration = 0
             tool_iterations = 0  # Only counts non-verify_completion tool calls
             limit_exceeded = False  # Soft limit flag
-            
+            rate_limited = False
+
             # Allow extra iterations after limit for soft limit mode
             MAX_LOOP_ITERATIONS = MAX_TOOL_ITERATIONS + 50
 
@@ -1191,12 +1195,21 @@ async def _run_file_finder_job(
                         raise last_error or RuntimeError("LLM request failed")
 
                     if http_response.status_code == 429:
+                        rate_limited = True
+                        now = datetime.now(timezone.utc)
                         job.status = "failed"
                         job.error_message = "Мы превысили rate limit, попробуй обычным способом"
-                        job.completed_at = datetime.now(timezone.utc)
+                        job.result = {
+                            "files_found": [],
+                            "reasoning": job.error_message,
+                            "confidence": 0,
+                            "passed": False,
+                        }
+                        job.completed_at = now
+                        job.updated_at = now
                         await db.commit()
                         print(f"[FILE-FINDER] Rate limit exceeded", flush=True)
-                        return
+                        break
 
                     if http_response.status_code >= 400:
                         raise HTTPException(
@@ -1360,47 +1373,86 @@ async def _run_file_finder_job(
                     break
 
             # Process completion result
-            now = datetime.now(timezone.utc)
-
-            if completion_result:
-                confidence = completion_result.get("confidence", 0)
-                files_found = completion_result.get("files_found", [])
-                reasoning = completion_result.get("reasoning", "")
-
-                if confidence >= CONFIDENCE_THRESHOLD and files_found:
-                    job.status = "completed"
-                    job.result = {
-                        "files_found": files_found,
-                        "reasoning": reasoning,
-                        "confidence": confidence,
-                        "passed": True,
-                    }
-                    print(f"[FILE-FINDER] Success! Files: {files_found}", flush=True)
-                else:
-                    job.status = "completed"
-                    job.result = {
-                        "files_found": files_found,
-                        "reasoning": reasoning,
-                        "confidence": confidence,
-                        "passed": False,
-                    }
-                    job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
-                    print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
+            if rate_limited:
+                now = job.completed_at or datetime.now(timezone.utc)
             else:
-                # No completion_result after loop exhaustion - should not happen with soft limit
-                # but handle as a fallback
-                print(f"[FILE-FINDER] Loop exhausted without completion result", flush=True)
-                job.status = "failed"
-                job.error_message = f"Агент не смог завершить поиск (использовано итераций: {iteration})"
+                now = datetime.now(timezone.utc)
 
-            job.completed_at = now
-            job.updated_at = now
-            await db.commit()
+                if completion_result:
+                    confidence = completion_result.get("confidence", 0)
+                    files_found = completion_result.get("files_found", [])
+                    reasoning = completion_result.get("reasoning", "")
+
+                    if confidence >= CONFIDENCE_THRESHOLD and files_found:
+                        job.status = "completed"
+                        job.result = {
+                            "files_found": files_found,
+                            "reasoning": reasoning,
+                            "confidence": confidence,
+                            "passed": True,
+                        }
+                        print(f"[FILE-FINDER] Success! Files: {files_found}", flush=True)
+                    else:
+                        job.status = "completed"
+                        job.result = {
+                            "files_found": files_found,
+                            "reasoning": reasoning,
+                            "confidence": confidence,
+                            "passed": False,
+                        }
+                        job.error_message = f"Не удалось найти соответствующие файлы (уверенность: {confidence}%)"
+                        print(f"[FILE-FINDER] Failed: confidence={confidence}", flush=True)
+                else:
+                    # No completion_result after loop exhaustion - should not happen with soft limit
+                    # but handle as a fallback
+                    print(f"[FILE-FINDER] Loop exhausted without completion result", flush=True)
+                    job.status = "failed"
+                    job.error_message = f"Агент не смог завершить поиск (использовано итераций: {iteration})"
+
+                job.completed_at = now
+                job.updated_at = now
+                await db.commit()
 
             # Update task.last_ai_verification_at for cooldown (regardless of result)
             if job.task_id:
                 task = await db.get(Task, job.task_id)
                 if task:
+                    verification_history = (
+                        list(task.verification_history) if task.verification_history else []
+                    )
+                    attempt_result: dict[str, Any] = {}
+                    if isinstance(job.result, dict):
+                        attempt_result = dict(job.result)
+                    attempt_result.setdefault("passed", bool(job.result and job.result.get("passed")))
+                    attempt_result.setdefault(
+                        "confidence",
+                        job.result.get("confidence", 0) if isinstance(job.result, dict) else 0,
+                    )
+                    if "feedback" not in attempt_result:
+                        feedback = ""
+                        if isinstance(job.result, dict):
+                            feedback = job.result.get("reasoning") or job.result.get("feedback") or ""
+                        if not feedback and job.error_message:
+                            feedback = job.error_message
+                        if feedback:
+                            attempt_result["feedback"] = feedback
+                    if job.error_message:
+                        attempt_result.setdefault("error", job.error_message)
+
+                    verification_history.append(
+                        {
+                            "timestamp": now.isoformat(),
+                            "type": "file_finder",
+                            "result": attempt_result,
+                        }
+                    )
+                    task.verification_history = verification_history
+                    task.ai_verification_context = user_prompt
+                    task.ai_full_response = {
+                        "type": "file_finder",
+                        "result": job.result,
+                        "error": job.error_message,
+                    }
                     task.last_ai_verification_at = now
                     if user_id:
                         task.last_ai_verification_by = user_id
@@ -1438,6 +1490,7 @@ async def _run_file_finder_job(
                                 )
                     
                     await db.commit()
+                    task_updated = True
                     print(f"[FILE-FINDER] Updated last_ai_verification_at for task {job.task_id}", flush=True)
 
         except Exception as exc:
@@ -1452,6 +1505,37 @@ async def _run_file_finder_job(
             job.completed_at = now
             job.updated_at = now
             await db.commit()
+            if not task_updated and job.task_id:
+                task = await db.get(Task, job.task_id)
+                if task:
+                    verification_history = (
+                        list(task.verification_history) if task.verification_history else []
+                    )
+                    attempt_result = {
+                        "passed": False,
+                        "confidence": 0,
+                        "feedback": job.error_message,
+                        "error": job.error_message,
+                        "files_found": [],
+                    }
+                    verification_history.append(
+                        {
+                            "timestamp": now.isoformat(),
+                            "type": "file_finder",
+                            "result": attempt_result,
+                        }
+                    )
+                    task.verification_history = verification_history
+                    task.ai_verification_context = user_prompt
+                    task.ai_full_response = {
+                        "type": "file_finder",
+                        "result": job.result,
+                        "error": job.error_message,
+                    }
+                    task.last_ai_verification_at = now
+                    if user_id:
+                        task.last_ai_verification_by = user_id
+                    await db.commit()
 
 
 @router.post(

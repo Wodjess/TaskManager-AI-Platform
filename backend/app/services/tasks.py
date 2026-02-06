@@ -400,9 +400,49 @@ def _build_history_context(verification_history: list[dict]) -> str:
     entries: list[str] = []
     for index, attempt in enumerate(verification_history):
         timestamp = attempt.get("timestamp") or ""
+        attempt_type = attempt.get("type") or "commit"
+        result = attempt.get("result") or {}
+
+        if attempt_type == "file_finder":
+            files_found = result.get("files_found") or []
+            feedback = result.get("feedback") or result.get("reasoning") or ""
+            entries.append(
+                "\n".join(
+                    [
+                        f"Attempt {index + 1} ({timestamp}):",
+                        "Method: File Finder",
+                        f"Result: {'PASSED' if result.get('passed') else 'FAILED'} "
+                        f"(Confidence: {result.get('confidence')}%)",
+                        f"Files: {', '.join(files_found) if files_found else 'none'}",
+                        f"Feedback: {feedback}",
+                    ]
+                ).strip()
+            )
+            continue
+
+        if attempt_type == "file_upload":
+            files_uploaded = result.get("files") or []
+            feedback = result.get("feedback") or ""
+            commit_sha = result.get("commit_sha") or ""
+            repo = result.get("repo") or ""
+            entries.append(
+                "\n".join(
+                    [
+                        f"Attempt {index + 1} ({timestamp}):",
+                        "Method: File Upload",
+                        f"Result: {'PASSED' if result.get('passed') else 'FAILED'} "
+                        f"(Confidence: {result.get('confidence')}%)",
+                        f"Files: {', '.join(files_uploaded) if files_uploaded else 'none'}",
+                        f"Repo: {repo}",
+                        f"Commit: {commit_sha[:7] if commit_sha else ''}",
+                        f"Feedback: {feedback}",
+                    ]
+                ).strip()
+            )
+            continue
+
         commit_sha = attempt.get("commit_sha") or ""
         commit_message = attempt.get("commit_message") or ""
-        result = attempt.get("result") or {}
         issues = result.get("issues") or []
         issues_text = (
             f"Issues: {'; '.join(issues)}" if isinstance(issues, list) and issues else ""

@@ -302,6 +302,10 @@ async def _run_file_upload_verification(
     user_id: uuid.UUID | None,
 ):
     """Background task for AI verification of uploaded files."""
+    files_list = [f.get("filename") for f in files_content if f.get("filename")]
+    prompt = None
+    raw_response = None
+    files_info: list[dict] = []
     async with SessionLocal() as db:
         try:
             job = await db.get(FileUploadJob, job_id)
@@ -351,9 +355,10 @@ async def _run_file_upload_verification(
             now = datetime.now(timezone.utc)
             commit_sha = None
             repo_name = None
+            final_passed = bool(passed and confidence >= 75)
 
             # If passed, upload files to repository
-            if passed and confidence >= 75:
+            if final_passed:
                 try:
                     git_service = GitProviderService(db)
                     repo_info = await git_service.find_or_create_uploaded_files_repo(workspace_id)
@@ -410,7 +415,7 @@ Files: {', '.join(f['filename'] for f in files_content)}
             # Update job
             job.status = "completed"
             job.result = {
-                "passed": passed and confidence >= 75,
+                "passed": final_passed,
                 "confidence": confidence,
                 "feedback": feedback,
                 "commit_sha": commit_sha,
@@ -423,11 +428,37 @@ Files: {', '.join(f['filename'] for f in files_content)}
             # Update task
             task = await db.get(Task, task_id)
             if task:
+                verification_history = (
+                    list(task.verification_history) if task.verification_history else []
+                )
+                attempt_result = {
+                    "passed": final_passed,
+                    "confidence": confidence,
+                    "feedback": feedback,
+                    "files": files_list,
+                }
+                if commit_sha:
+                    attempt_result["commit_sha"] = commit_sha
+                if repo_name:
+                    attempt_result["repo"] = repo_name
+                verification_history.append(
+                    {
+                        "timestamp": now.isoformat(),
+                        "type": "file_upload",
+                        "result": attempt_result,
+                    }
+                )
+                task.verification_history = verification_history
+                task.ai_verification_context = prompt or (
+                    f"Проверка загруженных файлов для задачи:\n{task_description}\n"
+                    f"Файлы: {', '.join(files_list) if files_list else 'не указаны'}"
+                )
+                task.ai_full_response = raw_response
                 task.last_ai_verification_at = now
                 if user_id:
                     task.last_ai_verification_by = user_id
                 
-                if passed and confidence >= 75:
+                if final_passed:
                     task.code_review_passed = True
                     task.status = "completed"
                     task.completed_at = now
@@ -472,6 +503,38 @@ Files: {', '.join(f['filename'] for f in files_content)}
                 job.completed_at = now
                 job.updated_at = now
                 await db.commit()
+                task = await db.get(Task, task_id)
+                if task:
+                    verification_history = (
+                        list(task.verification_history) if task.verification_history else []
+                    )
+                    attempt_result = {
+                        "passed": False,
+                        "confidence": 0,
+                        "feedback": job.error_message,
+                        "error": job.error_message,
+                        "files": files_list,
+                    }
+                    verification_history.append(
+                        {
+                            "timestamp": now.isoformat(),
+                            "type": "file_upload",
+                            "result": attempt_result,
+                        }
+                    )
+                    task.verification_history = verification_history
+                    task.ai_verification_context = prompt or (
+                        f"Проверка загруженных файлов для задачи:\n{task_description}\n"
+                        f"Файлы: {', '.join(files_list) if files_list else 'не указаны'}"
+                    )
+                    task.ai_full_response = {
+                        "type": "file_upload",
+                        "error": job.error_message,
+                    }
+                    task.last_ai_verification_at = now
+                    if user_id:
+                        task.last_ai_verification_by = user_id
+                    await db.commit()
 
 
 @router.post(

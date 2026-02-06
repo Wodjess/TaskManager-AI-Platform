@@ -64,6 +64,89 @@ export const VerificationReview = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  const formatAttemptContext = (attempt: any, index: number) => {
+    const timestamp = attempt.timestamp
+      ? new Date(attempt.timestamp).toLocaleString('ru-RU')
+      : 'неизвестно';
+    const inferredType =
+      attempt.type ||
+      (attempt.commit_sha || attempt.commit_message || attempt.commit_author || attempt.files_changed
+        ? 'commit'
+        : attempt.result?.files_found
+        ? 'file_finder'
+        : attempt.result?.files
+        ? 'file_upload'
+        : 'commit');
+    const result = attempt.result || {};
+
+    if (inferredType === 'file_finder') {
+      const filesFound = result.files_found || [];
+      const feedback = result.feedback || result.reasoning || result.error;
+      const lines = [
+        `Попытка ${index + 1} (${timestamp}):`,
+        '• Способ: File-Finder',
+      ];
+      if (result.passed !== undefined || result.confidence !== undefined) {
+        lines.push(
+          `• Результат: ${result.passed ? 'PASSED' : 'FAILED'}${
+            result.confidence !== undefined ? ` (${result.confidence}%)` : ''
+          }`
+        );
+      }
+      lines.push(
+        `• Найденные файлы: ${filesFound.length ? filesFound.join(', ') : 'не найдены'}`
+      );
+      if (feedback) {
+        lines.push(`\nКомментарий AI:\n${feedback}`);
+      }
+      return lines.join('\n');
+    }
+
+    if (inferredType === 'file_upload') {
+      const files = result.files || [];
+      const feedback = result.feedback || result.error;
+      const lines = [
+        `Попытка ${index + 1} (${timestamp}):`,
+        '• Способ: Загрузка файлов',
+        `• Файлы: ${files.length ? files.join(', ') : 'не указаны'}`,
+      ];
+      if (result.repo) {
+        lines.push(`• Репозиторий: ${result.repo}`);
+      }
+      if (result.commit_sha) {
+        lines.push(`• Коммит: ${String(result.commit_sha).substring(0, 7)}`);
+      }
+      if (result.passed !== undefined || result.confidence !== undefined) {
+        lines.push(
+          `• Результат: ${result.passed ? 'PASSED' : 'FAILED'}${
+            result.confidence !== undefined ? ` (${result.confidence}%)` : ''
+          }`
+        );
+      }
+      if (feedback) {
+        lines.push(`\nКомментарий AI:\n${feedback}`);
+      }
+      return lines.join('\n');
+    }
+
+    const commitSha = attempt.commit_sha ? attempt.commit_sha.substring(0, 7) : '—';
+    const commitMessage = attempt.commit_message || '—';
+    const lines = [
+      `Попытка ${index + 1} (${timestamp}):`,
+      `• Коммит: ${commitSha} - ${commitMessage}`,
+    ];
+    if (attempt.commit_author) {
+      lines.push(`• Автор: ${attempt.commit_author}`);
+    }
+    if (attempt.files_changed !== undefined && attempt.files_changed !== null) {
+      lines.push(`• Файлов изменено: ${attempt.files_changed}`);
+    }
+    if (attempt.changes_diff) {
+      lines.push(`\nИзменения в коде:\n${attempt.changes_diff}`);
+    }
+    return lines.join('\n');
+  };
+
   const fetchUsers = async () => {
     if (!currentWorkspaceId) return;
 
@@ -147,22 +230,16 @@ export const VerificationReview = () => {
     // Add each verification attempt as separate context + assistant messages
     if (task.verification_history && Array.isArray(task.verification_history) && task.verification_history.length > 0) {
       task.verification_history.forEach((attempt: any, index: number) => {
-        // Add commit context with diff
-        let commitContext = `Попытка ${index + 1} (${new Date(attempt.timestamp).toLocaleString('ru-RU')}):\n• Коммит: ${attempt.commit_sha?.substring(0, 7)} - ${attempt.commit_message}\n• Автор: ${attempt.commit_author}\n• Файлов изменено: ${attempt.files_changed}`;
-        
-        if (attempt.changes_diff) {
-          commitContext += `\n\nИзменения в коде:\n${attempt.changes_diff}`;
-        }
-        
+        // Add context per attempt type
         initialMessages.push({
           role: 'context',
-          content: commitContext,
+          content: formatAttemptContext(attempt, index),
         });
         
         // Add verification result
         initialMessages.push({
           role: 'assistant',
-          content: JSON.stringify(attempt.result),
+          content: attempt.result ? JSON.stringify(attempt.result) : 'Нет данных',
         });
       });
     } else if (task.ai_full_response?.output) {
