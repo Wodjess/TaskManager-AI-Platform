@@ -37,6 +37,12 @@ interface ToolLogEntry {
   timestamp: string;
 }
 
+interface CriteriaItem {
+  id: string;
+  requirement: 'must' | 'optional';
+  text: string;
+}
+
 interface TaskSubmissionWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -67,6 +73,27 @@ type WizardStep =
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+
+const normalizeCriteria = (raw: unknown): CriteriaItem[] => {
+  if (!Array.isArray(raw)) return [];
+  const normalized = raw
+    .map((item, index) => {
+      if (!item || typeof item !== 'object') return null;
+      const record = item as Record<string, any>;
+      const text = typeof record.text === 'string' ? record.text.trim() : '';
+      if (!text) return null;
+      const idRaw = typeof record.id === 'string' ? record.id.trim() : '';
+      const requirement =
+        record.requirement === 'optional' ? 'optional' : 'must';
+      return {
+        id: idRaw || `C${index + 1}`,
+        requirement,
+        text,
+      };
+    })
+    .filter(Boolean) as CriteriaItem[];
+  return normalized;
+};
 
 const TaskSubmissionWizard = ({ 
   open, 
@@ -104,6 +131,8 @@ const TaskSubmissionWizard = ({
   const [isFindingFiles, setIsFindingFiles] = useState(false);
   const [fileFinderResult, setFileFinderResult] = useState<any>(null);
   const [toolLog, setToolLog] = useState<ToolLogEntry[]>([]);
+  const [phase1Criteria, setPhase1Criteria] = useState<CriteriaItem[]>([]);
+  const [phase1Complete, setPhase1Complete] = useState(false);
   
   // File upload state
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
@@ -146,6 +175,8 @@ const TaskSubmissionWizard = ({
         setVerificationResult(null);
         setFileFinderResult(null);
         setToolLog([]);
+        setPhase1Criteria([]);
+        setPhase1Complete(false);
         setResultPassed(false);
         setResultData(null);
         setIsFindingFiles(false);
@@ -172,6 +203,36 @@ const TaskSubmissionWizard = ({
       pollFileFinderStatus(activeJobData.jobId);
     }
   }, [open, activeJobData]);
+
+  useEffect(() => {
+    const completionEntry = [...toolLog]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.tool === 'submit_files_for_verification' &&
+          entry.status === 'completed'
+      );
+    if (!completionEntry) return;
+    if (!phase1Complete) {
+      setPhase1Complete(true);
+    }
+    const normalized = normalizeCriteria(completionEntry.args?.criteria);
+    if (normalized.length === 0) return;
+    setPhase1Criteria((prev) => {
+      if (
+        prev.length === normalized.length &&
+        prev.every(
+          (item, index) =>
+            item.id === normalized[index]?.id &&
+            item.text === normalized[index]?.text &&
+            item.requirement === normalized[index]?.requirement
+        )
+      ) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, [toolLog, phase1Complete]);
 
   // Load repos when dialog opens
   useEffect(() => {
@@ -280,6 +341,8 @@ const TaskSubmissionWizard = ({
     setIsFindingFiles(true);
     setToolLog([]);
     setFileFinderResult(null);
+    setPhase1Criteria([]);
+    setPhase1Complete(false);
 
     try {
       const data = await api.post<{ jobId?: string; error?: string; detail?: string }>('/edge/start-file-finder', {
@@ -827,6 +890,8 @@ const TaskSubmissionWizard = ({
     );
   };
 
+  const showCriteriaPhase = phase1Complete;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[70vw] h-[90vh] max-w-none p-0 overflow-hidden">
@@ -896,35 +961,86 @@ const TaskSubmissionWizard = ({
                 <Loader2 className="h-16 w-16 animate-spin text-primary" />
                 <h2 className="text-2xl font-bold">AI агент работает...</h2>
                 
-                {/* Tool Log */}
-                <div className="w-full max-w-md mt-6 overflow-hidden">
-                  <div className="space-y-2 transition-all duration-300 ease-out">
-                    {toolLog.slice(-5).map((entry, i) => (
-                      <div 
-                        key={`${entry.tool}-${entry.timestamp}-${i}`}
-                        className={cn(
-                          "flex items-center gap-3 p-3 rounded-lg border transition-all duration-300",
-                          "animate-fade-in",
-                          entry.status === 'completed' && "bg-green-500/10 border-green-500/30",
-                          entry.status === 'running' && "bg-primary/10 border-primary/30 animate-pulse"
-                        )}
-                      >
-                        {entry.status === 'completed' ? (
-                          <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0" />
-                        ) : (
-                          <Loader2 className="w-5 h-5 animate-spin text-primary shrink-0" />
-                        )}
-                        <span className="font-mono text-sm">{entry.tool}</span>
-                        {entry.args && Object.keys(entry.args).length > 0 && (
-                          <span className="text-xs text-muted-foreground truncate max-w-[150px]">
-                            ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                    {toolLog.length === 0 && (
-                      <p className="text-center text-muted-foreground">Инициализация...</p>
+                {/* Tool Log / Criteria Phase */}
+                <div className="w-full max-w-md mt-6">
+                  <div
+                    className={cn(
+                      "overflow-hidden transition-all duration-500 ease-out",
+                      showCriteriaPhase
+                        ? "opacity-0 max-h-0 -translate-y-2 pointer-events-none"
+                        : "opacity-100 max-h-72 translate-y-0"
                     )}
+                  >
+                    <div className="space-y-2">
+                      {toolLog.slice(-5).map((entry, i) => (
+                        <div 
+                          key={`${entry.tool}-${entry.timestamp}-${i}`}
+                          className={cn(
+                            "flex items-center gap-3 p-3 rounded-lg border transition-all duration-300",
+                            "animate-fade-in",
+                            entry.status === 'completed' && "bg-green-500/10 border-green-500/30",
+                            entry.status === 'running' && "bg-primary/10 border-primary/30 animate-pulse"
+                          )}
+                        >
+                          {entry.status === 'completed' ? (
+                            <CheckCircle2 className="w-5 h-5 text-green-500 shrink-0" />
+                          ) : (
+                            <Loader2 className="w-5 h-5 animate-spin text-primary shrink-0" />
+                          )}
+                          <span className="font-mono text-sm">{entry.tool}</span>
+                          {entry.args && Object.keys(entry.args).length > 0 && (
+                            <span className="text-xs text-muted-foreground truncate max-w-[150px]">
+                              ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                      {toolLog.length === 0 && (
+                        <p className="text-center text-muted-foreground">Инициализация...</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className={cn(
+                      "overflow-hidden transition-all duration-500 ease-out",
+                      showCriteriaPhase
+                        ? "opacity-100 max-h-96 translate-y-0"
+                        : "opacity-0 max-h-0 translate-y-2 pointer-events-none"
+                    )}
+                  >
+                    <div className="rounded-lg border bg-muted/30 p-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <h3 className="text-sm font-semibold">Критерии проверки</h3>
+                        <span className="text-xs text-muted-foreground">
+                          {phase1Criteria.length > 0 ? `${phase1Criteria.length} шт.` : '—'}
+                        </span>
+                      </div>
+                      <ScrollArea className="max-h-44 pr-2">
+                        <div className="space-y-2">
+                          {phase1Criteria.length > 0 ? (
+                            phase1Criteria.map((criterion, index) => (
+                              <div
+                                key={`${criterion.id}-${index}`}
+                                className="flex items-start gap-3 rounded-md border bg-background/60 px-3 py-2"
+                              >
+                                <span className="text-xs font-mono text-muted-foreground shrink-0">
+                                  {criterion.id}
+                                </span>
+                                <span className="text-sm">{criterion.text}</span>
+                              </div>
+                            ))
+                          ) : (
+                            <p className="text-sm text-muted-foreground">
+                              Критерии формируются...
+                            </p>
+                          )}
+                        </div>
+                      </ScrollArea>
+                      <p className="mt-3 text-sm text-muted-foreground">
+                        Теперь AI проверяет вашу задачу по критериям...
+                      </p>
+                    </div>
                   </div>
                 </div>
                 

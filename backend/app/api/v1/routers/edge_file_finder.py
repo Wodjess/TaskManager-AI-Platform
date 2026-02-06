@@ -1886,7 +1886,7 @@ async def _run_file_finder_phase(
             provider=provider,
             messages=messages,
             tools=tools,
-            max_tokens=16192,
+            max_tokens=32868,
             stream=False,
         )
         use_responses_api = client.is_responses_api_model(model_name)
