@@ -63,6 +63,12 @@ interface ToolLogEntry {
   timestamp: string;
 }
 
+interface CriteriaItem {
+  id: string;
+  requirement: "must" | "optional";
+  text: string;
+}
+
 interface FileFinderResult {
   passed: boolean;
   confidence: number;
@@ -88,6 +94,27 @@ const RAW_API_URL = import.meta.env.VITE_API_URL || "https://dev.swifttask.ru/ap
 const API_URL = RAW_API_URL.replace(/^['"]+|['"]+$/g, "");
 const MAX_UPLOAD_FILES = 10;
 const MAX_UPLOAD_FILE_SIZE = 50 * 1024 * 1024;
+
+const normalizeCriteria = (raw: unknown): CriteriaItem[] => {
+  if (!Array.isArray(raw)) return [];
+  const normalized = raw
+    .map((item, index) => {
+      if (!item || typeof item !== "object") return null;
+      const record = item as Record<string, any>;
+      const text = typeof record.text === "string" ? record.text.trim() : "";
+      if (!text) return null;
+      const idRaw = typeof record.id === "string" ? record.id.trim() : "";
+      const requirement =
+        record.requirement === "optional" ? "optional" : "must";
+      return {
+        id: idRaw || `C${index + 1}`,
+        requirement,
+        text,
+      };
+    })
+    .filter(Boolean) as CriteriaItem[];
+  return normalized;
+};
 
 const getTelegramInitData = () => {
   const telegram = (window as any).Telegram;
@@ -349,6 +376,8 @@ const MobileApp = () => {
   const [aiFinding, setAiFinding] = useState(false);
   const [aiToolLog, setAiToolLog] = useState<ToolLogEntry[]>([]);
   const [aiResult, setAiResult] = useState<FileFinderResult | null>(null);
+  const [aiPhase1Complete, setAiPhase1Complete] = useState(false);
+  const [aiCriteria, setAiCriteria] = useState<CriteriaItem[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<FileUploadResult | null>(null);
@@ -412,6 +441,8 @@ const MobileApp = () => {
     setAiFinding(false);
     setAiToolLog([]);
     setAiResult(null);
+    setAiPhase1Complete(false);
+    setAiCriteria([]);
     setUploadedFiles([]);
     setIsUploading(false);
     setUploadResult(null);
@@ -431,6 +462,49 @@ const MobileApp = () => {
       uploadPollRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    if (aiToolLog.length === 0) return;
+    const boundaryEntry = [...aiToolLog]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.status === "completed" &&
+          (entry.tool === "submit_files_for_verification" ||
+            entry.tool === "request_phase1_retry")
+      );
+    if (!boundaryEntry) return;
+
+    if (boundaryEntry.tool === "request_phase1_retry") {
+      if (aiPhase1Complete) {
+        setAiPhase1Complete(false);
+      }
+      if (aiCriteria.length > 0) {
+        setAiCriteria([]);
+      }
+      return;
+    }
+
+    if (!aiPhase1Complete) {
+      setAiPhase1Complete(true);
+    }
+    const normalized = normalizeCriteria(boundaryEntry.args?.criteria);
+    if (normalized.length === 0) return;
+    setAiCriteria((prev) => {
+      if (
+        prev.length === normalized.length &&
+        prev.every(
+          (item, index) =>
+            item.id === normalized[index]?.id &&
+            item.text === normalized[index]?.text &&
+            item.requirement === normalized[index]?.requirement
+        )
+      ) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, [aiToolLog, aiPhase1Complete, aiCriteria.length]);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -621,6 +695,8 @@ const MobileApp = () => {
     setAiFinding(false);
     setAiToolLog([]);
     setAiResult(null);
+    setAiPhase1Complete(false);
+    setAiCriteria([]);
   };
 
   const resetUploadState = () => {
@@ -1025,6 +1101,8 @@ const MobileApp = () => {
     const cooldown = checkCooldown(task.last_ai_verification_at);
     if (cooldown.blocked) {
       setAiFinding(false);
+      setAiPhase1Complete(false);
+      setAiCriteria([]);
       setAiResult({
         passed: false,
         confidence: 0,
@@ -1044,6 +1122,8 @@ const MobileApp = () => {
     setAiFinding(true);
     setAiToolLog([]);
     setAiResult(null);
+    setAiPhase1Complete(false);
+    setAiCriteria([]);
 
     try {
       const data = await mobileApi.post<{ jobId?: string; error?: string; detail?: string; resumed?: boolean }>(
@@ -1905,33 +1985,79 @@ const MobileApp = () => {
                         <span>AI агент ищет файлы...</span>
                       </div>
                       <div className="space-y-2">
-                        {aiToolLog.slice(-5).map((entry, idx) => (
-                          <div
-                            key={`${entry.tool}-${entry.timestamp}-${idx}`}
-                            className={`flex items-center gap-2 rounded-md border px-2 py-1 text-xs ${
-                              entry.status === "completed"
-                                ? "border-emerald-500/40 bg-emerald-500/10"
-                                : "border-primary/40 bg-primary/10 animate-pulse"
-                            }`}
-                          >
-                            {entry.status === "completed" ? (
-                              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                            ) : (
-                              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <div
+                          className={`overflow-hidden transition-all duration-500 ease-out ${
+                            aiPhase1Complete
+                              ? "opacity-0 max-h-0 -translate-y-2 pointer-events-none"
+                              : "opacity-100 max-h-64 translate-y-0"
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            {aiToolLog.slice(-5).map((entry, idx) => (
+                              <div
+                                key={`${entry.tool}-${entry.timestamp}-${idx}`}
+                                className={`flex items-center gap-2 rounded-md border px-2 py-1 text-xs ${
+                                  entry.status === "completed"
+                                    ? "border-emerald-500/40 bg-emerald-500/10"
+                                    : "border-primary/40 bg-primary/10 animate-pulse"
+                                }`}
+                              >
+                                {entry.status === "completed" ? (
+                                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                                ) : (
+                                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                                )}
+                                <span className="font-mono">{entry.tool}</span>
+                                {entry.args && Object.keys(entry.args).length > 0 && (
+                                  <span className="text-[11px] text-muted-foreground truncate">
+                                    ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                            {aiToolLog.length === 0 && (
+                              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                Инициализация...
+                              </div>
                             )}
-                            <span className="font-mono">{entry.tool}</span>
-                            {entry.args && Object.keys(entry.args).length > 0 && (
-                              <span className="text-[11px] text-muted-foreground truncate">
-                                ({Object.values(entry.args)[0]?.toString().substring(0, 30)})
+                          </div>
+                        </div>
+
+                        <div
+                          className={`overflow-hidden transition-all duration-500 ease-out ${
+                            aiPhase1Complete
+                              ? "opacity-100 max-h-72 translate-y-0"
+                              : "opacity-0 max-h-0 translate-y-2 pointer-events-none"
+                          }`}
+                        >
+                          <div className="rounded-md border border-border bg-muted/30 p-3 text-foreground">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold">Критерии проверки</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {aiCriteria.length > 0 ? `${aiCriteria.length} шт.` : "—"}
                               </span>
-                            )}
+                            </div>
+                            <div className="mt-2 max-h-40 overflow-y-auto pr-1 space-y-2">
+                              {aiCriteria.length > 0 ? (
+                                aiCriteria.map((criterion, index) => (
+                                  <div
+                                    key={`${criterion.id}-${index}`}
+                                    className="flex items-start gap-2 rounded-md border border-border/60 bg-background/60 px-2 py-1 text-[11px]"
+                                  >
+                                    <span className="font-mono text-muted-foreground shrink-0">
+                                      {criterion.id}
+                                    </span>
+                                    <span className="text-foreground">{criterion.text}</span>
+                                  </div>
+                                ))
+                              ) : (
+                                <div className="text-[11px] text-muted-foreground">
+                                  Критерии формируются...
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        ))}
-                        {aiToolLog.length === 0 && (
-                          <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-                            Инициализация...
-                          </div>
-                        )}
+                        </div>
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         Можете закрыть окно — поиск продолжится в фоне

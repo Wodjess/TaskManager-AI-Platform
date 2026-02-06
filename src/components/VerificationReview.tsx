@@ -80,15 +80,19 @@ export const VerificationReview = () => {
     const result = attempt.result || {};
 
     if (inferredType === 'file_finder') {
-      const filesFound = result.files_found || [];
+      const filesFound = result.files_found || result.filesFound || [];
+      const commitsChecked = result.commits_checked || result.commitsChecked || [];
       const feedback = result.feedback || result.reasoning || result.error;
+      const passed =
+        result.passed ??
+        (result.confidence >= 75 && (filesFound.length > 0 || commitsChecked.length > 0));
       const lines = [
         `Попытка ${index + 1} (${timestamp}):`,
         '• Способ: File-Finder',
       ];
-      if (result.passed !== undefined || result.confidence !== undefined) {
+      if (passed !== undefined || result.confidence !== undefined) {
         lines.push(
-          `• Результат: ${result.passed ? 'PASSED' : 'FAILED'}${
+          `• Результат: ${passed ? 'PASSED' : 'FAILED'}${
             result.confidence !== undefined ? ` (${result.confidence}%)` : ''
           }`
         );
@@ -96,6 +100,17 @@ export const VerificationReview = () => {
       lines.push(
         `• Найденные файлы: ${filesFound.length ? filesFound.join(', ') : 'не найдены'}`
       );
+      if (commitsChecked.length > 0) {
+        const commitsText = commitsChecked
+          .map((commit: any) => {
+            if (typeof commit === 'string') return commit;
+            const repo = commit.repo || 'repo';
+            const sha = (commit.commit_sha || commit.sha || '').substring(0, 7);
+            return `${repo}@${sha}`;
+          })
+          .join(', ');
+        lines.push(`• Найденные коммиты: ${commitsText}`);
+      }
       if (feedback) {
         lines.push(`\nКомментарий AI:\n${feedback}`);
       }
@@ -189,7 +204,13 @@ export const VerificationReview = () => {
         },
       });
 
-      const filtered = response.items.filter((task) => task.ai_verification_context);
+      const filtered = response.items.filter(
+        (task) =>
+          task.ai_verification_context ||
+          (task.verification_history &&
+            Array.isArray(task.verification_history) &&
+            task.verification_history.length > 0)
+      );
       setTasks(filtered || []);
     } catch (error) {
       toast({
