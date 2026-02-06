@@ -195,7 +195,6 @@ async def _run_verification_job(
                         verification_history = list(task.verification_history)[-2:]
 
             files_context = _build_files_context(files)
-            history_context = _build_history_context(verification_history)
             prompt = (
                 "You are a senior code reviewer. Analyze the following code changes and "
                 "determine if they correctly implement the task requirements.\n\n"
@@ -207,8 +206,7 @@ async def _run_verification_job(
                 f"- Author: {commit_info.get('author')}\n"
                 f"- Date: {commit_info.get('date')}\n\n"
                 "## Changed Files:\n"
-                f"{files_context}\n"
-                f"{history_context}\n\n"
+                f"{files_context}\n\n"
                 "## Your Task:\n"
                 "Analyze the code and provide a detailed assessment. You MUST respond "
                 "with a valid JSON object in this exact format:\n\n"

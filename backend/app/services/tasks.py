@@ -542,23 +542,17 @@ class TaskService:
         )
         commit_meta = await git_service.get_commit_meta(workspace_id, repo, commit_sha)
 
-        history_context = _build_history_context(
-            task.verification_history if task else []
-        )
-
         prompt = (
             "You are a code reviewer. Verify if the code changes match the task requirements.\n\n"
             "Task Description:\n"
-            f"{task_description}\n"
-            f"{history_context}\n\n"
+            f"{task_description}\n\n"
             "Current commit being verified:\n"
             f"Commit Message: {commit_meta.get('message')}\n\n"
             "Changed Files:\n"
             f"{commit_changes}\n\n"
             "Analyze if the code properly implements the task. Consider:\n"
             "1. Does the code address the task requirements?\n"
-            "2. Is the implementation complete?\n"
-            "3. IMPORTANT: Consider all previous verification attempts.\n\n"
+            "2. Is the implementation complete?\n\n"
             "Respond with JSON:\n"
             "{\n"
             '  "passed": true/false,\n'
