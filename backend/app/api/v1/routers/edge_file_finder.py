@@ -1844,7 +1844,12 @@ async def _run_file_finder_phase(
     tools: list[dict],
     completion_tool_name: str,
     completion_types: set[str],
+    phase_label: str,
 ) -> tuple[dict | None, bool]:
+    allowed_tool_names = {
+        tool.get("function", {}).get("name", "") for tool in tools if tool.get("function")
+    }
+    print(f"[FILE-FINDER] Phase start: {phase_label}", flush=True)
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -2033,6 +2038,19 @@ async def _run_file_finder_phase(
             except json.JSONDecodeError:
                 tool_args = {}
 
+            if tool_name not in allowed_tool_names:
+                print(
+                    f"[FILE-FINDER] Tool not allowed in {phase_label}: {tool_name}",
+                    flush=True,
+                )
+                result = (
+                    f"Инструмент '{tool_name}' недоступен в этой фазе. "
+                    f"Используй только разрешённые инструменты и заверши фазу "
+                    f"через {completion_tool_name}."
+                )
+            else:
+                result = None
+
             print(f"[FILE-FINDER] Executing tool: {tool_name}", flush=True)
 
             tool_log = job.tool_log or []
@@ -2055,7 +2073,7 @@ async def _run_file_finder_phase(
                     f"Вызови {completion_tool_name} с текущими результатами."
                 )
                 print(f"[FILE-FINDER] Soft limit: blocked {tool_name}", flush=True)
-            else:
+            elif result is None:
                 result = await _execute_tool(db, workspace_id, tool_name, tool_args)
 
             tool_log[-1]["status"] = "completed"
@@ -2103,6 +2121,7 @@ async def _run_file_finder_phase(
         if completion_found:
             break
 
+    print(f"[FILE-FINDER] Phase end: {phase_label}", flush=True)
     return completion_result, rate_limited
 
 
@@ -2160,6 +2179,7 @@ async def _run_file_finder_job(
                 tools=PHASE1_TOOLS,
                 completion_tool_name="submit_files_for_verification",
                 completion_types={"files_selection"},
+                phase_label="phase1",
             )
 
             if rate_limited:
@@ -2181,6 +2201,7 @@ async def _run_file_finder_job(
             rate_limited = False
 
             if not phase1_result:
+                print("[FILE-FINDER] Phase1 did not return completion", flush=True)
                 completion_result = {
                     "type": "completion",
                     "files_found": [],
@@ -2188,6 +2209,7 @@ async def _run_file_finder_job(
                     "confidence": 0,
                 }
             elif not selected_files and not selected_commits:
+                print("[FILE-FINDER] Phase1 returned no files or commits", flush=True)
                 completion_result = {
                     "type": "completion",
                     "files_found": [],
@@ -2220,6 +2242,7 @@ async def _run_file_finder_job(
                         tools=PHASE2_TOOLS,
                         completion_tool_name="verify_completion",
                         completion_types={"completion", "phase1_retry"},
+                        phase_label="phase2",
                     )
 
                     if rate_limited:
@@ -2241,6 +2264,10 @@ async def _run_file_finder_job(
                         break
 
                     retry_attempts += 1
+                    print(
+                        f"[FILE-FINDER] Starting phase1 retry (attempt {retry_attempts}/{MAX_PHASE1_RETRIES})",
+                        flush=True,
+                    )
                     retry_reasoning = completion_result.get("reasoning", "")
                     missing_context = completion_result.get("missing_context", "")
                     files_checked = completion_result.get("files_checked", [])
@@ -2269,12 +2296,14 @@ async def _run_file_finder_job(
                         tools=PHASE1_TOOLS,
                         completion_tool_name="submit_files_for_verification",
                         completion_types={"files_selection"},
+                        phase_label="phase1_retry",
                     )
 
                     if rate_limited:
                         return
 
                     if not phase1_result:
+                        print("[FILE-FINDER] Phase1 retry did not return completion", flush=True)
                         completion_result = {
                             "type": "completion",
                             "files_found": [],
@@ -2289,6 +2318,10 @@ async def _run_file_finder_job(
                     if retry_criteria:
                         criteria_list = _normalize_criteria(criteria_list + retry_criteria)
                     if not retry_files and not retry_commits:
+                        print(
+                            "[FILE-FINDER] Phase1 retry returned no files or commits",
+                            flush=True,
+                        )
                         completion_result = {
                             "type": "completion",
                             "files_found": [],
