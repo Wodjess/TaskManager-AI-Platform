@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { api } from '@/integrations/api/client';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Send, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
+import { Send, CheckCircle2, XCircle, Trash2, Sparkles, LayoutList } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useAuth } from '@/hooks/useAuth';
@@ -528,36 +528,45 @@ export const VerificationReview = () => {
 
       {/* Chat Dialog */}
       <Dialog open={showChatDialog} onOpenChange={(open) => !open && handleCloseChatDialog()}>
-        <DialogContent className="w-[80vw] h-[80vh] max-w-none flex flex-col">
-          <DialogHeader>
-            <div className="flex items-center justify-between">
-              <DialogTitle>{selectedTask?.title}</DialogTitle>
-              <div className="flex items-center gap-2">
+        <DialogContent className="w-[90vw] h-[90vh] max-w-none p-0 flex flex-col outline-none focus:outline-none focus-visible:outline-none focus:ring-0 focus-visible:ring-0 overflow-hidden">
+          <div className="flex items-center justify-between border-b px-6 py-4">
+            <div className="flex items-center gap-3">
+              <Sparkles className="h-5 w-5 text-primary" />
+              <div>
+                <DialogTitle className="text-base">
+                  {selectedTask?.title || 'Проверка ТЗ'}
+                </DialogTitle>
+                <DialogDescription>
+                  История проверок и чат по задаче
+                </DialogDescription>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowCriteriaDialog(true)}
+                title="Критерии проверки"
+              >
+                <LayoutList className="h-4 w-4" />
+              </Button>
+              {isAdmin && selectedTask?.verification_history && selectedTask.verification_history.length > 0 && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setShowCriteriaDialog(true)}
-                  title="Критерии проверки"
+                  onClick={clearVerificationHistory}
+                  className="text-destructive hover:text-destructive"
                 >
-                  📝
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  Очистить историю
                 </Button>
-                {isAdmin && selectedTask?.verification_history && selectedTask.verification_history.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={clearVerificationHistory}
-                    className="text-destructive hover:text-destructive"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Очистить историю
-                  </Button>
-                )}
-              </div>
+              )}
             </div>
-          </DialogHeader>
+          </div>
           
-          <div className="flex-1 overflow-y-auto pr-4 min-h-0">
-            <div className="space-y-4 pb-4">
+          <div className="flex-1 flex flex-col min-h-0 p-6">
+            <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
+              <div className="space-y-4">
               {messages.map((message, index) => {
                 // Try to parse assistant messages as JSON for structured display
                 let parsedContent = null;
@@ -665,23 +674,24 @@ export const VerificationReview = () => {
               )}
               <div ref={messagesEndRef} />
             </div>
-          </div>
+            </div>
 
-          <div className="flex gap-2 pt-4 border-t">
-            <Input
-              value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
-              placeholder="Задайте вопрос о проверке..."
-              disabled={isSending}
-            />
-            <Button
-              onClick={handleSendMessage}
-              disabled={!inputMessage.trim() || isSending}
-              size="icon"
-            >
-              <Send className="h-4 w-4" />
-            </Button>
+            <div className="flex gap-2">
+              <Input
+                value={inputMessage}
+                onChange={(e) => setInputMessage(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
+                placeholder="Задайте вопрос о проверке..."
+                disabled={isSending}
+              />
+              <Button
+                onClick={handleSendMessage}
+                disabled={!inputMessage.trim() || isSending}
+                size="icon"
+              >
+                <Send className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

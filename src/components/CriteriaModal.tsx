@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useToast } from '@/hooks/use-toast';
 import { api } from '@/integrations/api/client';
 import type { CriteriaItem } from '@/types/criteria';
+import { LayoutList } from 'lucide-react';
 
 interface CriteriaModalProps {
   open: boolean;
@@ -128,48 +129,43 @@ export const CriteriaModal = ({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {isReadOnly ? (
-        <DialogContent className="w-[80vw] max-w-3xl p-0">
-          <div className="flex items-center justify-between border-b border-border px-6 py-4">
-            <div>
-              <DialogTitle className="text-lg">Критерии проверки</DialogTitle>
-              <div className="text-xs text-muted-foreground">
-                Проверь, что задача соответствует каждому пункту
+        <DialogContent className="w-[90vw] h-[90vh] max-w-3xl p-0 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b px-6 py-4">
+            <div className="flex items-center gap-3">
+              <LayoutList className="h-5 w-5 text-primary" />
+              <div>
+                <DialogTitle className="text-base">Критерии проверки</DialogTitle>
+                <DialogDescription>
+                  Проверь, что задача соответствует каждому пункту
+                </DialogDescription>
               </div>
             </div>
           </div>
 
-          <div className="px-6 py-5">
-            <div className="rounded-lg border bg-muted/30 p-4">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold">Список критериев</h3>
-                <span className="text-xs text-muted-foreground">
-                  {draft.length > 0 ? `${draft.length} шт.` : '—'}
-                </span>
-              </div>
-              <ScrollArea className="h-[55vh] pr-2">
-                <div className="space-y-3">
-                  {hasCriteria ? (
-                    draft.map((criterion, index) => (
-                      <div
-                        key={`${criterion.id}-${index}`}
-                        className="flex items-start gap-4 rounded-md border bg-background/60 px-4 py-3"
-                      >
-                        <span className="text-xs font-mono text-muted-foreground shrink-0">
-                          {criterion.id}
-                        </span>
-                        <span className="text-base leading-relaxed">{criterion.text}</span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="rounded-lg border border-dashed border-border bg-background/60 px-4 py-6 text-center text-sm text-muted-foreground">
-                      Критерии пока не сформированы.
+          <div className="flex-1 flex flex-col min-h-0 p-6">
+            <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
+              <div className="space-y-3">
+                {hasCriteria ? (
+                  draft.map((criterion, index) => (
+                    <div
+                      key={`${criterion.id}-${index}`}
+                      className="flex items-start gap-4 rounded-md border bg-background/60 px-4 py-3"
+                    >
+                      <span className="text-xs font-mono text-muted-foreground shrink-0">
+                        {criterion.id}
+                      </span>
+                      <span className="text-base leading-relaxed">{criterion.text}</span>
                     </div>
-                  )}
-                </div>
-              </ScrollArea>
+                  ))
+                ) : (
+                  <div className="rounded-lg border border-dashed border-border bg-background/60 px-4 py-6 text-center text-sm text-muted-foreground">
+                    Критерии пока не сформированы.
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="mt-6 flex justify-end">
+            <div className="flex justify-end">
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Закрыть
               </Button>
@@ -177,21 +173,24 @@ export const CriteriaModal = ({
           </div>
         </DialogContent>
       ) : (
-        <DialogContent className="w-[85vw] max-w-4xl p-0">
-          <div className="flex items-center justify-between border-b border-border px-6 py-4">
-            <div>
-              <DialogTitle className="text-lg">Критерии проверки</DialogTitle>
-              <div className="text-xs text-muted-foreground">
-                Чек-лист требований для автоматической проверки задачи
+        <DialogContent className="w-[90vw] h-[90vh] max-w-4xl p-0 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between border-b px-6 py-4">
+            <div className="flex items-center gap-3">
+              <LayoutList className="h-5 w-5 text-primary" />
+              <div>
+                <DialogTitle className="text-base">Критерии проверки</DialogTitle>
+                <DialogDescription>
+                  Чек-лист требований для автоматической проверки задачи
+                </DialogDescription>
               </div>
             </div>
           </div>
 
-          <div className="px-6 py-5">
-            <ScrollArea className="max-h-[60vh] pr-4">
+          <div className="flex-1 flex flex-col min-h-0 p-6">
+            <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
               <div className="space-y-4">
                 {!hasCriteria && (
-                  <div className="rounded-lg border border-dashed border-border bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
+                  <div className="rounded-lg border border-dashed border-border bg-background/60 px-4 py-6 text-center text-sm text-muted-foreground">
                     Критерии пока не сформированы.
                   </div>
                 )}
@@ -258,10 +257,10 @@ export const CriteriaModal = ({
                   </div>
                 )}
               </div>
-            </ScrollArea>
+            </div>
 
             {canEdit && (
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="mb-4 flex flex-wrap items-center gap-3">
                 <Button variant="outline" onClick={handleAdd}>
                   Добавить критерий
                 </Button>
@@ -273,7 +272,7 @@ export const CriteriaModal = ({
               </div>
             )}
 
-            <div className="mt-6 flex justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Закрыть
               </Button>
