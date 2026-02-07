@@ -8,6 +8,11 @@ import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, 
 import { Badge } from '@/components/ui/badge';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
+import { CriteriaModal } from '@/components/CriteriaModal';
+import { useAuth } from '@/hooks/useAuth';
+import { useUserRole } from '@/hooks/useUserRole';
+import { useWorkspace } from '@/hooks/useWorkspace';
+import type { CriteriaItem } from '@/types/criteria';
 
 interface ToolCall {
   name: string;
@@ -28,6 +33,7 @@ interface TaskVerificationChatProps {
     description?: string | null;
     verification_history?: any[];
     ai_verification_context?: string | null;
+    file_finder_criteria?: CriteriaItem[];
   };
 }
 
@@ -84,17 +90,26 @@ const ToolCallsList = ({ toolCalls }: { toolCalls: ToolCall[] }) => {
 
 export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
   const [showDialog, setShowDialog] = useState(false);
+  const [showCriteriaDialog, setShowCriteriaDialog] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [currentToolCalls, setCurrentToolCalls] = useState<ToolCall[]>([]);
   const [streamingContent, setStreamingContent] = useState('');
+  const [criteria, setCriteria] = useState<CriteriaItem[]>(task.file_finder_criteria || []);
   const { toast } = useToast();
+  const { user } = useAuth();
+  const { isAdmin } = useUserRole(user);
+  const { currentWorkspaceId } = useWorkspace();
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streamingContent, currentToolCalls]);
+
+  useEffect(() => {
+    setCriteria(task.file_finder_criteria || []);
+  }, [task.file_finder_criteria]);
 
   const formatAttemptContext = (attempt: any, index: number) => {
     const timestamp = attempt.timestamp
@@ -225,6 +240,11 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
     setInputMessage('');
     setStreamingContent('');
     setCurrentToolCalls([]);
+    setShowCriteriaDialog(false);
+  };
+
+  const handleCriteriaSaved = (updatedCriteria: CriteriaItem[]) => {
+    setCriteria(updatedCriteria);
   };
 
   const handleSendMessage = async () => {
@@ -342,6 +362,14 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
                 </DialogDescription>
               </div>
             </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowCriteriaDialog(true)}
+              title="Критерии проверки"
+            >
+              📝
+            </Button>
           </div>
 
           <div className="flex-1 flex flex-col min-h-0 p-6">
@@ -491,6 +519,15 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
           </div>
         </DialogContent>
       </Dialog>
+      <CriteriaModal
+        open={showCriteriaDialog}
+        onOpenChange={setShowCriteriaDialog}
+        taskId={task.id}
+        workspaceId={currentWorkspaceId}
+        criteria={criteria}
+        canEdit={isAdmin}
+        onSaved={handleCriteriaSaved}
+      />
     </>
   );
 };

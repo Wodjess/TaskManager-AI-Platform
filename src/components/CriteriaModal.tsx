@@ -1,0 +1,235 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useToast } from '@/hooks/use-toast';
+import { api } from '@/integrations/api/client';
+import type { CriteriaItem } from '@/types/criteria';
+
+interface CriteriaModalProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  taskId: string;
+  workspaceId?: string | null;
+  criteria: CriteriaItem[];
+  canEdit: boolean;
+  onSaved?: (criteria: CriteriaItem[]) => void;
+}
+
+const normalizeCriteria = (items: CriteriaItem[]) => {
+  const normalized = items
+    .map((item) => ({
+      id: typeof item.id === 'string' ? item.id.trim() : '',
+      requirement: item.requirement === 'optional' ? 'optional' : 'must',
+      text: typeof item.text === 'string' ? item.text.trim() : '',
+    }))
+    .filter((item) => item.text.length > 0);
+
+  const seen = new Set<string>();
+  let counter = 1;
+  return normalized.map((item) => {
+    let id = item.id;
+    while (!id || seen.has(id)) {
+      id = `C${counter++}`;
+    }
+    seen.add(id);
+    return { ...item, id };
+  });
+};
+
+const getNextId = (items: CriteriaItem[]) => {
+  const numbers = items
+    .map((item) => {
+      const match = String(item.id || '').match(/\d+/);
+      return match ? Number(match[0]) : 0;
+    })
+    .filter((value) => Number.isFinite(value));
+  const maxValue = numbers.length > 0 ? Math.max(...numbers) : 0;
+  return `C${maxValue + 1}`;
+};
+
+export const CriteriaModal = ({
+  open,
+  onOpenChange,
+  taskId,
+  workspaceId,
+  criteria,
+  canEdit,
+  onSaved,
+}: CriteriaModalProps) => {
+  const { toast } = useToast();
+  const [draft, setDraft] = useState<CriteriaItem[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(criteria.map((item) => ({ ...item })));
+    }
+  }, [open, criteria]);
+
+  const hasCriteria = draft.length > 0;
+  const canSave = canEdit && Boolean(workspaceId) && Boolean(taskId);
+
+  const handleAdd = () => {
+    const newId = getNextId(draft);
+    setDraft((prev) => [
+      ...prev,
+      { id: newId, requirement: 'must', text: '' },
+    ]);
+  };
+
+  const handleUpdate = (index: number, patch: Partial<CriteriaItem>) => {
+    setDraft((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleRemove = (index: number) => {
+    setDraft((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const normalizedPreview = useMemo(() => normalizeCriteria(draft), [draft]);
+
+  const handleSave = async () => {
+    if (!canSave) return;
+    setIsSaving(true);
+    try {
+      const normalized = normalizeCriteria(draft);
+      await api.post('/tasks/update', {
+        workspace_uuid: workspaceId,
+        task_id: taskId,
+        patch: {
+          file_finder_criteria: normalized,
+        },
+      });
+
+      toast({
+        title: 'Успешно',
+        description: 'Критерии обновлены',
+      });
+      onSaved?.(normalized);
+      onOpenChange(false);
+    } catch (error) {
+      console.error('Error updating criteria:', error);
+      toast({
+        title: 'Ошибка',
+        description: 'Не удалось обновить критерии',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[80vw] max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>Критерии проверки</DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {!hasCriteria && (
+            <div className="text-sm text-muted-foreground">
+              Критерии не найдены.
+            </div>
+          )}
+
+          {hasCriteria && (
+            <ScrollArea className="max-h-[50vh] pr-4">
+              <div className="space-y-3">
+                {draft.map((item, index) => (
+                  <div key={`${item.id}-${index}`} className="rounded-lg border border-border p-3">
+                    <div className="flex flex-col gap-3 md:flex-row md:items-start">
+                      <div className="w-full md:w-24">
+                        <div className="text-xs text-muted-foreground mb-1">ID</div>
+                        <Input
+                          value={item.id}
+                          onChange={(e) => handleUpdate(index, { id: e.target.value })}
+                          disabled={!canEdit}
+                        />
+                      </div>
+                      <div className="w-full md:w-40">
+                        <div className="text-xs text-muted-foreground mb-1">Тип</div>
+                        <Select
+                          value={item.requirement}
+                          onValueChange={(value) =>
+                            handleUpdate(index, {
+                              requirement: value === 'optional' ? 'optional' : 'must',
+                            })
+                          }
+                          disabled={!canEdit}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="must">Обязательный</SelectItem>
+                            <SelectItem value="optional">Опциональный</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="flex-1">
+                        <div className="text-xs text-muted-foreground mb-1">Формулировка</div>
+                        <Textarea
+                          value={item.text}
+                          onChange={(e) => handleUpdate(index, { text: e.target.value })}
+                          disabled={!canEdit}
+                          rows={2}
+                        />
+                      </div>
+                      {canEdit && (
+                        <div className="pt-6">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleRemove(index)}
+                          >
+                            Удалить
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </ScrollArea>
+          )}
+
+          {!canEdit && (
+            <div className="text-xs text-muted-foreground">
+              Изменение критериев доступно только администраторам.
+            </div>
+          )}
+
+          {canEdit && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={handleAdd}>
+                Добавить критерий
+              </Button>
+              {draft.length > 0 && normalizedPreview.length === 0 && (
+                <div className="text-xs text-muted-foreground self-center">
+                  Заполните хотя бы один критерий перед сохранением.
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              Закрыть
+            </Button>
+            {canEdit && (
+              <Button onClick={handleSave} disabled={isSaving || !workspaceId || !taskId}>
+                {isSaving ? 'Сохранение...' : 'Сохранить'}
+              </Button>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};

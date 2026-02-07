@@ -31,6 +31,7 @@ class TaskResponse(BaseModel):
     ai_verification_context: str | None = None
     ai_full_response: dict | None = None
     verification_history: list | None = None
+    file_finder_criteria: list | None = None
     started_at: datetime | None = None
     estimate_on_completion: bool | None = None
     attachments: list | None = None
@@ -68,6 +69,7 @@ class TaskUpdatePatch(BaseModel):
     ai_reasoning_summary: dict | None = None
     ai_full_response: dict | None = None
     verification_history: list | None = None
+    file_finder_criteria: list | None = None
     started_at: datetime | None = None
     estimate_on_completion: bool | None = None
     attachments: list | None = None

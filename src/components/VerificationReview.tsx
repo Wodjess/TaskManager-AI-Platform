@@ -10,6 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { useUserRole } from '@/hooks/useUserRole';
 import { useAuth } from '@/hooks/useAuth';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import { CriteriaModal } from '@/components/CriteriaModal';
+import type { CriteriaItem } from '@/types/criteria';
 
 interface User {
   id: string;
@@ -25,6 +27,7 @@ interface Task {
   ai_full_response: any;
   ai_reasoning_summary: any;
   verification_history: any;
+  file_finder_criteria?: CriteriaItem[];
 }
 
 interface Message {
@@ -40,6 +43,7 @@ export const VerificationReview = () => {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [showTaskDialog, setShowTaskDialog] = useState(false);
   const [showChatDialog, setShowChatDialog] = useState(false);
+  const [showCriteriaDialog, setShowCriteriaDialog] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -331,6 +335,19 @@ export const VerificationReview = () => {
     setSelectedTask(null);
     setMessages([]);
     setInputMessage('');
+    setShowCriteriaDialog(false);
+  };
+
+  const handleCriteriaSaved = (updatedCriteria: CriteriaItem[]) => {
+    if (!selectedTask) return;
+    setSelectedTask({ ...selectedTask, file_finder_criteria: updatedCriteria });
+    setTasks(prev =>
+      prev.map(task =>
+        task.id === selectedTask.id
+          ? { ...task, file_finder_criteria: updatedCriteria }
+          : task
+      )
+    );
   };
 
   const clearVerificationHistory = async () => {
@@ -451,17 +468,27 @@ export const VerificationReview = () => {
           <DialogHeader>
             <div className="flex items-center justify-between">
               <DialogTitle>{selectedTask?.title}</DialogTitle>
-              {isAdmin && selectedTask?.verification_history && selectedTask.verification_history.length > 0 && (
+              <div className="flex items-center gap-2">
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={clearVerificationHistory}
-                  className="text-destructive hover:text-destructive"
+                  onClick={() => setShowCriteriaDialog(true)}
+                  title="Критерии проверки"
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Очистить историю
+                  📝
                 </Button>
-              )}
+                {isAdmin && selectedTask?.verification_history && selectedTask.verification_history.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={clearVerificationHistory}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Очистить историю
+                  </Button>
+                )}
+              </div>
             </div>
           </DialogHeader>
           
@@ -594,6 +621,15 @@ export const VerificationReview = () => {
           </div>
         </DialogContent>
       </Dialog>
+      <CriteriaModal
+        open={showCriteriaDialog}
+        onOpenChange={setShowCriteriaDialog}
+        taskId={selectedTask?.id || ''}
+        workspaceId={currentWorkspaceId}
+        criteria={selectedTask?.file_finder_criteria || []}
+        canEdit={isAdmin}
+        onSaved={handleCriteriaSaved}
+      />
         </>
       )}
     </div>

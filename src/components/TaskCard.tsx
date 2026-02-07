@@ -9,6 +9,7 @@ import TaskSubmissionWizard from './TaskSubmissionWizard';
 import { TaskVerificationChat } from './TaskVerificationChat';
 import { api, parseAccessToken, getAccessToken } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
+import type { CriteriaItem } from '@/types/criteria';
 
 interface TaskAttachment {
   filename: string;
@@ -38,6 +39,7 @@ interface Task {
   last_ai_verification_by?: string | null;
   verification_history?: any[];
   ai_verification_context?: string | null;
+  file_finder_criteria?: CriteriaItem[];
   attachments?: TaskAttachment[];
 }
 

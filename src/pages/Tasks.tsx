@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import TaskDescription from '@/components/TaskDescription';
 import { api } from '@/integrations/api/client';
 import { useWorkspace } from '@/hooks/useWorkspace';
+import type { CriteriaItem } from '@/types/criteria';
 
 interface Task {
   id: string;
@@ -35,6 +36,7 @@ interface Task {
   last_ai_verification_by?: string | null;
   verification_history?: any[];
   ai_verification_context?: string | null;
+  file_finder_criteria?: CriteriaItem[];
 }
 
 const Tasks = () => {
