@@ -1904,6 +1904,7 @@ async def _validate_and_enrich_evidence(
         snippet = item.get("snippet") or ""
         location = item.get("location") or ""
         criterion_id = item.get("criterion_id") or ""
+        had_line_range = isinstance(start_line, int) and isinstance(end_line, int)
         entry: dict[str, Any] = dict(item)
         entry["valid"] = False
         entry["validation_error"] = ""
@@ -2010,6 +2011,14 @@ async def _validate_and_enrich_evidence(
         if not line_range_valid:
             if not entry["validation_error"]:
                 entry["validation_error"] = "invalid_line_range"
+            if snippet or location or had_line_range:
+                # Soft-validate: file exists but exact snippet/lines not matched.
+                entry["valid"] = True
+                entry["validation_level"] = "soft"
+                enriched.append(entry)
+                if criterion_id:
+                    valid_map.setdefault(criterion_id, []).append(entry)
+                continue
             enriched.append(entry)
             continue
 
@@ -2593,6 +2602,13 @@ async def _run_file_finder_job(
                     evidence, evidence_map = await _validate_and_enrich_evidence(
                         db, workspace_id, raw_evidence, default_branch=default_branch
                     )
+                    soft_validated = sorted(
+                        {
+                            item.get("criterion_id")
+                            for item in evidence
+                            if item.get("validation_level") == "soft" and item.get("criterion_id")
+                        }
+                    )
 
                     criteria_ok = True
                     missing_evidence: list[str] = []
@@ -2669,6 +2685,12 @@ async def _run_file_finder_job(
                             )
                         if issues:
                             reasoning = (reasoning + "\n\n" + "\n".join(issues)).strip()
+                    if soft_validated:
+                        note = (
+                            "Доказательства подтверждены без точного совпадения сниппета по критериям: "
+                            + ", ".join(soft_validated)
+                        )
+                        reasoning = (reasoning + "\n\n" + note).strip()
 
                     has_targets = bool(files_found) or bool(commits_checked)
 
