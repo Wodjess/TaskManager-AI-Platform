@@ -136,9 +136,6 @@ export const CriteriaModal = ({
                 Проверь, что задача соответствует каждому пункту
               </div>
             </div>
-            <div className="text-xs text-muted-foreground">
-              {draft.length > 0 ? `${draft.length} шт.` : '—'}
-            </div>
           </div>
 
           <div className="px-6 py-5">

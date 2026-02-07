@@ -46,6 +46,7 @@ export const VerificationReview = () => {
   const [showCriteriaDialog, setShowCriteriaDialog] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
@@ -192,6 +193,14 @@ export const VerificationReview = () => {
       });
     }
   };
+
+  const filteredUsers = users.filter((user) => {
+    if (!searchQuery.trim()) return true;
+    const query = searchQuery.trim().toLowerCase();
+    const name = (user.full_name || '').toLowerCase();
+    const username = (user.username || '').toLowerCase();
+    return name.includes(query) || username.includes(query);
+  });
 
   const fetchUserTasks = async (userId: string) => {
     if (!currentWorkspaceId) return;
@@ -401,28 +410,58 @@ export const VerificationReview = () => {
         </div>
       ) : (
         <>
-          <div>
-            <h2 className="text-2xl font-bold mb-4">Проверка ТЗ</h2>
-            <p className="text-muted-foreground mb-6">
-              Выберите пользователя для просмотра проверок его задач
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {users.map((user) => (
-          <Button
-            key={user.id}
-            variant="outline"
-            className="h-auto py-4 justify-start"
-            onClick={() => handleUserClick(user)}
-          >
-            <div className="text-left">
-              <div className="font-medium">{user.full_name || user.username || 'Без имени'}</div>
-              <div className="text-sm text-muted-foreground">{user.username}</div>
+          <div className="space-y-6">
+            <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+              <div>
+                <h2 className="text-2xl font-bold">Проверка ТЗ</h2>
+                <p className="text-muted-foreground">
+                  Быстро найдите сотрудника для просмотра проверок задач
+                </p>
+              </div>
+              <div className="w-full md:w-80">
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Поиск по имени или username"
+                />
+              </div>
             </div>
-          </Button>
-        ))}
-      </div>
+
+            <div className="rounded-xl border border-border bg-card/50">
+              <ScrollArea className="max-h-[60vh]">
+                <div className="divide-y divide-border">
+                  {filteredUsers.length === 0 ? (
+                    <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+                      Нет сотрудников по заданному запросу
+                    </div>
+                  ) : (
+                    filteredUsers.map((user) => (
+                      <button
+                        key={user.id}
+                        type="button"
+                        onClick={() => handleUserClick(user)}
+                        className="w-full px-6 py-4 text-left transition-colors hover:bg-muted/40"
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="font-medium">
+                              {user.full_name || user.username || 'Без имени'}
+                            </div>
+                            <div className="text-sm text-muted-foreground">
+                              {user.username || 'username не указан'}
+                            </div>
+                          </div>
+                          <Badge variant="outline" className="text-xs">
+                            Смотреть задачи
+                          </Badge>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          </div>
 
       {/* Task Selection Dialog */}
       <Dialog open={showTaskDialog} onOpenChange={setShowTaskDialog}>
