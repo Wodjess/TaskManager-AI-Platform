@@ -47,6 +47,7 @@ export const VerificationReview = () => {
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [taskSearchQuery, setTaskSearchQuery] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
@@ -225,6 +226,7 @@ export const VerificationReview = () => {
             task.verification_history.length > 0)
       );
       setTasks(filtered || []);
+      setTaskSearchQuery('');
     } catch (error) {
       toast({
         title: 'Ошибка',
@@ -239,6 +241,14 @@ export const VerificationReview = () => {
     await fetchUserTasks(user.id);
     setShowTaskDialog(true);
   };
+
+  const filteredTasks = tasks.filter((task) => {
+    if (!taskSearchQuery.trim()) return true;
+    const query = taskSearchQuery.trim().toLowerCase();
+    const title = (task.title || '').toLowerCase();
+    const description = (task.description || '').toLowerCase();
+    return title.includes(query) || description.includes(query);
+  });
 
   const handleTaskClick = (task: Task) => {
     setSelectedTask(task);
@@ -475,16 +485,23 @@ export const VerificationReview = () => {
               {tasks.length > 0 ? `${tasks.length} шт.` : '—'}
             </div>
           </div>
-          <div className="px-6 py-5">
+          <div className="px-6 py-5 space-y-4">
+            <Input
+              value={taskSearchQuery}
+              onChange={(e) => setTaskSearchQuery(e.target.value)}
+              placeholder="Поиск по названию или описанию"
+            />
             <div className="rounded-lg border border-border bg-card">
               <ScrollArea className="max-h-[60vh]">
                 <div className="divide-y divide-border">
-                  {tasks.length === 0 ? (
+                  {filteredTasks.length === 0 ? (
                     <div className="px-6 py-8 text-center text-sm text-muted-foreground">
-                      Нет задач с проведенной проверкой
+                      {tasks.length === 0
+                        ? 'Нет задач с проведенной проверкой'
+                        : 'Ничего не найдено по запросу'}
                     </div>
                   ) : (
-                    tasks.map((task) => (
+                    filteredTasks.map((task) => (
                       <button
                         key={task.id}
                         type="button"
@@ -500,12 +517,12 @@ export const VerificationReview = () => {
                               </div>
                             )}
                           </div>
-                          <Badge variant="outline" className="text-xs">
-                            Открыть
-                          </Badge>
-                        </div>
-                      </button>
-                    ))
+                        <Badge variant="outline" className="text-xs">
+                          Открыть
+                        </Badge>
+                      </div>
+                    </button>
+                  ))
                   )}
                 </div>
               </ScrollArea>
