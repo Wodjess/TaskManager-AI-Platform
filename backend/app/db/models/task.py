@@ -50,6 +50,9 @@ class Task(Base):
     verification_history: Mapped[list | None] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb")
     )
+    file_finder_criteria: Mapped[list | None] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
     branch: Mapped[str | None] = mapped_column(String)
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

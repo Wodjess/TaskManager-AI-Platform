@@ -37,6 +37,7 @@ Central work item table.
 | `ai_verification_context` | `text` |  |  | nullable |
 | `ai_full_response` | `jsonb` |  |  | nullable |
 | `verification_history` | `jsonb` |  | '[]'::jsonb | nullable |
+| `file_finder_criteria` | `jsonb` |  | '[]'::jsonb | nullable |
 | `branch` | `text` |  |  | nullable |
 | `workspace_id` | `uuid` |  |  | nullable; FK → workspaces(id) ON DELETE SET NULL |
 

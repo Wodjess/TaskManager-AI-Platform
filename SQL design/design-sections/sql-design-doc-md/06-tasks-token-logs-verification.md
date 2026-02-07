@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS public.tasks (
   ai_verification_context text,
   ai_full_response jsonb,
   verification_history jsonb DEFAULT '[]'::jsonb,
+  file_finder_criteria jsonb DEFAULT '[]'::jsonb,
   branch text,
   workspace_id uuid,
   CONSTRAINT tasks_pkey PRIMARY KEY (id),
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS public.tasks (
 | ai_verification_context | text |  |  |  |
 | ai_full_response | jsonb |  |  |  |
 | verification_history | jsonb |  | []::jsonb |  |
+| file_finder_criteria | jsonb |  | []::jsonb |  |
 | branch | text |  |  |  |
 | workspace_id | uuid |  |  | FK, SET NULL |
 

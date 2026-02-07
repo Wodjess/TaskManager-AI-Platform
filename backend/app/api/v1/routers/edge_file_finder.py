@@ -519,7 +519,41 @@ PHASE2_TOOLS = [
 ]
 
 
-def _build_phase1_system_prompt(assignee_username: str) -> str:
+def _build_phase1_user_prompt(
+    task_description: str,
+    criteria: list[dict[str, str]] | None = None,
+) -> str:
+    criteria_lines = ""
+    if criteria:
+        criteria_lines = "\n".join(
+            [
+                f"- {item.get('id', '')}: [{item.get('requirement', 'must')}] {item.get('text', '')}"
+                for item in criteria
+            ]
+        )
+        criteria_lines = (
+            "Чек-лист критериев (используй без изменений):\n"
+            f"{criteria_lines}\n\n"
+        )
+    return (
+        "Фаза 1. Найди файлы, реализующие следующую задачу, "
+        "и передай их на проверку:\n\n"
+        f"{task_description}\n\n"
+        f"{criteria_lines}".rstrip()
+    )
+
+
+def _build_phase1_system_prompt(
+    assignee_username: str,
+    has_cached_criteria: bool = False,
+) -> str:
+    criteria_note = ""
+    if has_cached_criteria:
+        criteria_note = (
+            "\nКРИТЕРИИ:\n"
+            "- Чек-лист критериев уже подготовлен и передан в user prompt.\n"
+            "- Используй его как есть, НЕ создавай новые критерии и НЕ меняй формулировки.\n"
+        )
     return f"""Ты - AI агент фазы 1 (поиск файлов для проверки). Твоя задача - найти минимальный список файлов, которые нужно проверить на соответствие ТЗ. НЕ открывай содержимое файлов и НЕ оценивай выполнение задачи.
 
 ТВОЯ ЗАДАЧА (ФАЗА 1):
@@ -529,6 +563,7 @@ def _build_phase1_system_prompt(assignee_username: str) -> str:
 4. Сформируй чек-лист критериев из ТЗ (id, must/optional, формулировка)
 5. При возможности выбери релевантные коммиты исполнителя (repo + commit_sha + branch)
 6. Заверши фазу 1 вызовом submit_files_for_verification и передай список файлов/коммитов и критерии
+{criteria_note}
 
 ОГРАНИЧЕНИЯ:
 - Ищи только код, написанный исполнителем: {assignee_username}
@@ -1841,6 +1876,7 @@ async def _run_file_finder_phase(
     headers: dict,
     system_prompt: str,
     user_prompt: str,
+    criteria_override: list[dict[str, str]] | None = None,
     tools: list[dict],
     completion_tool_name: str,
     completion_types: set[str],
@@ -2037,6 +2073,12 @@ async def _run_file_finder_phase(
                 tool_args = json.loads(func.get("arguments", "{}"))
             except json.JSONDecodeError:
                 tool_args = {}
+            if criteria_override and tool_name == "submit_files_for_verification":
+                if not isinstance(tool_args, dict):
+                    tool_args = {}
+                else:
+                    tool_args = dict(tool_args)
+                tool_args["criteria"] = criteria_override
 
             if tool_name not in allowed_tool_names:
                 print(
@@ -2136,6 +2178,13 @@ async def _run_file_finder_job(
         if not job:
             return
 
+        task = None
+        cached_criteria: list[dict[str, str]] = []
+        if job.task_id:
+            task = await db.get(Task, job.task_id)
+            if task and isinstance(task.file_finder_criteria, list):
+                cached_criteria = _normalize_criteria(task.file_finder_criteria)
+
         user_prompt = ""
         task_updated = False
 
@@ -2158,12 +2207,15 @@ async def _run_file_finder_job(
                 flush=True,
             )
 
-            phase1_user_prompt = (
-                "Фаза 1. Найди файлы, реализующие следующую задачу, "
-                "и передай их на проверку:\n\n"
-                f"{job.task_description}"
+            criteria_override = cached_criteria if cached_criteria else None
+            phase1_user_prompt = _build_phase1_user_prompt(
+                job.task_description,
+                criteria_override,
             )
-            phase1_system_prompt = _build_phase1_system_prompt(job.assignee_git_username)
+            phase1_system_prompt = _build_phase1_system_prompt(
+                job.assignee_git_username,
+                bool(criteria_override),
+            )
 
             phase1_result, rate_limited = await _run_file_finder_phase(
                 db=db,
@@ -2176,6 +2228,7 @@ async def _run_file_finder_job(
                 headers=headers,
                 system_prompt=phase1_system_prompt,
                 user_prompt=phase1_user_prompt,
+                criteria_override=criteria_override,
                 tools=PHASE1_TOOLS,
                 completion_tool_name="submit_files_for_verification",
                 completion_types={"files_selection"},
@@ -2195,6 +2248,16 @@ async def _run_file_finder_job(
             criteria_list = _normalize_criteria(
                 phase1_result.get("criteria", []) if phase1_result else []
             )
+            if cached_criteria:
+                criteria_list = cached_criteria
+            elif criteria_list:
+                if not task and job.task_id:
+                    task = await db.get(Task, job.task_id)
+                if task:
+                    task.file_finder_criteria = criteria_list
+                    flag_modified(task, "file_finder_criteria")
+                    task.updated_at = datetime.now(timezone.utc)
+                    await db.commit()
 
             completion_result: dict | None = None
             final_user_prompt = phase1_user_prompt
@@ -2293,6 +2356,7 @@ async def _run_file_finder_job(
                         headers=headers,
                         system_prompt=phase1_system_prompt,
                         user_prompt=retry_prompt,
+                        criteria_override=criteria_override,
                         tools=PHASE1_TOOLS,
                         completion_tool_name="submit_files_for_verification",
                         completion_types={"files_selection"},
@@ -2317,6 +2381,14 @@ async def _run_file_finder_job(
                     retry_criteria = _normalize_criteria(phase1_result.get("criteria", []))
                     if retry_criteria:
                         criteria_list = _normalize_criteria(criteria_list + retry_criteria)
+                        if not cached_criteria:
+                            if not task and job.task_id:
+                                task = await db.get(Task, job.task_id)
+                            if task:
+                                task.file_finder_criteria = criteria_list
+                                flag_modified(task, "file_finder_criteria")
+                                task.updated_at = datetime.now(timezone.utc)
+                                await db.commit()
                     if not retry_files and not retry_commits:
                         print(
                             "[FILE-FINDER] Phase1 retry returned no files or commits",
