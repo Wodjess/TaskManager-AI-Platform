@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
-import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
+import { Send, CheckCircle2, XCircle, MessageSquare, Search, Loader2, Sparkles, ChevronDown, ChevronUp, LayoutList } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { readSSEStream, SSEEvent } from '@/utils/sse';
 import MarkdownRenderer from '@/components/MarkdownRenderer';
@@ -367,8 +367,9 @@ export const TaskVerificationChat = ({ task }: TaskVerificationChatProps) => {
               size="sm"
               onClick={() => setShowCriteriaDialog(true)}
               title="Критерии проверки"
+              className="mr-8"
             >
-              📝
+              <LayoutList className="h-4 w-4" />
             </Button>
           </div>
 
