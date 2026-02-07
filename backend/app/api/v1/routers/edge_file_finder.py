@@ -620,6 +620,8 @@ def _build_phase2_system_prompt(assignee_username: str) -> str:
   вызови request_phase1_retry и укажи полное reasoning + кратко чего не хватает (missing_context),
   а также список файлов и коммитов, которые уже проверил (files_checked, commits_checked).
 - Правило: если по критерию нет доказательства в коде/диффе — этот критерий считается НЕ выполненным.
+- Для каждого критерия из чек-листа (особенно must) добавь минимум одно evidence с criterion_id,
+  РОВНО равным ID критерия (например "C3") без добавления текста/описаний.
 - Если чек-лист критериев не передан, сформируй его из ТЗ и используй в verify_completion.
 - В verify_completion всегда передавай commits_checked, если проверял коммиты.
 - В evidence обязательно указывай repo, file_path и либо line range (start_line/end_line), либо snippet.
@@ -1784,6 +1786,13 @@ def _normalize_criterion_id(value: str) -> str:
     raw = (value or "").strip().upper()
     if not raw:
         return ""
+    # Try to extract a canonical C<number> even if extra text is present.
+    match = re.search(r"C[^0-9]*([0-9]+)", raw)
+    if match:
+        return f"C{match.group(1)}"
+    match = re.search(r"([0-9]+)", raw)
+    if match:
+        return f"C{match.group(1)}"
     raw = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$", "", raw)
     raw = raw.replace(" ", "")
     if re.fullmatch(r"C?\d+", raw):
@@ -2505,6 +2514,11 @@ async def _run_file_finder_job(
                         completion_result.get("criteria_results", [])
                     )
                     raw_evidence = _normalize_evidence(completion_result.get("evidence", []))
+                    evidence_mentions: dict[str, list[dict[str, Any]]] = {}
+                    for item in raw_evidence:
+                        cid = item.get("criterion_id") or ""
+                        if cid:
+                            evidence_mentions.setdefault(cid, []).append(item)
                     evidence, evidence_map = await _validate_and_enrich_evidence(
                         db, workspace_id, raw_evidence
                     )
@@ -2512,6 +2526,7 @@ async def _run_file_finder_job(
                     criteria_ok = True
                     missing_evidence: list[str] = []
                     failed_required: list[str] = []
+                    unverified_required: list[str] = []
                     if not evidence_map:
                         evidence_map = {}
 
@@ -2542,14 +2557,21 @@ async def _run_file_finder_job(
                     else:
                         for item in criteria_results:
                             cid = item.get("id", "")
-                            if cid and not evidence_map.get(cid):
+                            has_any_evidence = bool(evidence_mentions.get(cid))
+                            has_valid_evidence = bool(evidence_map.get(cid))
+                            if cid and not has_any_evidence:
                                 item["status"] = "fail"
                             if item.get("requirement") != "must":
                                 continue
                             if item.get("status") != "pass":
-                                failed_required.append(cid)
-                            if not evidence_map.get(cid):
-                                missing_evidence.append(cid)
+                                if cid:
+                                    failed_required.append(cid)
+                            if not has_any_evidence:
+                                if cid:
+                                    missing_evidence.append(cid)
+                            elif not has_valid_evidence:
+                                if cid:
+                                    unverified_required.append(cid)
                         if failed_required or missing_evidence:
                             criteria_ok = False
 
@@ -2562,6 +2584,11 @@ async def _run_file_finder_job(
                         if missing_evidence:
                             issues.append(
                                 "Нет доказательств по критериям: " + ", ".join(missing_evidence)
+                            )
+                        if unverified_required:
+                            issues.append(
+                                "Не удалось автоматически валидировать доказательства по критериям: "
+                                + ", ".join(unverified_required)
                             )
                         if issues:
                             reasoning = (reasoning + "\n\n" + "\n".join(issues)).strip()

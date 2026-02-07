@@ -481,9 +481,6 @@ export const VerificationReview = () => {
                 {selectedUser?.full_name || selectedUser?.username}
               </div>
             </div>
-            <div className="text-xs text-muted-foreground">
-              {tasks.length > 0 ? `${tasks.length} шт.` : '—'}
-            </div>
           </div>
           <div className="px-6 py-5 space-y-4">
             <Input
