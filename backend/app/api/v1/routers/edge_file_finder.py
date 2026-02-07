@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -1672,7 +1673,7 @@ def _normalize_criteria(raw_criteria: list[object] | None) -> list[dict[str, str
         requirement = (item.get("requirement") or item.get("type") or "must").strip().lower()
         if requirement not in ("must", "optional"):
             requirement = "must"
-        cid = (item.get("id") or item.get("key") or "").strip()
+        cid = _normalize_criterion_id(item.get("id") or item.get("key") or "")
         normalized.append({"id": cid, "requirement": requirement, "text": text})
     # Fill missing ids
     counter = 1
@@ -1699,15 +1700,15 @@ def _normalize_criteria_results(raw_results: list[object] | None) -> list[dict[s
         if not isinstance(item, dict):
             continue
         text = (item.get("text") or item.get("criterion") or item.get("title") or "").strip()
-        if not text:
-            continue
         requirement = (item.get("requirement") or item.get("type") or "must").strip().lower()
         if requirement not in ("must", "optional"):
             requirement = "must"
         status = (item.get("status") or "").strip().lower()
         if status not in ("pass", "fail", "partial", "unknown"):
             status = "unknown"
-        cid = (item.get("id") or item.get("key") or "").strip()
+        cid = _normalize_criterion_id(item.get("id") or item.get("key") or "")
+        if not text and not cid:
+            continue
         normalized.append(
             {"id": cid, "requirement": requirement, "text": text, "status": status}
         )
@@ -1734,7 +1735,9 @@ def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any
     for item in raw_evidence:
         if not isinstance(item, dict):
             continue
-        criterion_id = (item.get("criterion_id") or item.get("criterionId") or "").strip()
+        criterion_id = _normalize_criterion_id(
+            item.get("criterion_id") or item.get("criterionId") or item.get("criterion") or item.get("id") or ""
+        )
         repo = (item.get("repo") or "").strip()
         commit_sha = (item.get("commit_sha") or item.get("commitSha") or "").strip()
         file_path = (item.get("file_path") or item.get("filePath") or "").strip()
@@ -1777,6 +1780,38 @@ def _hash_snippet(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _normalize_criterion_id(value: str) -> str:
+    raw = (value or "").strip().upper()
+    if not raw:
+        return ""
+    raw = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$", "", raw)
+    raw = raw.replace(" ", "")
+    if re.fullmatch(r"C?\d+", raw):
+        digits = raw[1:] if raw.startswith("C") else raw
+        return f"C{digits}"
+    return raw
+
+
+def _find_snippet_line_range(lines: list[str], snippet: str) -> tuple[int, int] | None:
+    snippet_lines = [line.strip() for line in snippet.splitlines() if line.strip()]
+    if not snippet_lines:
+        return None
+    max_start = len(lines) - len(snippet_lines)
+    if max_start < 0:
+        return None
+    for idx in range(max_start + 1):
+        if lines[idx].strip() != snippet_lines[0]:
+            continue
+        matched = True
+        for offset, snippet_line in enumerate(snippet_lines[1:], start=1):
+            if lines[idx + offset].strip() != snippet_line:
+                matched = False
+                break
+        if matched:
+            return idx + 1, idx + len(snippet_lines)
+    return None
+
+
 async def _validate_and_enrich_evidence(
     db: AsyncSession,
     workspace_id: str,
@@ -1799,6 +1834,7 @@ async def _validate_and_enrich_evidence(
         start_line = item.get("start_line")
         end_line = item.get("end_line")
         snippet = item.get("snippet") or ""
+        location = item.get("location") or ""
         criterion_id = item.get("criterion_id") or ""
         entry: dict[str, Any] = dict(item)
         entry["valid"] = False
@@ -1828,28 +1864,73 @@ async def _validate_and_enrich_evidence(
         lines = content.splitlines()
         snippet_text = ""
 
+        line_range_valid = False
         if isinstance(start_line, int) and isinstance(end_line, int):
-            if start_line < 1 or end_line < start_line or end_line > len(lines):
+            if 1 <= start_line <= end_line <= len(lines):
+                snippet_text = "\n".join(lines[start_line - 1 : end_line])
+                line_range_valid = True
+            else:
+                start_line = None
+                end_line = None
+
+        if not line_range_valid:
+            if snippet:
+                # Try exact snippet match first
+                idx = content.find(snippet)
+                if idx != -1:
+                    prefix = content[:idx]
+                    start_line = prefix.count("\n") + 1
+                    end_line = start_line + snippet.count("\n")
+                    snippet_text = snippet
+                    entry["start_line"] = start_line
+                    entry["end_line"] = end_line
+                    line_range_valid = True
+                else:
+                    # Fallback: match by stripped lines
+                    line_range = _find_snippet_line_range(lines, snippet)
+                    if line_range:
+                        start_line, end_line = line_range
+                        snippet_text = "\n".join(lines[start_line - 1 : end_line])
+                        entry["start_line"] = start_line
+                        entry["end_line"] = end_line
+                        line_range_valid = True
+                    elif location:
+                        found_line = next(
+                            (idx for idx, line in enumerate(lines) if location in line),
+                            None,
+                        )
+                        if found_line is not None:
+                            start_line = found_line + 1
+                            end_line = start_line
+                            snippet_text = lines[found_line]
+                            entry["start_line"] = start_line
+                            entry["end_line"] = end_line
+                            line_range_valid = True
+                        else:
+                            entry["validation_error"] = "snippet_not_found"
+                    else:
+                        entry["validation_error"] = "snippet_not_found"
+
+            elif location:
+                found_line = next(
+                    (idx for idx, line in enumerate(lines) if location in line),
+                    None,
+                )
+                if found_line is not None:
+                    start_line = found_line + 1
+                    end_line = start_line
+                    snippet_text = lines[found_line]
+                    entry["start_line"] = start_line
+                    entry["end_line"] = end_line
+                    line_range_valid = True
+                else:
+                    entry["validation_error"] = "location_not_found"
+            else:
+                entry["validation_error"] = "no_line_range_or_snippet"
+
+        if not line_range_valid:
+            if not entry["validation_error"]:
                 entry["validation_error"] = "invalid_line_range"
-                enriched.append(entry)
-                continue
-            snippet_text = "\n".join(lines[start_line - 1 : end_line])
-        elif snippet:
-            # Try to locate snippet in file content
-            idx = content.find(snippet)
-            if idx == -1:
-                entry["validation_error"] = "snippet_not_found"
-                enriched.append(entry)
-                continue
-            # Compute line range from position
-            prefix = content[:idx]
-            start_line = prefix.count("\n") + 1
-            end_line = start_line + snippet.count("\n")
-            snippet_text = snippet
-            entry["start_line"] = start_line
-            entry["end_line"] = end_line
-        else:
-            entry["validation_error"] = "no_line_range_or_snippet"
             enriched.append(entry)
             continue
 
@@ -2435,21 +2516,26 @@ async def _run_file_finder_job(
                         evidence_map = {}
 
                     if criteria_list:
-                        existing = {item["id"]: item for item in criteria_results}
+                        existing = {item["id"]: item for item in criteria_results if item.get("id")}
                         for item in criteria_list:
                             cid = item.get("id", "")
                             if not cid:
                                 continue
-                            if cid not in existing:
-                                status = "fail"
-                                criteria_results.append(
-                                    {
-                                        "id": cid,
-                                        "requirement": item.get("requirement", "must"),
-                                        "text": item.get("text", ""),
-                                        "status": status,
-                                    }
-                                )
+                            existing_item = existing.get(cid)
+                            if existing_item:
+                                if not existing_item.get("text"):
+                                    existing_item["text"] = item.get("text", "")
+                                if existing_item.get("requirement") not in ("must", "optional"):
+                                    existing_item["requirement"] = item.get("requirement", "must")
+                                continue
+                            criteria_results.append(
+                                {
+                                    "id": cid,
+                                    "requirement": item.get("requirement", "must"),
+                                    "text": item.get("text", ""),
+                                    "status": "fail",
+                                }
+                            )
 
                     if not criteria_results:
                         criteria_ok = False
