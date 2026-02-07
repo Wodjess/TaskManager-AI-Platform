@@ -10,7 +10,7 @@ from sqlalchemy import or_, update
 
 from app.api.v1.api import api_router
 from app.core.config import settings
-from app.db.models import FileFinderJob
+from app.db.models import FileFinderJob, Task
 from app.db.session import SessionLocal
 from app.scheduler import start_scheduler, stop_scheduler
 
@@ -43,6 +43,19 @@ async def cleanup_stale_file_finder_jobs():
 
         if result.rowcount > 0:
             logger.info(f"Cleaned up {result.rowcount} stale file finder job(s)")
+
+
+async def reset_ai_verification_cooldowns():
+    """Reset AI verification cooldown timestamps on startup."""
+    async with SessionLocal() as session:
+        result = await session.execute(
+            update(Task)
+            .where(Task.last_ai_verification_at.isnot(None))
+            .values(last_ai_verification_at=None)
+        )
+        await session.commit()
+        if result.rowcount > 0:
+            logger.info(f"Reset AI verification cooldowns for {result.rowcount} task(s)")
 
 
 async def start_telegram_bot():
@@ -81,6 +94,7 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting application...")
     await cleanup_stale_file_finder_jobs()
+    await reset_ai_verification_cooldowns()
     start_scheduler()
     await start_telegram_bot()
     yield
