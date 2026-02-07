@@ -418,7 +418,7 @@ export const VerificationReview = () => {
                   Быстро найдите сотрудника для просмотра проверок задач
                 </p>
               </div>
-              <div className="w-full md:w-80">
+              <div className="w-full md:w-80 pr-1 overflow-visible">
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -427,39 +427,37 @@ export const VerificationReview = () => {
               </div>
             </div>
 
-            <div className="rounded-xl border border-border bg-card/50">
-              <ScrollArea className="max-h-[60vh]">
-                <div className="divide-y divide-border">
-                  {filteredUsers.length === 0 ? (
-                    <div className="px-6 py-8 text-center text-sm text-muted-foreground">
-                      Нет сотрудников по заданному запросу
-                    </div>
-                  ) : (
-                    filteredUsers.map((user) => (
-                      <button
-                        key={user.id}
-                        type="button"
-                        onClick={() => handleUserClick(user)}
-                        className="w-full px-6 py-4 text-left transition-colors hover:bg-muted/40"
-                      >
-                        <div className="flex items-center justify-between gap-4">
-                          <div>
-                            <div className="font-medium">
-                              {user.full_name || user.username || 'Без имени'}
-                            </div>
-                            <div className="text-sm text-muted-foreground">
-                              {user.username || 'username не указан'}
-                            </div>
+            <div className="rounded-lg border border-border bg-card">
+              <div className="divide-y divide-border">
+                {filteredUsers.length === 0 ? (
+                  <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+                    Нет сотрудников по заданному запросу
+                  </div>
+                ) : (
+                  filteredUsers.map((user) => (
+                    <button
+                      key={user.id}
+                      type="button"
+                      onClick={() => handleUserClick(user)}
+                      className="w-full px-6 py-4 text-left transition-colors hover:bg-muted/40"
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <div className="font-medium">
+                            {user.full_name || user.username || 'Без имени'}
                           </div>
-                          <Badge variant="outline" className="text-xs">
-                            Смотреть задачи
-                          </Badge>
+                          <div className="text-sm text-muted-foreground">
+                            {user.username || 'username не указан'}
+                          </div>
                         </div>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </ScrollArea>
+                        <Badge variant="outline" className="text-xs">
+                          Смотреть задачи
+                        </Badge>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           </div>
 
