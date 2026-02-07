@@ -463,39 +463,54 @@ export const VerificationReview = () => {
 
       {/* Task Selection Dialog */}
       <Dialog open={showTaskDialog} onOpenChange={setShowTaskDialog}>
-        <DialogContent className="w-[80vw] max-w-none">
-          <DialogHeader>
-            <DialogTitle>
-              Выберите задачу - {selectedUser?.full_name || selectedUser?.username}
-            </DialogTitle>
-          </DialogHeader>
-          <ScrollArea className="max-h-[60vh]">
-            <div className="space-y-2">
-              {tasks.length === 0 ? (
-                <p className="text-muted-foreground text-center py-8">
-                  Нет задач с проведенной проверкой
-                </p>
-              ) : (
-                tasks.map((task) => (
-                  <Button
-                    key={task.id}
-                    variant="outline"
-                    className="w-full h-auto py-3 justify-start text-left"
-                    onClick={() => handleTaskClick(task)}
-                  >
-                    <div className="flex-1">
-                      <div className="font-medium">{task.title}</div>
-                      {task.description && (
-                        <div className="text-sm text-muted-foreground line-clamp-2 mt-1">
-                          {task.description}
-                        </div>
-                      )}
-                    </div>
-                  </Button>
-                ))
-              )}
+        <DialogContent className="w-[80vw] max-w-4xl p-0">
+          <div className="flex items-center justify-between border-b border-border px-6 py-4">
+            <div>
+              <DialogTitle className="text-lg">Задачи сотрудника</DialogTitle>
+              <div className="text-xs text-muted-foreground">
+                {selectedUser?.full_name || selectedUser?.username}
+              </div>
             </div>
-          </ScrollArea>
+            <div className="text-xs text-muted-foreground">
+              {tasks.length > 0 ? `${tasks.length} шт.` : '—'}
+            </div>
+          </div>
+          <div className="px-6 py-5">
+            <div className="rounded-lg border border-border bg-card">
+              <ScrollArea className="max-h-[60vh]">
+                <div className="divide-y divide-border">
+                  {tasks.length === 0 ? (
+                    <div className="px-6 py-8 text-center text-sm text-muted-foreground">
+                      Нет задач с проведенной проверкой
+                    </div>
+                  ) : (
+                    tasks.map((task) => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        onClick={() => handleTaskClick(task)}
+                        className="w-full px-6 py-4 text-left transition-colors hover:bg-muted/40"
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="font-medium">{task.title}</div>
+                            {task.description && (
+                              <div className="text-sm text-muted-foreground line-clamp-2 mt-1">
+                                {task.description}
+                              </div>
+                            )}
+                          </div>
+                          <Badge variant="outline" className="text-xs">
+                            Открыть
+                          </Badge>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          </div>
         </DialogContent>
       </Dialog>
 
