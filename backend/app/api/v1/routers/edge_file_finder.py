@@ -1705,8 +1705,16 @@ def _normalize_criteria_results(raw_results: list[object] | None) -> list[dict[s
         requirement = (item.get("requirement") or item.get("type") or "must").strip().lower()
         if requirement not in ("must", "optional"):
             requirement = "must"
-        status = (item.get("status") or "").strip().lower()
-        if status not in ("pass", "fail", "partial", "unknown"):
+        status_raw = (item.get("status") or "").strip().lower()
+        if status_raw in ("pass", "fail", "partial", "unknown"):
+            status = status_raw
+        elif any(token in status_raw for token in ("pass", "ok", "done", "выполн")):
+            status = "pass"
+        elif any(token in status_raw for token in ("fail", "error", "не выполн", "ошиб")):
+            status = "fail"
+        elif any(token in status_raw for token in ("partial", "part", "част")):
+            status = "partial"
+        else:
             status = "unknown"
         cid = _normalize_criterion_id(item.get("id") or item.get("key") or "")
         if not text and not cid:
@@ -1730,6 +1738,47 @@ def _normalize_criteria_results(raw_results: list[object] | None) -> list[dict[s
     return deduped
 
 
+def _normalize_evidence_file_path(repo: str, file_path: str) -> str:
+    normalized = (file_path or "").strip().replace("\\", "/")
+    normalized = normalized.lstrip("/")
+    repo_value = (repo or "").strip()
+    if repo_value:
+        prefix = f"{repo_value}/"
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix):]
+        else:
+            repo_name = repo_value.split("/")[-1]
+            repo_prefix = f"{repo_name}/"
+            if normalized.startswith(repo_prefix):
+                normalized = normalized[len(repo_prefix):]
+    return normalized
+
+
+def _clean_snippet(snippet: str) -> str:
+    if not snippet:
+        return ""
+    text = snippet.replace("\r\n", "\n").replace("\r", "\n").strip()
+    lines = [line for line in text.splitlines() if line.strip() and not line.strip().startswith("```")]
+    if not lines:
+        return ""
+    diff_like = sum(
+        1
+        for line in lines
+        if line.lstrip().startswith(("+", "-")) and not line.lstrip().startswith(("+++", "---"))
+    )
+    if diff_like >= max(1, len(lines) // 2):
+        cleaned: list[str] = []
+        for line in lines:
+            stripped = line.lstrip()
+            if stripped.startswith(("+", "-")) and not stripped.startswith(("+++", "---")):
+                indent = " " * (len(line) - len(stripped))
+                cleaned.append(f"{indent}{stripped[1:]}")
+            else:
+                cleaned.append(line)
+        lines = cleaned
+    return "\n".join(lines).strip()
+
+
 def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any]]:
     if not raw_evidence:
         return []
@@ -1751,6 +1800,7 @@ def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any
         summary = (item.get("summary") or item.get("evidence") or "").strip()
         if not criterion_id or not repo or not file_path or not summary:
             continue
+        file_path = _normalize_evidence_file_path(repo, file_path)
         try:
             start_line = int(start_line) if start_line is not None else None
         except (TypeError, ValueError):
@@ -1759,6 +1809,7 @@ def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any
             end_line = int(end_line) if end_line is not None else None
         except (TypeError, ValueError):
             end_line = None
+        snippet = _clean_snippet(snippet)
         if snippet and len(snippet) > 300:
             snippet = snippet[:300]
         normalized.append(
@@ -1825,6 +1876,7 @@ async def _validate_and_enrich_evidence(
     db: AsyncSession,
     workspace_id: str,
     evidence: list[dict[str, Any]],
+    default_branch: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
     """Validate evidence against current file content and enrich with hashes."""
     if not evidence:
@@ -1834,6 +1886,13 @@ async def _validate_and_enrich_evidence(
     content_cache: dict[tuple[str, str, str], str | None] = {}
     enriched: list[dict[str, Any]] = []
     valid_map: dict[str, list[dict[str, Any]]] = {}
+
+    def _candidate_refs(commit_sha: str, branch: str, fallback: str | None) -> list[str]:
+        refs: list[str] = []
+        for ref in (commit_sha, branch, fallback, "main", "master"):
+            if ref and ref not in refs:
+                refs.append(ref)
+        return refs
 
     for item in evidence:
         repo = item.get("repo") or ""
@@ -1854,21 +1913,32 @@ async def _validate_and_enrich_evidence(
             enriched.append(entry)
             continue
 
-        ref = commit_sha or branch
-        cache_key = (repo, ref, file_path)
-        if cache_key not in content_cache:
-            try:
-                content_cache[cache_key] = await git_service.get_file_content(
-                    workspace_id, repo, file_path, ref
-                )
-            except HTTPException:
-                content_cache[cache_key] = None
+        content = None
+        resolved_ref = ""
+        for ref in _candidate_refs(commit_sha, branch, default_branch):
+            cache_key = (repo, ref, file_path)
+            if cache_key not in content_cache:
+                try:
+                    content_cache[cache_key] = await git_service.get_file_content(
+                        workspace_id, repo, file_path, ref
+                    )
+                except HTTPException:
+                    content_cache[cache_key] = None
+            content = content_cache.get(cache_key)
+            if content:
+                resolved_ref = ref
+                break
 
-        content = content_cache.get(cache_key)
         if not content:
             entry["validation_error"] = "file_not_found_or_unavailable"
             enriched.append(entry)
             continue
+        if resolved_ref:
+            if commit_sha and resolved_ref != commit_sha:
+                entry["commit_sha"] = ""
+                entry["branch"] = resolved_ref
+            elif not commit_sha and resolved_ref != branch:
+                entry["branch"] = resolved_ref
 
         lines = content.splitlines()
         snippet_text = ""
@@ -2519,8 +2589,9 @@ async def _run_file_finder_job(
                         cid = item.get("criterion_id") or ""
                         if cid:
                             evidence_mentions.setdefault(cid, []).append(item)
+                    default_branch = task.branch if task and task.branch else None
                     evidence, evidence_map = await _validate_and_enrich_evidence(
-                        db, workspace_id, raw_evidence
+                        db, workspace_id, raw_evidence, default_branch=default_branch
                     )
 
                     criteria_ok = True
@@ -2551,6 +2622,12 @@ async def _run_file_finder_job(
                                     "status": "fail",
                                 }
                             )
+
+                    if evidence_map:
+                        for item in criteria_results:
+                            cid = item.get("id", "")
+                            if cid and evidence_map.get(cid) and item.get("status") != "pass":
+                                item["status"] = "pass"
 
                     if not criteria_results:
                         criteria_ok = False
