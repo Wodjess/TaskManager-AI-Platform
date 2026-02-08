@@ -4,7 +4,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
 import { AuthBackground } from '@/components/AuthBackground';
@@ -28,7 +27,6 @@ const Auth = () => {
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission>('default');
   const location = useLocation();
   const inviteToken = new URLSearchParams(location.search).get('invite')?.trim() || '';
-  const [activeTab, setActiveTab] = useState(inviteToken ? 'signup' : 'signin');
   const [inviteInfo, setInviteInfo] = useState<{
     invitation_id: string;
     email: string;
@@ -57,7 +55,6 @@ const Auth = () => {
       return;
     }
 
-    setActiveTab('signup');
     setInviteLoading(true);
     setInviteError(null);
 
@@ -228,64 +225,57 @@ const Auth = () => {
             <CardTitle className="text-2xl text-foreground">
               Swift Task
             </CardTitle>
-            <CardDescription>Войдите в свой аккаунт</CardDescription>
+            <CardDescription>
+              {inviteToken ? 'Завершите регистрацию' : 'Войдите в свой аккаунт'}
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="signin">Вход</TabsTrigger>
-                <TabsTrigger value="signup">Регистрация</TabsTrigger>
-              </TabsList>
-              
-              <TabsContent value="signin">
-                <form onSubmit={handleSignIn} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="signin-email">Email</Label>
-                    <Input id="signin-email" name="email" type="email" placeholder="nick@example.com" required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="signin-password">Пароль</Label>
-                    <Input id="signin-password" name="password" type="password" placeholder="Введите пароль" required />
-                  </div>
-                  <Button type="submit" className="w-full" disabled={isLoading}>
-                    {isLoading ? 'Входим...' : 'Войти'}
-                  </Button>
-                </form>
-              </TabsContent>
-              
-              <TabsContent value="signup">
-                <form onSubmit={handleSignUp} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="signup-email">Email</Label>
-                    <Input
-                      id="signup-email"
-                      name="email"
-                      type="email"
-                      placeholder="your@example.com"
-                      required
-                      value={signupEmail}
-                      onChange={(e) => setSignupEmail(e.target.value)}
-                      readOnly={Boolean(inviteInfo)}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="signup-username">Имя пользователя</Label>
-                    <Input id="signup-username" name="username" type="text" placeholder="Введите имя пользователя" required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="signup-fullname">Полное имя</Label>
-                    <Input id="signup-fullname" name="fullName" type="text" placeholder="Введите полное имя" required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="signup-password">Пароль</Label>
-                    <Input id="signup-password" name="password" type="password" placeholder="Создайте пароль" required />
-                  </div>
-                  <Button type="submit" className="w-full" disabled={isLoading}>
-                    {isLoading ? 'Регистрируемся...' : 'Зарегистрироваться'}
-                  </Button>
-                </form>
-              </TabsContent>
-            </Tabs>
+            {inviteToken ? (
+              <form onSubmit={handleSignUp} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="signup-email">Email</Label>
+                  <Input
+                    id="signup-email"
+                    name="email"
+                    type="email"
+                    placeholder="your@example.com"
+                    required
+                    value={signupEmail}
+                    onChange={(e) => setSignupEmail(e.target.value)}
+                    readOnly={Boolean(inviteInfo)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signup-username">Имя пользователя</Label>
+                  <Input id="signup-username" name="username" type="text" placeholder="Введите имя пользователя" required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signup-fullname">Полное имя</Label>
+                  <Input id="signup-fullname" name="fullName" type="text" placeholder="Введите полное имя" required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signup-password">Пароль</Label>
+                  <Input id="signup-password" name="password" type="password" placeholder="Создайте пароль" required />
+                </div>
+                <Button type="submit" className="w-full" disabled={isLoading}>
+                  {isLoading ? 'Регистрируемся...' : 'Зарегистрироваться'}
+                </Button>
+              </form>
+            ) : (
+              <form onSubmit={handleSignIn} className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="signin-email">Email</Label>
+                  <Input id="signin-email" name="email" type="email" placeholder="nick@example.com" required />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="signin-password">Пароль</Label>
+                  <Input id="signin-password" name="password" type="password" placeholder="Введите пароль" required />
+                </div>
+                <Button type="submit" className="w-full" disabled={isLoading}>
+                  {isLoading ? 'Входим...' : 'Войти'}
+                </Button>
+              </form>
+            )}
           </CardContent>
         </Card>
       </div>
