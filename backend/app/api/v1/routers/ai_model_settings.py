@@ -7,11 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_db, get_current_user
+from app.core.deps import get_db, require_super_admin
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.app_role import AppRole
-from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai_model_setting import (
     AIModelSettingBulkCreateRequest,
     AIModelSettingCreateRequest,
@@ -20,8 +18,6 @@ from app.schemas.ai_model_setting import (
 )
 
 router = APIRouter(prefix="/ai-model-settings", tags=["ai-model-settings"])
-
-ADMIN_ROLES = {AppRole.ADMIN}
 
 
 def _to_response(setting: AIModelSetting) -> AIModelSettingResponse:
@@ -37,24 +33,12 @@ def _to_response(setting: AIModelSetting) -> AIModelSettingResponse:
     )
 
 
-async def _ensure_admin_access(
-    db: AsyncSession, user: AuthCredentials, workspace_id: str
-) -> None:
-    if user.is_super_admin:
-        return
-    membership = await WorkspaceMember.fetch_member(db, user.id, workspace_id)
-    if not membership or membership.role not in ADMIN_ROLES:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
-
-
 @router.get("")
 async def list_ai_model_settings(
     workspace_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(get_current_user),
+    _current_user: AuthCredentials = Depends(require_super_admin),
 ) -> list[AIModelSettingResponse]:
-    await _ensure_admin_access(db, current_user, workspace_id)
-
     result = await db.execute(
         select(AIModelSetting)
         .where(AIModelSetting.workspace_id == workspace_id)
@@ -68,13 +52,12 @@ async def list_ai_model_settings(
 async def bulk_create_ai_model_settings(
     payload: AIModelSettingBulkCreateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(get_current_user),
+    _current_user: AuthCredentials = Depends(require_super_admin),
 ) -> dict:
     if not payload.items:
         return {"status": "ok"}
 
     workspace_id = payload.items[0].workspace_id
-    await _ensure_admin_access(db, current_user, workspace_id)
 
     for item in payload.items:
         if item.workspace_id != workspace_id:
@@ -102,7 +85,7 @@ async def update_ai_model_setting(
     setting_id: str,
     payload: AIModelSettingUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(get_current_user),
+    _current_user: AuthCredentials = Depends(require_super_admin),
 ) -> AIModelSettingResponse:
     try:
         setting_uuid = uuid.UUID(setting_id)
@@ -112,8 +95,6 @@ async def update_ai_model_setting(
     setting = await db.get(AIModelSetting, setting_uuid)
     if not setting:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Setting not found")
-
-    await _ensure_admin_access(db, current_user, str(setting.workspace_id))
 
     updates = payload.model_dump(exclude_unset=True)
     if "updated_at" in updates and updates["updated_at"]:

@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
 import { Plus, Building2, Users, Key, Mail, Trash2, Edit, Shield, Settings, Loader2 } from 'lucide-react';
+import { ModelsTab } from '@/components/ModelsTab';
 
 interface Workspace {
   id: string;
@@ -597,142 +598,165 @@ const SuperAdminPanel = () => {
                   </Dialog>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-6">
-                {/* Members section */}
-                <div>
-                  <h3 className="font-semibold mb-3 flex items-center gap-2">
-                    <Users className="w-4 h-4" />
-                    Участники ({workspaceMembers.length})
-                  </h3>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Пользователь</TableHead>
-                        <TableHead>Роль</TableHead>
-                        <TableHead>Добавлен</TableHead>
-                        <TableHead className="w-[50px]"></TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {workspaceMembers.map((member) => (
-                        <TableRow key={member.id}>
-                          <TableCell>
-                            <div>
-                              <div className="font-medium">{member.profiles?.username || 'Unknown'}</div>
-                              <div className="text-sm text-muted-foreground">
-                                {member.profiles?.full_name || ''}
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={getRoleBadgeVariant(member.role)}>
-                              {getRoleLabel(member.role)}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-muted-foreground">
-                            {new Date(member.created_at).toLocaleDateString('ru-RU')}
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => setDeleteUserDialog({
-                                open: true,
-                                userId: member.user_id,
-                                username: member.profiles?.username || 'Unknown'
-                              })}
-                            >
-                              <Trash2 className="w-4 h-4 text-destructive" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {workspaceMembers.length === 0 && (
-                        <TableRow>
-                          <TableCell colSpan={4} className="text-center text-muted-foreground">
-                            Нет участников
-                          </TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
+              <CardContent>
+                <Tabs defaultValue="members" className="space-y-4">
+                  <TabsList>
+                    <TabsTrigger value="members" className="flex items-center gap-2">
+                      <Users className="w-4 h-4" />
+                      Участники
+                    </TabsTrigger>
+                    <TabsTrigger value="secrets" className="flex items-center gap-2">
+                      <Key className="w-4 h-4" />
+                      Секреты
+                    </TabsTrigger>
+                    <TabsTrigger value="models" className="flex items-center gap-2">
+                      <Settings className="w-4 h-4" />
+                      Модели
+                    </TabsTrigger>
+                  </TabsList>
 
-                {/* Secrets section */}
-                <div>
-                  <h3 className="font-semibold mb-3 flex items-center gap-2">
-                    <Key className="w-4 h-4" />
-                    API Ключи и секреты
-                  </h3>
-                  <div className="space-y-4">
-                    <div className="flex gap-2">
-                      <Select value={newSecretKey} onValueChange={setNewSecretKey}>
-                        <SelectTrigger className="w-[200px]">
-                          <SelectValue placeholder="Выберите ключ" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="GITLAB_TOKEN">GITLAB_TOKEN</SelectItem>
-                          <SelectItem value="GITLAB_URL">GITLAB_URL</SelectItem>
-                          <SelectItem value="GITHUB_TOKEN">GITHUB_TOKEN</SelectItem>
-                          <SelectItem value="OPENAI_KEY">OPENAI_KEY</SelectItem>
-                          <SelectItem value="DEEPSEEK_API_KEY">DEEPSEEK_API_KEY</SelectItem>
-                          <SelectItem value="GOOGLE_API_KEY">GOOGLE_API_KEY</SelectItem>
-                          <SelectItem value="GEMINI_API_KEY">GEMINI_API_KEY</SelectItem>
-                          <SelectItem value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <Input
-                        type="password"
-                        value={newSecretValue}
-                        onChange={(e) => setNewSecretValue(e.target.value)}
-                        placeholder="Значение секрета"
-                        className="flex-1"
-                      />
-                      <Button
-                        onClick={handleAddSecret}
-                        disabled={isLoading || !newSecretKey || !newSecretValue.trim()}
-                      >
-                        <Plus className="w-4 h-4" />
-                      </Button>
-                    </div>
-
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Ключ</TableHead>
-                          <TableHead>Добавлен</TableHead>
-                          <TableHead className="w-[50px]"></TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {workspaceSecrets.map((secret) => (
-                          <TableRow key={secret.id}>
-                            <TableCell className="font-mono">{secret.secret_key}</TableCell>
-                            <TableCell className="text-muted-foreground">
-                              {new Date(secret.created_at).toLocaleDateString('ru-RU')}
-                            </TableCell>
-                            <TableCell>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => handleDeleteSecret(secret.id)}
-                              >
-                                <Trash2 className="w-4 h-4 text-destructive" />
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                        {workspaceSecrets.length === 0 && (
+                  <TabsContent value="members" className="space-y-6">
+                    <div>
+                      <h3 className="font-semibold mb-3 flex items-center gap-2">
+                        <Users className="w-4 h-4" />
+                        Участники ({workspaceMembers.length})
+                      </h3>
+                      <Table>
+                        <TableHeader>
                           <TableRow>
-                            <TableCell colSpan={3} className="text-center text-muted-foreground">
-                              Нет добавленных секретов
-                            </TableCell>
+                            <TableHead>Пользователь</TableHead>
+                            <TableHead>Роль</TableHead>
+                            <TableHead>Добавлен</TableHead>
+                            <TableHead className="w-[50px]"></TableHead>
                           </TableRow>
-                        )}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </div>
+                        </TableHeader>
+                        <TableBody>
+                          {workspaceMembers.map((member) => (
+                            <TableRow key={member.id}>
+                              <TableCell>
+                                <div>
+                                  <div className="font-medium">{member.profiles?.username || 'Unknown'}</div>
+                                  <div className="text-sm text-muted-foreground">
+                                    {member.profiles?.full_name || ''}
+                                  </div>
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant={getRoleBadgeVariant(member.role)}>
+                                  {getRoleLabel(member.role)}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-muted-foreground">
+                                {new Date(member.created_at).toLocaleDateString('ru-RU')}
+                              </TableCell>
+                              <TableCell>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => setDeleteUserDialog({
+                                    open: true,
+                                    userId: member.user_id,
+                                    username: member.profiles?.username || 'Unknown'
+                                  })}
+                                >
+                                  <Trash2 className="w-4 h-4 text-destructive" />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                          {workspaceMembers.length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={4} className="text-center text-muted-foreground">
+                                Нет участников
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="secrets" className="space-y-6">
+                    <div>
+                      <h3 className="font-semibold mb-3 flex items-center gap-2">
+                        <Key className="w-4 h-4" />
+                        API Ключи и секреты
+                      </h3>
+                      <div className="space-y-4">
+                        <div className="flex gap-2">
+                          <Select value={newSecretKey} onValueChange={setNewSecretKey}>
+                            <SelectTrigger className="w-[200px]">
+                              <SelectValue placeholder="Выберите ключ" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="GITLAB_TOKEN">GITLAB_TOKEN</SelectItem>
+                              <SelectItem value="GITLAB_URL">GITLAB_URL</SelectItem>
+                              <SelectItem value="GITHUB_TOKEN">GITHUB_TOKEN</SelectItem>
+                              <SelectItem value="OPENAI_KEY">OPENAI_KEY</SelectItem>
+                              <SelectItem value="DEEPSEEK_API_KEY">DEEPSEEK_API_KEY</SelectItem>
+                              <SelectItem value="GOOGLE_API_KEY">GOOGLE_API_KEY</SelectItem>
+                              <SelectItem value="GEMINI_API_KEY">GEMINI_API_KEY</SelectItem>
+                              <SelectItem value="ANTHROPIC_API_KEY">ANTHROPIC_API_KEY</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <Input
+                            type="password"
+                            value={newSecretValue}
+                            onChange={(e) => setNewSecretValue(e.target.value)}
+                            placeholder="Значение секрета"
+                            className="flex-1"
+                          />
+                          <Button
+                            onClick={handleAddSecret}
+                            disabled={isLoading || !newSecretKey || !newSecretValue.trim()}
+                          >
+                            <Plus className="w-4 h-4" />
+                          </Button>
+                        </div>
+
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Ключ</TableHead>
+                              <TableHead>Добавлен</TableHead>
+                              <TableHead className="w-[50px]"></TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {workspaceSecrets.map((secret) => (
+                              <TableRow key={secret.id}>
+                                <TableCell className="font-mono">{secret.secret_key}</TableCell>
+                                <TableCell className="text-muted-foreground">
+                                  {new Date(secret.created_at).toLocaleDateString('ru-RU')}
+                                </TableCell>
+                                <TableCell>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => handleDeleteSecret(secret.id)}
+                                  >
+                                    <Trash2 className="w-4 h-4 text-destructive" />
+                                  </Button>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                            {workspaceSecrets.length === 0 && (
+                              <TableRow>
+                                <TableCell colSpan={3} className="text-center text-muted-foreground">
+                                  Нет добавленных секретов
+                                </TableCell>
+                              </TableRow>
+                            )}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="models" className="space-y-6">
+                    <ModelsTab workspaceId={selectedWorkspace.id} />
+                  </TabsContent>
+                </Tabs>
               </CardContent>
             </Card>
           )}

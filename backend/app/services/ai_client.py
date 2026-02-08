@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.workspace_secret import WorkspaceSecret
+from app.services.ai_model_defaults import get_default_action_settings
 
 MODEL_ALIASES = {
     "deepseek v3.2 thinking": "deepseek-reasoner",
@@ -530,81 +531,7 @@ class AIClient:
 
     def _get_default_action_settings(self, action_key: str) -> dict | None:
         """Return default settings for known action keys."""
-        defaults = {
-            "creation_space": {
-                "action_name": "Creation Space",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/responses",
-            },
-            "daily_summary": {
-                "action_name": "Суммаризация дня",
-                "model_name": "gpt-5-mini",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "commits_chat": {
-                "action_name": "Чат о коммитах",
-                "model_name": "gpt-5-mini",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "code_verification": {
-                "action_name": "Верификация кода задач",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "continue_verification": {
-                "action_name": "Продолжение верификации кода",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "task_hours_estimation": {
-                "action_name": "Оценка задач",
-                "model_name": "gpt-5-mini",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "commit_hours_estimation": {
-                "action_name": "Оценка часов коммитов",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "documentation_chat": {
-                "action_name": "Чат по документации",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "documentation_query_expansion": {
-                "action_name": "Расширение запроса документации",
-                "model_name": "gpt-5-mini",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "documentation_generation": {
-                "action_name": "Обновление документации",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "tasks_knowledge_chat": {
-                "action_name": "База знаний задач",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-            "task_help_chat": {
-                "action_name": "Помощник по задаче",
-                "model_name": "gpt-5.1-codex-max",
-                "api_provider": "openai",
-                "api_endpoint": "https://api.openai.com/v1/chat/completions",
-            },
-        }
-        return defaults.get(action_key)
+        return get_default_action_settings(action_key)
 
     async def _get_api_key(self, workspace_id: uuid.UUID, provider: str) -> str:
         secret_keys = PROVIDER_SECRET_KEYS.get(provider)

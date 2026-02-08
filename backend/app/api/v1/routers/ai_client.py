@@ -4,17 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_db, get_current_user
+from app.core.deps import get_db, get_current_user, require_super_admin
 from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.auth_credentials import AuthCredentials
-from app.db.models.app_role import AppRole
-from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.ai import ChatRequest, ChatResponse, ChangeModelRequest, ChangeModelResponse
 from app.services.ai_client import AIClient
 
 router = APIRouter(tags=["ai-client"])
-
-ADMIN_ROLES = {AppRole.ADMIN}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -53,18 +49,9 @@ async def chat_endpoint(
 async def change_model(
     payload: ChangeModelRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(get_current_user),
+    _current_user: AuthCredentials = Depends(require_super_admin),
 ) -> ChangeModelResponse:
     # SEC-005: access token must be supplied via Authorization: Bearer <jwt>
-
-    if not current_user.is_super_admin:
-        membership = await WorkspaceMember.fetch_member(
-            db, current_user.id, str(payload.workspace_uuid)
-        )
-        if not membership or membership.role not in ADMIN_ROLES:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
-            )
 
     setting = AIModelSetting(
         workspace_id=payload.workspace_uuid,

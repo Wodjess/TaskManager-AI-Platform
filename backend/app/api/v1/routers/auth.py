@@ -41,6 +41,7 @@ from app.schemas.auth import (
     TokenPair,
     WorkspaceCreateRequest,
 )
+from app.services.ai_model_defaults import build_default_ai_model_settings
 from app.services.invitation_email import hash_invitation_token
 from app.services.invitations import create_invitation_and_send
 
@@ -300,6 +301,7 @@ async def create_workspace(
 
     # IMPORTANT: Constraint "1 user -> 1 workspace".
     # super_admin is global and does not need membership in every workspace.
+    db.add_all(build_default_ai_model_settings(workspace.id))
 
     await db.commit()
     return {"workspace_id": str(workspace.id)}

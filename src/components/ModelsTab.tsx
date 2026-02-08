@@ -26,6 +26,9 @@ interface TokenUsageSummary {
   total_tokens: number;
   request_count: number;
 }
+interface ModelsTabProps {
+  workspaceId?: string;
+}
 
 // Available models by provider
 const OPENAI_MODELS = [{
@@ -73,53 +76,59 @@ const EMBEDDING_MODEL = "text-embedding-3-large";
 const EMBEDDING_ACTION_KEY = "documentation_embeddings";
 const GOOGLE_ENDPOINT_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
 const ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages";
+const OPENAI_EMBEDDINGS_ENDPOINT = "https://api.openai.com/v1/embeddings";
 
 // Default AI actions that should exist for each workspace
 const DEFAULT_ACTIONS = [{
   action_key: "daily_summary",
   action_name: "Суммаризация дня",
-  default_model: "gpt-5-mini",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "commits_chat",
   action_name: "Чат о коммитах",
-  default_model: "gpt-5-mini",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "code_verification",
   action_name: "Верификация кода задач",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "continue_verification",
   action_name: "Продолжение верификации кода",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "task_completion_estimation",
   action_name: "Оценка времени выполнения задачи",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
+}, {
+  action_key: "task_hours_estimation",
+  action_name: "Оценка задач",
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "commit_hours_estimation",
   action_name: "Оценка часов коммитов",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "documentation_chat",
   action_name: "Чат по документации",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "documentation_query_expansion",
   action_name: "Расширение запроса документации",
-  default_model: "gpt-5-mini",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "documentation_generation",
   action_name: "Обновление документации",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "documentation_embeddings",
   action_name: "Индексация документации",
@@ -128,38 +137,38 @@ const DEFAULT_ACTIONS = [{
 }, {
   action_key: "tasks_knowledge_chat",
   action_name: "База знаний задач",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "task_help_chat",
   action_name: "Помощник по задаче",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "creation_space",
   action_name: "Creation Space",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "file_finder",
   action_name: "AI поиск и оценка",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "file_upload_verification",
   action_name: "Верификация загруженных файлов",
-  default_model: "gpt-5.1-codex-max",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }, {
   action_key: "file_upload_estimation",
   action_name: "Оценка времени загрузки файлов",
-  default_model: "gpt-5-mini",
-  default_provider: "openai"
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
 }];
 const getDefaultModelForProvider = (provider: string) => {
   switch (provider) {
     case "deepseek":
-      return DEEPSEEK_MODELS[0].value;
+      return DEEPSEEK_MODELS.find(model => model.value === "deepseek-reasoner")?.value ?? DEEPSEEK_MODELS[0].value;
     case "google":
       return GOOGLE_MODELS[1]?.value ?? GOOGLE_MODELS[0].value;
     case "anthropic":
@@ -171,7 +180,7 @@ const getDefaultModelForProvider = (provider: string) => {
 const getApiEndpointForProvider = (provider: string) => {
   switch (provider) {
     case "deepseek":
-      return "https://api.deepseek.com/v1/chat/completions";
+      return "https://api.deepseek.com/chat/completions";
     case "google":
       return GOOGLE_ENDPOINT_TEMPLATE;
     case "anthropic":
@@ -192,7 +201,7 @@ const getProviderLabel = (provider: string) => {
       return "OpenAI";
   }
 };
-export const ModelsTab = () => {
+export const ModelsTab = ({ workspaceId }: ModelsTabProps) => {
   const [models, setModels] = useState<ModelSetting[]>([]);
   const [editedModels, setEditedModels] = useState<Record<string, {
     model_name?: string;
@@ -204,21 +213,25 @@ export const ModelsTab = () => {
   const {
     toast
   } = useToast();
-  const {
-    currentWorkspaceId,
-    loading: workspaceLoading
-  } = useWorkspace();
+  const { currentWorkspaceId, loading: workspaceLoading } = useWorkspace();
+  const activeWorkspaceId = workspaceId ?? currentWorkspaceId;
+  const isWorkspaceLoading = workspaceId ? false : workspaceLoading;
   const [isCreatingDefaults, setIsCreatingDefaults] = useState(false);
   useEffect(() => {
-    if (!workspaceLoading && currentWorkspaceId) {
-      fetchModels();
-      fetchTokenUsage();
+    if (!isWorkspaceLoading && activeWorkspaceId) {
+      setModels([]);
+      setTokenUsage([]);
+      setEditedModels({});
+      fetchModels(activeWorkspaceId);
+      fetchTokenUsage(activeWorkspaceId);
     }
-  }, [currentWorkspaceId, workspaceLoading]);
-  const fetchModels = async () => {
-    if (!currentWorkspaceId) return;
+  }, [activeWorkspaceId, isWorkspaceLoading]);
+  const fetchModels = async (workspaceIdOverride?: string) => {
+    const workspaceIdToUse = workspaceIdOverride ?? activeWorkspaceId;
+    if (!workspaceIdToUse) return;
+    setIsLoading(true);
     try {
-      const data = await api.get<ModelSetting[]>(`/ai-model-settings?workspace_id=${currentWorkspaceId}`);
+      const data = await api.get<ModelSetting[]>(`/ai-model-settings?workspace_id=${workspaceIdToUse}`);
       setModels(data || []);
     } catch (error) {
       console.error("Error fetching models:", error);
@@ -231,8 +244,9 @@ export const ModelsTab = () => {
       setIsLoading(false);
     }
   };
-  const fetchTokenUsage = async () => {
-    if (!currentWorkspaceId) return;
+  const fetchTokenUsage = async (workspaceIdOverride?: string) => {
+    const workspaceIdToUse = workspaceIdOverride ?? activeWorkspaceId;
+    if (!workspaceIdToUse) return;
     try {
       const now = new Date();
       const firstDay = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
@@ -243,7 +257,7 @@ export const ModelsTab = () => {
         prompt_tokens: number;
         completion_tokens: number;
         total_tokens: number;
-      }[]>(`/token-usage?workspace_id=${currentWorkspaceId}&from=${firstDay}&to=${lastDay}`);
+      }[]>(`/token-usage?workspace_id=${workspaceIdToUse}&from=${firstDay}&to=${lastDay}`);
       const aggregated: Record<string, TokenUsageSummary> = {};
       (data || []).forEach(log => {
         const key = log.action_key;
@@ -268,16 +282,16 @@ export const ModelsTab = () => {
     }
   };
   const createDefaultSettings = async () => {
-    if (!currentWorkspaceId) return;
+    if (!activeWorkspaceId) return;
     setIsCreatingDefaults(true);
     try {
       const settingsToCreate = DEFAULT_ACTIONS.map(action => ({
-        workspace_id: currentWorkspaceId,
+        workspace_id: activeWorkspaceId,
         action_key: action.action_key,
         action_name: action.action_name,
         model_name: action.default_model,
         api_provider: action.default_provider,
-        api_endpoint: getApiEndpointForProvider(action.default_provider)
+        api_endpoint: action.action_key === EMBEDDING_ACTION_KEY ? OPENAI_EMBEDDINGS_ENDPOINT : getApiEndpointForProvider(action.default_provider)
       }));
       await api.post("/ai-model-settings/bulk", {
         items: settingsToCreate
@@ -300,7 +314,7 @@ export const ModelsTab = () => {
   };
 
   const syncMissingActions = async () => {
-    if (!currentWorkspaceId) return;
+    if (!activeWorkspaceId) return;
     const existingKeys = new Set(models.map(m => m.action_key));
     const missingActions = DEFAULT_ACTIONS.filter(a => !existingKeys.has(a.action_key));
     
@@ -315,12 +329,12 @@ export const ModelsTab = () => {
     setIsCreatingDefaults(true);
     try {
       const settingsToCreate = missingActions.map(action => ({
-        workspace_id: currentWorkspaceId,
+        workspace_id: activeWorkspaceId,
         action_key: action.action_key,
         action_name: action.action_name,
         model_name: action.default_model,
         api_provider: action.default_provider,
-        api_endpoint: getApiEndpointForProvider(action.default_provider)
+        api_endpoint: action.action_key === EMBEDDING_ACTION_KEY ? OPENAI_EMBEDDINGS_ENDPOINT : getApiEndpointForProvider(action.default_provider)
       }));
       await api.post("/ai-model-settings/bulk", {
         items: settingsToCreate

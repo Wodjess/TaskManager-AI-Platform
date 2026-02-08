@@ -16,7 +16,6 @@ import { VerificationReview } from '@/components/VerificationReview';
 import { DailySummary } from '@/components/DailySummary';
 import { AIWriterTab } from '@/components/AIWriterTab';
 import { AutoTimeTab } from '@/components/AutoTimeTab';
-import { ModelsTab } from '@/components/ModelsTab';
 
 interface User {
   id: string;
@@ -316,13 +315,12 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
 
       <Tabs defaultValue="users" className="w-full">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
-          <TabsList className="grid grid-cols-3 lg:grid-cols-6 w-full lg:w-auto">
+          <TabsList className="grid grid-cols-3 lg:grid-cols-5 w-full lg:w-auto">
             <TabsTrigger value="users">Пользователи</TabsTrigger>
             <TabsTrigger value="verification">Проверка ТЗ</TabsTrigger>
             <TabsTrigger value="daily-summary">Итоги дня</TabsTrigger>
             <TabsTrigger value="ai-writer">AI Писатель</TabsTrigger>
             <TabsTrigger value="auto-time">Авто Время</TabsTrigger>
-            <TabsTrigger value="models">Модели</TabsTrigger>
           </TabsList>
 
           <Dialog open={isInviteDialogOpen} onOpenChange={setIsInviteDialogOpen}>
@@ -514,10 +512,6 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
           <AutoTimeTab />
         </TabsContent>
 
-        {/* Models Tab */}
-        <TabsContent value="models">
-          <ModelsTab />
-        </TabsContent>
       </Tabs>
 
       {/* Delete User Dialog */}
