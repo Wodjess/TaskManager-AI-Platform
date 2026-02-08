@@ -338,6 +338,9 @@ const AdminCreationSpace = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const problemMode = problemReports.length > 0;
   const prevModeRef = useRef<boolean>(false);
+  const pendingProblemRefreshRef = useRef(false);
+  const problemCloseDelayUntilRef = useRef<number | null>(null);
+  const problemCloseTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -345,6 +348,10 @@ const AdminCreationSpace = () => {
 
   const fetchProblemReports = async () => {
     if (!currentWorkspaceId) return;
+    const delayUntil = problemCloseDelayUntilRef.current;
+    if (delayUntil && Date.now() < delayUntil) {
+      return;
+    }
     setProblemLoading(true);
     try {
       const data = await api.get<{ reports: ProblemReport[] }>(
@@ -376,6 +383,14 @@ const AdminCreationSpace = () => {
     setSessionId(null);
     setMemory([]);
   }, [problemMode]);
+
+  useEffect(() => {
+    return () => {
+      if (problemCloseTimeoutRef.current) {
+        window.clearTimeout(problemCloseTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const handleConfirmTask = async (confirmationId: string, priority: number, deadline: string | null) => {
     setConfirmingTaskId(confirmationId);
@@ -465,6 +480,7 @@ const AdminCreationSpace = () => {
       const toolCalls: ToolCall[] = [];
       const taskConfirmations: TaskConfirmation[] = [];
       const seenConfirmationIds = new Set<string>();
+      pendingProblemRefreshRef.current = false;
 
       // Helper to update/create assistant message immediately
       const upsertAssistantMessage = () => {
@@ -501,7 +517,7 @@ const AdminCreationSpace = () => {
             if (last) last.status = event.success ? 'success' : 'error';
             setCurrentToolCalls([...toolCalls]);
             if (event.name === 'resolve_problem_report') {
-              fetchProblemReports();
+              pendingProblemRefreshRef.current = true;
             }
           } else if (event.type === 'task_confirmation') {
             const confirmationId = event.confirmation_id as string;
@@ -539,6 +555,19 @@ const AdminCreationSpace = () => {
       // Final update to ensure everything is saved
       if (assistantContent || taskConfirmations.length > 0) {
         upsertAssistantMessage();
+      }
+
+      if (pendingProblemRefreshRef.current) {
+        const delayMs = 1000;
+        problemCloseDelayUntilRef.current = Date.now() + delayMs;
+        if (problemCloseTimeoutRef.current) {
+          window.clearTimeout(problemCloseTimeoutRef.current);
+        }
+        problemCloseTimeoutRef.current = window.setTimeout(() => {
+          problemCloseTimeoutRef.current = null;
+          problemCloseDelayUntilRef.current = null;
+          fetchProblemReports();
+        }, delayMs);
       }
       setCurrentToolCalls([]);
     } catch (error) {
@@ -622,7 +651,6 @@ const AdminCreationSpace = () => {
                 Нерешённые: {problemReports.length}
               </Badge>
             )}
-            {problemLoading && <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />}
           </div>
           {chatMessages.length > 0 && (
             <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
