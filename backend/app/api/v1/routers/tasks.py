@@ -35,6 +35,7 @@ from app.schemas.task import (
 from app.services import tasks as tasks_service
 from app.services.git_providers import GitProviderService
 from app.services.tasks import TaskService
+from app.services.task_notifications import notify_admins_task_completed_bg
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -230,6 +231,7 @@ async def get_task(
 @router.post("/update", response_model=TaskResponse)
 async def update_task(
     payload: TaskUpdateRequest,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> TaskResponse:
@@ -248,6 +250,16 @@ async def update_task(
         is_admin=membership.role in ADMIN_ROLES,
         patch=patch,
     )
+
+    if patch.get("status") == "completed" and task.status == "completed":
+        background_tasks.add_task(
+            notify_admins_task_completed_bg,
+            workspace_id=payload.workspace_uuid,
+            task_id=str(task.id),
+            task_title=task.title,
+            task_description=task.description,
+            completed_by_user_id=current_user.id,
+        )
     return _to_response(task)
 
 

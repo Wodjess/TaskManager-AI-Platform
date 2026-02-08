@@ -428,6 +428,7 @@ Files: {', '.join(f['filename'] for f in files_content)}
             # Update task
             task = await db.get(Task, task_id)
             if task:
+                was_completed = task.status == "completed"
                 verification_history = (
                     list(task.verification_history) if task.verification_history else []
                 )
@@ -489,6 +490,25 @@ Files: {', '.join(f['filename'] for f in files_content)}
                             )
                 
                 await db.commit()
+
+                if final_passed and not was_completed:
+                    try:
+                        from app.services.task_notifications import (
+                            notify_admins_task_completed,
+                        )
+                        await notify_admins_task_completed(
+                            db=db,
+                            workspace_id=workspace_id,
+                            task_id=str(task.id),
+                            task_title=task.title,
+                            task_description=task.description,
+                            completed_by_user_id=user_id,
+                        )
+                    except Exception as e:
+                        import logging
+                        logging.getLogger(__name__).warning(
+                            f"Failed to notify admins about completion for task {task_id}: {e}"
+                        )
 
             print(f"[FILE-UPLOAD] Verification completed: passed={passed}, confidence={confidence}", flush=True)
 

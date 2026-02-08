@@ -105,7 +105,6 @@ async def notify_task_status_changed(
 ) -> bool:
     if not TELEGRAM_BOT_TOKEN:
         return False
-
     telegram_id = await get_telegram_id_for_user(user_id)
     if not telegram_id:
         return False
@@ -137,4 +136,50 @@ async def notify_task_status_changed(
         
     except Exception as e:
         logger.error(f"Failed to send status notification to {telegram_id}: {e}")
+        return False
+
+
+async def notify_admin_task_completed(
+    user_id: uuid.UUID,
+    task_title: str,
+    completed_by: str | None = None,
+    task_description: str | None = None,
+) -> bool:
+    if not TELEGRAM_BOT_TOKEN:
+        return False
+
+    telegram_id = await get_telegram_id_for_user(user_id)
+    if not telegram_id:
+        return False
+
+    try:
+        bot = Bot(token=TELEGRAM_BOT_TOKEN)
+
+        safe_title = escape_markdown(task_title or "", version=1)
+        message_lines = ["✅ *Задача завершена*", "", f"*{safe_title}*"]
+
+        if completed_by:
+            safe_completed_by = escape_markdown(completed_by, version=1)
+            message_lines.append("")
+            message_lines.append(f"Исполнитель: {safe_completed_by}")
+
+        if task_description:
+            preview = task_description[:300] + "..." if len(task_description) > 300 else task_description
+            safe_description = escape_markdown(preview, version=1)
+            message_lines.append("")
+            message_lines.append(safe_description)
+
+        message_lines.append("")
+        message_lines.append("Откройте SwiftTask для подробностей.")
+
+        await bot.send_message(
+            chat_id=telegram_id,
+            text="\n".join(message_lines),
+            parse_mode="Markdown",
+        )
+
+        return True
+
+    except Exception as e:
+        logger.error(f"Failed to send completion notification to {telegram_id}: {e}")
         return False

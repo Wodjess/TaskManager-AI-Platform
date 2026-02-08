@@ -2739,6 +2739,7 @@ async def _run_file_finder_job(
             if job.task_id:
                 task = await db.get(Task, job.task_id)
                 if task:
+                    was_completed = task.status == "completed"
                     verification_history = (
                         list(task.verification_history) if task.verification_history else []
                     )
@@ -2814,6 +2815,25 @@ async def _run_file_finder_job(
                     await db.commit()
                     task_updated = True
                     print(f"[FILE-FINDER] Updated last_ai_verification_at for task {job.task_id}", flush=True)
+
+                    if job.result and job.result.get("passed") and not was_completed:
+                        try:
+                            from app.services.task_notifications import (
+                                notify_admins_task_completed,
+                            )
+                            await notify_admins_task_completed(
+                                db=db,
+                                workspace_id=workspace_id,
+                                task_id=str(task.id),
+                                task_title=task.title,
+                                task_description=task.description,
+                                completed_by_user_id=user_id,
+                            )
+                        except Exception as e:
+                            import logging
+                            logging.getLogger(__name__).warning(
+                                f"Failed to notify admins about completion for task {job.task_id}: {e}"
+                            )
 
         except Exception as exc:
             import traceback
