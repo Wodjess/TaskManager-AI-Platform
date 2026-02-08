@@ -14,7 +14,7 @@ from app.services.push_notifications import send_push_notification
 from app.telegram.notifications import notify_admin_task_completed
 
 logger = logging.getLogger(__name__)
-ADMIN_ROLES = (AppRole.ADMIN, AppRole.SUPER_ADMIN, AppRole.WORKSPACE_ADMIN)
+ADMIN_ROLES = (AppRole.ADMIN,)
 
 
 async def _get_workspace_admin_ids(
