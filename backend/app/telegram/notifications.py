@@ -192,7 +192,7 @@ async def notify_admin_problem_report(
 
         message = await bot.send_message(
             chat_id=telegram_id,
-            text="\\n".join(lines),
+            text="\n".join(lines),
             parse_mode="Markdown",
         )
 
