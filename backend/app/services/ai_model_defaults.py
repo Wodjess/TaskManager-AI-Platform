@@ -112,6 +112,13 @@ DEFAULT_ACTION_SETTINGS: list[dict[str, str]] = [
         "api_endpoint": DEEPSEEK_DEFAULT_ENDPOINT,
     },
     {
+        "action_key": "problem_solver",
+        "action_name": "Problem Solver",
+        "model_name": DEEPSEEK_DEFAULT_MODEL,
+        "api_provider": DEEPSEEK_DEFAULT_PROVIDER,
+        "api_endpoint": DEEPSEEK_DEFAULT_ENDPOINT,
+    },
+    {
         "action_key": "file_finder",
         "action_name": "AI поиск и оценка",
         "model_name": DEEPSEEK_DEFAULT_MODEL,

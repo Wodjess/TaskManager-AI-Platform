@@ -150,6 +150,11 @@ const DEFAULT_ACTIONS = [{
   default_model: "deepseek-reasoner",
   default_provider: "deepseek"
 }, {
+  action_key: "problem_solver",
+  action_name: "Problem Solver",
+  default_model: "deepseek-reasoner",
+  default_provider: "deepseek"
+}, {
   action_key: "file_finder",
   action_name: "AI поиск и оценка",
   default_model: "deepseek-reasoner",

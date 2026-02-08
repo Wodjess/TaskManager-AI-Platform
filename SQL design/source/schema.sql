@@ -263,6 +263,41 @@ CREATE TABLE IF NOT EXISTS public.tasks (
     ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS public.problem_reports (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  workspace_id uuid NOT NULL,
+  task_id uuid NOT NULL,
+  reporter_id uuid NOT NULL,
+  assigned_admin_id uuid NOT NULL,
+  status text NOT NULL DEFAULT 'open'
+    CHECK (status = ANY (ARRAY['open','resolved'])),
+  summary text NOT NULL,
+  details text,
+  payload jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  resolved_by uuid,
+  resolution_note text,
+  telegram_chat_id bigint,
+  telegram_message_id bigint,
+  CONSTRAINT problem_reports_pkey PRIMARY KEY (id),
+  CONSTRAINT problem_reports_workspace_id_fkey
+    FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id)
+    ON DELETE CASCADE,
+  CONSTRAINT problem_reports_task_id_fkey
+    FOREIGN KEY (task_id) REFERENCES public.tasks(id)
+    ON DELETE CASCADE,
+  CONSTRAINT problem_reports_reporter_id_fkey
+    FOREIGN KEY (reporter_id) REFERENCES public.auth_credentials(id)
+    ON DELETE RESTRICT,
+  CONSTRAINT problem_reports_assigned_admin_id_fkey
+    FOREIGN KEY (assigned_admin_id) REFERENCES public.auth_credentials(id)
+    ON DELETE RESTRICT,
+  CONSTRAINT problem_reports_resolved_by_fkey
+    FOREIGN KEY (resolved_by) REFERENCES public.auth_credentials(id)
+    ON DELETE SET NULL
+);
+
 CREATE TABLE IF NOT EXISTS public.token_usage_logs (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   action_key text NOT NULL,

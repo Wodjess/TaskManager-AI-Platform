@@ -42,6 +42,7 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
     const labels: Record<string, string> = {
       search_documentation: 'Поиск документации',
       web_search: 'Поиск в интернете',
+      report_problem: 'Отчёт администратору',
     };
     return labels[name] || name;
   };

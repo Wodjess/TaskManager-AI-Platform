@@ -7,7 +7,7 @@ from typing import AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import text, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import httpx
@@ -16,9 +16,11 @@ from app.core.config import settings
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.task import Task
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.services.ai_client import AIClient
+from app.services.problem_reports import create_problem_report
 
 router = APIRouter(prefix="/edge", tags=["edge-task-help-chat"])
 
@@ -59,9 +61,36 @@ WEB_SEARCH_TOOL = {
     },
 }
 
+REPORT_PROBLEM_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "report_problem",
+        "description": "Отправить администратору отчет о проблеме по задаче (срыв сроков, блокер, нехватка ресурсов). Используй, когда исполнитель сообщает о проблеме.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "Краткая суть проблемы (1-2 предложения)",
+                },
+                "details": {
+                    "type": "string",
+                    "description": "Детали: что случилось, влияние, ожидания, просьба",
+                },
+                "proposed_solution": {
+                    "type": "string",
+                    "description": "Опционально: предложенное решение или варианты",
+                },
+            },
+            "required": ["summary"],
+        },
+    },
+}
+
 ALL_TOOLS = [
     SEARCH_DOCUMENTATION_TOOL,
     WEB_SEARCH_TOOL,
+    REPORT_PROBLEM_TOOL,
 ]
 
 SYSTEM_PROMPT = """Ты — помощник по выполнению задач в системе управления проектами SwiftTask.
@@ -69,12 +98,17 @@ SYSTEM_PROMPT = """Ты — помощник по выполнению зада�
 У тебя есть доступ к следующим инструментам:
 - search_documentation: Поиск по документации проекта
 - web_search: Поиск в интернете (технические вопросы, примеры кода, best practices)
+- report_problem: Отправить администратору отчет о проблеме по задаче
 
 Когда пользователь задает вопрос:
 1. Сначала определи, нужно ли искать информацию
 2. Если вопрос касается проекта — используй search_documentation
 3. Если вопрос технический/общий — используй web_search
 4. Дай развернутый полезный ответ на основе найденной информации
+
+Если исполнитель сообщает о проблеме (риск срыва срока, блокер, отсутствуют ресурсы),
+собери краткие детали и вызови report_problem. После этого сообщи, что отчет отправлен,
+и укажи имя администратора, если оно доступно.
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
@@ -280,12 +314,73 @@ async def _execute_web_search(query: str, workspace_id: str, db: AsyncSession) -
         return f"Web search ошибка: {str(e)}"
 
 
+async def _execute_report_problem(
+    db: AsyncSession,
+    workspace_id: str,
+    user_id: uuid.UUID,
+    task_id: str,
+    summary: str,
+    details: str | None,
+    tool_payload: dict | None = None,
+) -> str:
+    if not summary or not summary.strip():
+        return "Ошибка: summary обязателен для отчета."
+
+    try:
+        task_uuid = uuid.UUID(task_id)
+    except ValueError:
+        return "Ошибка: некорректный task_id."
+
+    try:
+        workspace_uuid = uuid.UUID(workspace_id)
+    except ValueError:
+        return "Ошибка: некорректный workspace_id."
+
+    result = await db.execute(
+        select(Task).where(Task.id == task_uuid, Task.workspace_id == workspace_uuid)
+    )
+    task = result.scalars().first()
+    if not task:
+        return "Ошибка: задача не найдена."
+
+    if task.assigned_to != user_id:
+        return "Ошибка: отчет можно отправить только по своей задаче."
+
+    payload = {
+        "summary": summary,
+        "details": details,
+    }
+    if tool_payload:
+        payload["tool_payload"] = tool_payload
+
+    try:
+        report, admin_name = await create_problem_report(
+            db=db,
+            workspace_id=workspace_id,
+            task=task,
+            reporter_id=user_id,
+            summary=summary,
+            details=details,
+            payload=payload,
+        )
+    except Exception as exc:
+        return f"Ошибка: не удалось отправить отчет ({str(exc)[:200]})"
+
+    admin_label = admin_name or "администратору"
+    return (
+        f"Отчет отправлен {admin_label}. "
+        "Администратор получил уведомление и скоро вернется с решением."
+    )
+
+
 async def _execute_tool(
     tool_name: str,
     tool_args: dict,
     db: AsyncSession,
     workspace_id: str,
     client: AIClient,
+    user_id: uuid.UUID,
+    task_id: str,
 ) -> str:
     """Execute a tool and return the result."""
     if tool_name == "search_documentation":
@@ -296,6 +391,19 @@ async def _execute_tool(
     if tool_name == "web_search":
         return await _execute_web_search(tool_args.get("query", ""), workspace_id, db)
 
+    if tool_name == "report_problem":
+        return await _execute_report_problem(
+            db=db,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            task_id=task_id,
+            summary=tool_args.get("summary", ""),
+            details=tool_args.get("details"),
+            tool_payload={
+                "proposed_solution": tool_args.get("proposed_solution"),
+            },
+        )
+
     return f"Unknown tool: {tool_name}"
 
 
@@ -304,6 +412,8 @@ async def _stream_with_tools(
     workspace_uuid: uuid.UUID,
     client: AIClient,
     initial_messages: list[dict],
+    user_id: uuid.UUID,
+    task_id: str,
 ) -> AsyncGenerator[str, None]:
     """Stream chat with tool calling support."""
     model_name, provider, endpoint, headers = await client.get_provider_config(
@@ -365,7 +475,15 @@ async def _stream_with_tools(
 
                 yield f"data: {json.dumps({'type': 'tool_call', 'name': tool_name, 'query': tool_args.get('query', '')})}\n\n"
 
-                result = await _execute_tool(tool_name, tool_args, db, workspace_id, client)
+                result = await _execute_tool(
+                    tool_name,
+                    tool_args,
+                    db,
+                    workspace_id,
+                    client,
+                    user_id,
+                    task_id,
+                )
                 yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': True})}\n\n"
 
                 messages.append({"role": "model", "parts": parts})
@@ -477,7 +595,15 @@ async def _stream_with_tools(
                                 tool_args = args_raw
 
                             if tool_name:
-                                result = await _execute_tool(tool_name, tool_args, db, workspace_id, client)
+                                result = await _execute_tool(
+                                    tool_name,
+                                    tool_args,
+                                    db,
+                                    workspace_id,
+                                    client,
+                                    user_id,
+                                    task_id,
+                                )
                                 yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': True})}\n\n"
                                 tool_results.append({
                                     "id": tc_data.get("id", ""),
@@ -529,7 +655,14 @@ async def task_help_chat(
     client = AIClient(db)
 
     async def event_stream() -> AsyncGenerator[str, None]:
-        async for chunk in _stream_with_tools(db, workspace_uuid, client, messages):
+        async for chunk in _stream_with_tools(
+            db,
+            workspace_uuid,
+            client,
+            messages,
+            user.id,
+            payload.task_id,
+        ):
             yield chunk
 
     return StreamingResponse(

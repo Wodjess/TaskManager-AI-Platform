@@ -69,6 +69,21 @@ interface TaskConfirmation {
   status: 'pending' | 'confirmed' | 'cancelled';
 }
 
+interface ProblemReport {
+  id: string;
+  task_id: string;
+  task_title: string | null;
+  task_deadline: string | null;
+  reporter_id: string;
+  reporter_name: string | null;
+  assigned_admin_id: string;
+  assigned_admin_name: string | null;
+  summary: string;
+  details: string | null;
+  status: string;
+  created_at: string;
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -93,6 +108,9 @@ const ToolCallIndicator = ({ toolCall }: { toolCall: ToolCall }) => {
       view_user_files: 'Просмотр загруженных файлов',
       list_repos: 'Список репозиториев',
       get_employee_commits: 'Коммиты сотрудника',
+      get_task: 'Детали задачи',
+      update_task: 'Обновление задачи',
+      resolve_problem_report: 'Закрытие проблемы',
     };
     return labels[name] || name;
   };
@@ -314,12 +332,50 @@ const AdminCreationSpace = () => {
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [problemReports, setProblemReports] = useState<ProblemReport[]>([]);
+  const [problemLoading, setProblemLoading] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const problemMode = problemReports.length > 0;
+  const prevModeRef = useRef<boolean>(false);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages, currentToolCalls]);
+
+  const fetchProblemReports = async () => {
+    if (!currentWorkspaceId) return;
+    setProblemLoading(true);
+    try {
+      const data = await api.get<{ reports: ProblemReport[] }>(
+        `/problem-reports/open?workspace_id=${currentWorkspaceId}`
+      );
+      setProblemReports(data.reports || []);
+    } catch (error) {
+      console.error('Failed to load problem reports:', error);
+    } finally {
+      setProblemLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!currentWorkspaceId) return;
+    fetchProblemReports();
+    const intervalId = window.setInterval(fetchProblemReports, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [currentWorkspaceId]);
+
+  useEffect(() => {
+    if (prevModeRef.current === problemMode) return;
+    prevModeRef.current = problemMode;
+    setChatMessages([]);
+    setCurrentToolCalls([]);
+    setAssistantStarted(false);
+    setChatLoading(false);
+    setUploadedFiles([]);
+    setSessionId(null);
+    setMemory([]);
+  }, [problemMode]);
 
   const handleConfirmTask = async (confirmationId: string, priority: number, deadline: string | null) => {
     setConfirmingTaskId(confirmationId);
@@ -366,7 +422,7 @@ const AdminCreationSpace = () => {
     const userMessage: ChatMessage = { 
       role: 'user', 
       content: chatInput,
-      attachedFiles: uploadedFiles.length > 0 ? [...uploadedFiles] : undefined,
+      attachedFiles: !problemMode && uploadedFiles.length > 0 ? [...uploadedFiles] : undefined,
     };
     setChatMessages(prev => [...prev, userMessage]);
     setChatInput('');
@@ -379,16 +435,25 @@ const AdminCreationSpace = () => {
       const token = localStorage.getItem('access_token');
       const baseUrl = import.meta.env.VITE_API_URL || '';
 
-      const response = await fetch(`${baseUrl}/edge/creation-space-chat`, {
+      const endpoint = problemMode ? '/edge/problem-solver-chat' : '/edge/creation-space-chat';
+      const payload = problemMode
+        ? {
+            question: chatInput,
+            chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
+            workspace_id: currentWorkspaceId,
+          }
+        : {
+            question: chatInput,
+            chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
+            workspace_id: currentWorkspaceId,
+            memory: memory,
+            session_id: sessionId,
+          };
+
+      const response = await fetch(`${baseUrl}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({
-          question: chatInput,
-          chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
-          workspace_id: currentWorkspaceId,
-          memory: memory,
-          session_id: sessionId,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) throw new Error('Failed to send message');
@@ -435,6 +500,9 @@ const AdminCreationSpace = () => {
             const last = toolCalls[toolCalls.length - 1];
             if (last) last.status = event.success ? 'success' : 'error';
             setCurrentToolCalls([...toolCalls]);
+            if (event.name === 'resolve_problem_report') {
+              fetchProblemReports();
+            }
           } else if (event.type === 'task_confirmation') {
             const confirmationId = event.confirmation_id as string;
             // Deduplicate confirmations
@@ -543,8 +611,18 @@ const AdminCreationSpace = () => {
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-primary" />
-            <CardTitle>Creation Space</CardTitle>
+            {problemMode ? (
+              <AlertTriangle className="h-5 w-5 text-destructive" />
+            ) : (
+              <Sparkles className="h-5 w-5 text-primary" />
+            )}
+            <CardTitle>{problemMode ? 'Problem Solver' : 'Creation Space'}</CardTitle>
+            {problemMode && (
+              <Badge variant="destructive" className="ml-2">
+                Нерешённые: {problemReports.length}
+              </Badge>
+            )}
+            {problemLoading && <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />}
           </div>
           {chatMessages.length > 0 && (
             <Button variant="ghost" size="icon" onClick={handleClearChat} disabled={chatLoading}>
@@ -555,7 +633,7 @@ const AdminCreationSpace = () => {
       </CardHeader>
       <CardContent className="flex-1 flex flex-col min-h-0">
         <div className="flex-1 border rounded-lg p-4 overflow-y-auto bg-muted/20 mb-4">
-          {chatMessages.length === 0 && currentToolCalls.length === 0 ? (
+          {chatMessages.length === 0 && currentToolCalls.length === 0 && !problemMode ? (
             <div className="flex flex-col items-center justify-center h-full text-center py-12">
               <Sparkles className="w-12 h-12 text-muted-foreground mb-4" />
               <p className="text-muted-foreground mb-2">Опишите, что нужно сделать</p>
@@ -563,6 +641,39 @@ const AdminCreationSpace = () => {
             </div>
           ) : (
             <div className="space-y-4">
+              {problemMode && problemReports.length > 0 && (
+                <div className="space-y-3">
+                  {problemReports.map(report => (
+                    <div
+                      key={report.id}
+                      className="p-4 rounded-lg border border-destructive/30 bg-destructive/5 mr-12"
+                    >
+                      <div className="flex items-center gap-2 text-sm font-medium text-destructive">
+                        <AlertTriangle className="h-4 w-4" />
+                        <span>Проблема по задаче</span>
+                      </div>
+                      <div className="mt-2 text-sm font-medium">
+                        {report.task_title || 'Без названия'}
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-1">
+                        Исполнитель: {report.reporter_name || report.reporter_id} •{' '}
+                        {new Date(report.created_at).toLocaleString('ru-RU')}
+                      </div>
+                      <div className="mt-2 text-sm">{report.summary}</div>
+                      {report.details && (
+                        <div className="mt-1 text-sm text-muted-foreground whitespace-pre-wrap">
+                          {report.details}
+                        </div>
+                      )}
+                      {report.task_deadline && (
+                        <div className="mt-2 text-xs text-muted-foreground">
+                          Дедлайн: {format(new Date(report.task_deadline), 'dd.MM.yyyy', { locale: ru })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               {chatMessages.map((msg, idx) => {
                 const isLastMessage = idx === chatMessages.length - 1;
                 const isLastAssistant = msg.role === 'assistant' && isLastMessage;
@@ -659,7 +770,7 @@ const AdminCreationSpace = () => {
         </div>
         
         {/* Uploaded files display */}
-        {uploadedFiles.length > 0 && (
+        {!problemMode && uploadedFiles.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-3">
             {uploadedFiles.map(file => (
               <Badge key={file.file_id} variant="secondary" className="flex items-center gap-1.5 py-1 px-2">
@@ -691,8 +802,8 @@ const AdminCreationSpace = () => {
             variant="outline"
             size="icon"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploading || chatLoading}
-            title="Прикрепить файлы (PDF, Word, Excel, текст)"
+            disabled={uploading || chatLoading || problemMode}
+            title={problemMode ? "Файлы недоступны в режиме Problem Solver" : "Прикрепить файлы (PDF, Word, Excel, текст)"}
           >
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
           </Button>
@@ -700,7 +811,13 @@ const AdminCreationSpace = () => {
             value={chatInput}
             onChange={e => setChatInput(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !chatLoading) { e.preventDefault(); handleChatSend(); } }}
-            placeholder={uploadedFiles.length > 0 ? "Спросите что-нибудь о загруженных файлах..." : "Опишите задачу..."}
+            placeholder={
+              problemMode
+                ? "Опишите решение проблемы..."
+                : uploadedFiles.length > 0
+                ? "Спросите что-нибудь о загруженных файлах..."
+                : "Опишите задачу..."
+            }
             className="flex-1"
           />
           <Button onClick={handleChatSend} disabled={chatLoading || !chatInput.trim()}>

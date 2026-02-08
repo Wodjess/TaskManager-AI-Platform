@@ -17,9 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.profile import Profile
+from app.db.models.task import Task
 from app.db.session import SessionLocal as async_session_maker
 from app.services.ai_client import AIClient
 from app.services import tasks as tasks_service
+from app.services.problem_reports import list_open_reports, resolve_problem_report
 from app.api.v1.routers.edge_creation_space import (
     _execute_list_employees as edge_list_employees,
     _execute_get_employee_tasks as edge_get_employee_tasks,
@@ -44,11 +46,15 @@ MAX_TOKENS = 48196
 MAX_TOOL_ITERATIONS = 100
 MAX_FILE_CONTENT_CHARS = 25000
 MAX_CONTEXT_CHARS = 10_000
+PROBLEM_ACTION_KEY = "problem_solver"
+PROBLEM_MAX_TOKENS = 12000
+PROBLEM_MAX_TOOL_ITERATIONS = 40
 
 _pending_confirmations: dict[str, dict[str, Any]] = {}
 _uploaded_files: dict[int, list[dict[str, Any]]] = {}
 _chat_history: dict[int, list[dict[str, str]]] = {}
 _chat_memory: dict[int, list[dict[str, Any]]] = {}
+_chat_mode: dict[int, str] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +72,9 @@ TOOL_LABELS = {
     "web_search": "Поиск в интернете",
     "save_to_memory": "Сохранение в память",
     "view_user_files": "Просмотр файлов пользователя",
+    "get_task": "Детали задачи",
+    "update_task": "Обновление задачи",
+    "resolve_problem_report": "Закрытие проблемы",
 }
 
 def _ensure_reasoning_content(
@@ -284,6 +293,66 @@ VIEW_USER_FILES_TOOL = {
     },
 }
 
+GET_TASK_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_task",
+        "description": "Получить подробности задачи по ID",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string", "description": "UUID задачи"},
+            },
+            "required": ["task_id"],
+        },
+    },
+}
+
+UPDATE_TASK_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "update_task",
+        "description": "Обновить задачу (дедлайн, приоритет, исполнитель, статус). Используй после решения проблемы.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string", "description": "UUID задачи"},
+                "patch": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "assigned_to": {"type": "string", "description": "UUID сотрудника"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["pending", "in_progress", "completed"],
+                        },
+                        "priority": {"type": "integer", "minimum": 0, "maximum": 10},
+                        "deadline": {"type": "string", "description": "ISO дата дедлайна"},
+                    },
+                },
+            },
+            "required": ["task_id", "patch"],
+        },
+    },
+}
+
+RESOLVE_PROBLEM_REPORT_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "resolve_problem_report",
+        "description": "Отметить проблему решённой после внесения изменений",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "report_id": {"type": "string", "description": "UUID отчёта"},
+                "resolution_note": {"type": "string", "description": "Краткое описание решения"},
+            },
+            "required": ["report_id"],
+        },
+    },
+}
+
 ALL_TOOLS = [
     LIST_EMPLOYEES_TOOL,
     GET_EMPLOYEE_TASKS_TOOL,
@@ -298,6 +367,13 @@ ALL_TOOLS = [
     WEB_SEARCH_TOOL,
     SAVE_TO_MEMORY_TOOL,
     VIEW_USER_FILES_TOOL,
+]
+
+PROBLEM_SOLVER_TOOLS = [
+    LIST_EMPLOYEES_TOOL,
+    GET_TASK_TOOL,
+    UPDATE_TASK_TOOL,
+    RESOLVE_PROBLEM_REPORT_TOOL,
 ]
 
 SYSTEM_PROMPT = """Ты — AI-ассистент для создания задач в системе SwiftTask.
@@ -330,6 +406,19 @@ SYSTEM_PROMPT = """Ты — AI-ассистент для создания зад
 Отвечай на русском языке. Будь конкретен и полезен.
 """
 
+PROBLEM_SOLVER_PROMPT = """Ты — Problem Solver для администраторов в системе SwiftTask.
+
+Твоя задача — решить проблемы, которые исполнители сообщили по задачам.
+
+Правила:
+- Сначала кратко сформулируй проблему и варианты решения.
+- Если нужно изменить задачу, используй update_task.
+- После решения ОБЯЗАТЕЛЬНО вызови resolve_problem_report с report_id и короткой заметкой.
+- Если нужно переназначить задачу, сначала используй list_employees, чтобы получить UUID.
+
+Отвечай на русском языке. Будь конкретен и полезен.
+"""
+
 
 def _today_date_str() -> str:
     return date.today().isoformat()
@@ -357,6 +446,32 @@ def _build_system_prompt(telegram_id: int) -> str:
 
     today_section = f"\nСегодняшняя дата: {_today_date_str()}."
     return f"{SYSTEM_PROMPT}{today_section}{memory_section}{files_section}"
+
+
+def _format_problem_reports(reports: list[dict[str, Any]]) -> str:
+    if not reports:
+        return "Открытых проблем нет."
+    lines = ["Открытые проблемы:"]
+    for idx, report in enumerate(reports, start=1):
+        deadline = report.get("task_deadline")
+        deadline_str = deadline.isoformat() if isinstance(deadline, datetime) else "—"
+        reporter = report.get("reporter_name") or report.get("reporter_id")
+        lines.append(
+            f"{idx}) report_id={report.get('id')} task_id={report.get('task_id')}"
+        )
+        lines.append(f"   Задача: {report.get('task_title')}")
+        lines.append(f"   Дедлайн: {deadline_str}")
+        lines.append(f"   Исполнитель: {reporter}")
+        lines.append(f"   Проблема: {report.get('summary')}")
+        if report.get("details"):
+            lines.append(f"   Детали: {report.get('details')}")
+    return "\n".join(lines)
+
+
+def _build_problem_solver_prompt(reports: list[dict[str, Any]]) -> str:
+    today_section = f"\nСегодняшняя дата: {_today_date_str()}."
+    reports_section = f"\n\n{_format_problem_reports(reports)}"
+    return f"{PROBLEM_SOLVER_PROMPT}{today_section}{reports_section}"
 
 
 def _trim_chat_history(chat_history: list[dict[str, str]]) -> None:
@@ -476,6 +591,115 @@ def _execute_view_user_files(telegram_id: int, file_id: str | None = None) -> st
         result += f"• [{fid}] {info.get('filename', 'unknown')} ({info.get('size', 0) // 1024}KB)\n"
         result += f"  Превью: {preview}\n\n"
     return result
+
+
+async def _execute_get_task(db: AsyncSession, workspace_id: uuid.UUID, task_id: str) -> str:
+    try:
+        task_uuid = uuid.UUID(task_id)
+    except ValueError:
+        return "Ошибка: некорректный task_id"
+
+    result = await db.execute(
+        select(Task).where(Task.id == task_uuid, Task.workspace_id == workspace_id)
+    )
+    task = result.scalars().first()
+    if not task:
+        return "Задача не найдена"
+
+    data = {
+        "id": str(task.id),
+        "title": task.title,
+        "description": task.description,
+        "assigned_to": str(task.assigned_to) if task.assigned_to else None,
+        "status": task.status,
+        "priority": task.priority,
+        "deadline": task.deadline.isoformat() if task.deadline else None,
+    }
+    return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        value = value.strip()
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+async def _execute_update_task(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    task_id: str,
+    patch: dict,
+) -> str:
+    if not isinstance(patch, dict) or not patch:
+        return "Ошибка: patch обязателен"
+
+    allowed_fields = {
+        "title",
+        "description",
+        "assigned_to",
+        "status",
+        "priority",
+        "deadline",
+    }
+    extra_fields = set(patch.keys()) - allowed_fields
+    if extra_fields:
+        return f"Ошибка: недопустимые поля patch: {', '.join(sorted(extra_fields))}"
+
+    if "deadline" in patch:
+        parsed = _parse_datetime(patch.get("deadline"))
+        if patch.get("deadline") and not parsed:
+            return "Ошибка: не удалось распознать deadline"
+        patch["deadline"] = parsed
+
+    if "assigned_to" in patch and patch.get("assigned_to"):
+        try:
+            uuid.UUID(str(patch.get("assigned_to")))
+        except ValueError:
+            return "Ошибка: assigned_to должен быть UUID"
+
+    try:
+        task = await tasks_service.update_task(
+            db,
+            workspace_id=str(workspace_id),
+            task_id=task_id,
+            user_id=user_id,
+            is_admin=True,
+            patch=patch,
+        )
+    except Exception as exc:
+        return f"Ошибка обновления задачи: {str(exc)[:200]}"
+
+    return (
+        f"Задача обновлена: статус={task.status}, "
+        f"приоритет={task.priority}, дедлайн="
+        f"{task.deadline.isoformat() if task.deadline else '—'}"
+    )
+
+
+async def _execute_resolve_problem_report(
+    db: AsyncSession,
+    report_id: str,
+    resolver_id: uuid.UUID,
+    resolution_note: str | None,
+) -> str:
+    resolved = await resolve_problem_report(
+        db=db,
+        report_id=report_id,
+        resolver_id=resolver_id,
+        resolution_note=resolution_note,
+    )
+    if not resolved:
+        return "Ошибка: отчет не найден"
+    return "Отчет помечен как решенный"
 
 
 async def _execute_create_task(
@@ -647,6 +871,41 @@ async def _execute_tool(
     return f"Unknown tool: {tool_name}", None, None
 
 
+async def _execute_problem_tool(
+    tool_name: str,
+    tool_args: dict,
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    telegram_user_id: uuid.UUID,
+) -> str:
+    if tool_name == "list_employees":
+        return await _execute_list_employees(db, workspace_id)
+
+    if tool_name == "get_task":
+        return await _execute_get_task(
+            db, workspace_id, tool_args.get("task_id", "")
+        )
+
+    if tool_name == "update_task":
+        return await _execute_update_task(
+            db,
+            workspace_id,
+            telegram_user_id,
+            tool_args.get("task_id", ""),
+            tool_args.get("patch", {}),
+        )
+
+    if tool_name == "resolve_problem_report":
+        return await _execute_resolve_problem_report(
+            db,
+            tool_args.get("report_id", ""),
+            telegram_user_id,
+            tool_args.get("resolution_note"),
+        )
+
+    return f"Unknown tool: {tool_name}"
+
+
 async def process_admin_message(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -656,12 +915,10 @@ async def process_admin_message(
 ) -> None:
     telegram_id = tg_user.telegram_id
     workspace_id = tg_user.workspace_id
+    admin_user_id = tg_user.user_id
 
     if telegram_id not in _chat_history:
         _chat_history[telegram_id] = []
-
-    _chat_history[telegram_id].append({"role": "user", "content": text})
-    _trim_chat_history(_chat_history[telegram_id])
 
     if status_message is None:
         status_message = await update.message.reply_text("🤔 Обрабатываю запрос...")
@@ -673,20 +930,48 @@ async def process_admin_message(
 
     async with async_session_maker() as db:
         client = AIClient(db)
-        
-        messages = [{"role": "system", "content": _build_system_prompt(telegram_id)}]
-        messages.extend(_chat_history[telegram_id])
 
         try:
-            response_text, confirmation_id, preview = await _run_tool_loop(
-                db,
-                workspace_id,
-                client,
-                messages,
-                telegram_id,
-                status_message,
-                tool_usage,
+            open_reports = await list_open_reports(
+                db=db,
+                workspace_id=str(workspace_id),
+                admin_id=admin_user_id,
             )
+            mode = "problem" if open_reports else "creation"
+            prev_mode = _chat_mode.get(telegram_id)
+            if prev_mode and prev_mode != mode:
+                _chat_history[telegram_id] = []
+            _chat_mode[telegram_id] = mode
+
+            _chat_history[telegram_id].append({"role": "user", "content": text})
+            _trim_chat_history(_chat_history[telegram_id])
+
+            if mode == "problem":
+                messages = [{"role": "system", "content": _build_problem_solver_prompt(open_reports)}]
+                messages.extend(_chat_history[telegram_id])
+                response_text = await _run_problem_solver_loop(
+                    db,
+                    workspace_id,
+                    client,
+                    messages,
+                    admin_user_id,
+                    status_message,
+                    tool_usage,
+                )
+                confirmation_id = None
+                preview = None
+            else:
+                messages = [{"role": "system", "content": _build_system_prompt(telegram_id)}]
+                messages.extend(_chat_history[telegram_id])
+                response_text, confirmation_id, preview = await _run_tool_loop(
+                    db,
+                    workspace_id,
+                    client,
+                    messages,
+                    telegram_id,
+                    status_message,
+                    tool_usage,
+                )
 
             if confirmation_id and preview:
                 keyboard = InlineKeyboardMarkup([
@@ -868,6 +1153,133 @@ async def _run_tool_loop(
                 return content, confirmation_id, preview
 
     return "Достигнут лимит итераций", confirmation_id, preview
+
+
+async def _run_problem_solver_loop(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    client: AIClient,
+    messages: list[dict],
+    telegram_user_id: uuid.UUID,
+    status_message,
+    tool_usage: list[ToolUsageEntry],
+) -> str:
+    model_name, provider, endpoint, headers = await client.get_provider_config(
+        PROBLEM_ACTION_KEY, workspace_id
+    )
+
+    for iteration in range(PROBLEM_MAX_TOOL_ITERATIONS):
+        _ensure_reasoning_content(messages, provider, model_name)
+        payload = client.build_tools_payload(
+            model_name=model_name,
+            provider=provider,
+            messages=messages,
+            tools=PROBLEM_SOLVER_TOOLS,
+            max_tokens=PROBLEM_MAX_TOKENS,
+            stream=False,
+        )
+        payload["temperature"] = 0
+
+        timeout = httpx.Timeout(300.0)
+        async with httpx.AsyncClient(timeout=timeout) as http_client:
+            response = await http_client.post(endpoint, json=payload, headers=headers)
+            if response.status_code >= 400:
+                return f"API error: {response.text[:500]}"
+            data = response.json()
+
+        if provider == "google":
+            candidates = data.get("candidates", [])
+            if not candidates:
+                return "Нет ответа от AI"
+
+            content = candidates[0].get("content", {})
+            parts = content.get("parts", [])
+
+            function_call = None
+            text_content = ""
+            for part in parts:
+                if "functionCall" in part:
+                    function_call = part["functionCall"]
+                    break
+                if "text" in part:
+                    text_content += part["text"]
+
+            if function_call:
+                tool_name = function_call.get("name")
+                tool_args = function_call.get("args", {})
+
+                try:
+                    result = await _execute_problem_tool(
+                        tool_name, tool_args, db, workspace_id, telegram_user_id
+                    )
+                    ok = _is_tool_success(tool_name, result, None)
+                except Exception as exc:
+                    result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                    ok = False
+
+                await _record_tool_usage(status_message, tool_usage, tool_name, result, ok)
+
+                messages.append({"role": "model", "parts": parts})
+                messages.append({
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": tool_name,
+                            "response": {"result": result},
+                        }
+                    }],
+                })
+                continue
+            else:
+                return text_content
+
+        choices = data.get("choices", [])
+        if not choices:
+            return "Нет ответа от AI"
+
+        message = choices[0].get("message", {})
+        if not message:
+            return "Нет ответа от AI"
+
+        if message.get("tool_calls"):
+            for tc in message.get("tool_calls", []):
+                tool_name = tc.get("function", {}).get("name", "")
+                args_str = tc.get("function", {}).get("arguments", "{}")
+                try:
+                    tool_args = json.loads(args_str) if isinstance(args_str, str) else args_str
+                except json.JSONDecodeError:
+                    tool_args = {}
+
+                try:
+                    result = await _execute_problem_tool(
+                        tool_name, tool_args, db, workspace_id, telegram_user_id
+                    )
+                    ok = _is_tool_success(tool_name, result, None)
+                except Exception as exc:
+                    result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                    ok = False
+
+                await _record_tool_usage(status_message, tool_usage, tool_name, result, ok)
+
+                assistant_msg = {
+                    "role": "assistant",
+                    "content": message.get("content"),
+                    "tool_calls": [tc],
+                }
+                if provider == "deepseek" and model_name == "deepseek-reasoner":
+                    assistant_msg["reasoning_content"] = message.get("reasoning_content") or ""
+
+                messages.append(assistant_msg)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.get("id", ""),
+                    "content": result,
+                })
+            continue
+
+        return message.get("content", "")
+
+    return "Достигнут лимит итераций"
 
 
 def _is_tool_success(tool_name: str, result: str, conf_id: str | None) -> bool:

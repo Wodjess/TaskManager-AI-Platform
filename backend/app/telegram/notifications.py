@@ -148,6 +148,75 @@ async def notify_admin_task_completed(
     if not TELEGRAM_BOT_TOKEN:
         return False
 
+
+async def notify_admin_problem_report(
+    user_id: uuid.UUID,
+    task_title: str,
+    reporter_name: str | None,
+    summary: str,
+    details: str | None = None,
+    report_id: str | None = None,
+) -> tuple[int | None, int | None]:
+    if not TELEGRAM_BOT_TOKEN:
+        return None, None
+
+    telegram_id = await get_telegram_id_for_user(user_id)
+    if not telegram_id:
+        return None, None
+
+    try:
+        bot = Bot(token=TELEGRAM_BOT_TOKEN)
+
+        safe_title = escape_markdown(task_title or "", version=1)
+        safe_summary = escape_markdown(summary or "", version=1)
+        safe_details = escape_markdown(details or "", version=1) if details else ""
+        safe_reporter = escape_markdown(reporter_name or "", version=1)
+        safe_report_id = escape_markdown(report_id or "", version=1)
+
+        lines = [
+            "⚠️ *Проблема по задаче*",
+            "",
+            f"*{safe_title}*",
+        ]
+        if reporter_name:
+            lines.append(f"Исполнитель: {safe_reporter}")
+        lines.append(f"Причина: {safe_summary}")
+        if safe_details:
+            lines.append("")
+            lines.append(f"Детали: {safe_details}")
+        if safe_report_id:
+            lines.append("")
+            lines.append(f"ID отчёта: {safe_report_id}")
+        lines.append("")
+        lines.append("Ответьте в чате, чтобы решить проблему.")
+
+        message = await bot.send_message(
+            chat_id=telegram_id,
+            text="\\n".join(lines),
+            parse_mode="Markdown",
+        )
+
+        return telegram_id, message.message_id
+
+    except Exception as e:
+        logger.error(f"Failed to send problem report to {telegram_id}: {e}")
+        return None, None
+
+
+async def delete_admin_problem_message(telegram_id: int, message_id: int) -> bool:
+    if not TELEGRAM_BOT_TOKEN:
+        return False
+
+    try:
+        bot = Bot(token=TELEGRAM_BOT_TOKEN)
+        await bot.delete_message(chat_id=telegram_id, message_id=message_id)
+        return True
+    except Exception as e:
+        logger.error(
+            f"Failed to delete problem report message {message_id} in chat {telegram_id}: {e}"
+        )
+        return False
+
     telegram_id = await get_telegram_id_for_user(user_id)
     if not telegram_id:
         return False

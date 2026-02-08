@@ -17,6 +17,7 @@ from app.db.models.telegram_user import TelegramUser
 from app.db.models.task import Task
 from app.db.session import SessionLocal as async_session_maker
 from app.services.ai_client import AIClient
+from app.services.problem_reports import create_problem_report
 from app.telegram.progress import ToolUsageEntry, edit_progress_message, typing_loop
 from app.telegram.markdown import markdown_to_telegram_html, split_markdown_chunks
 
@@ -35,6 +36,7 @@ TOOL_LABELS = {
     "search_my_tasks": "Поиск моих задач",
     "search_documentation": "Поиск по документации",
     "web_search": "Поиск в интернете",
+    "report_problem": "Отчет администратору",
 }
 
 
@@ -100,10 +102,41 @@ WEB_SEARCH_TOOL = {
     },
 }
 
+REPORT_PROBLEM_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "report_problem",
+        "description": "Отправить администратору отчет о проблеме по задаче (срыв сроков, блокер, нехватка ресурсов).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_id": {
+                    "type": "string",
+                    "description": "UUID задачи, по которой есть проблема",
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "Краткая суть проблемы (1-2 предложения)",
+                },
+                "details": {
+                    "type": "string",
+                    "description": "Детали: что случилось, влияние, ожидания, просьба",
+                },
+                "proposed_solution": {
+                    "type": "string",
+                    "description": "Опционально: предложенное решение или варианты",
+                },
+            },
+            "required": ["task_id", "summary"],
+        },
+    },
+}
+
 ALL_TOOLS = [
     SEARCH_MY_TASKS_TOOL,
     SEARCH_DOCUMENTATION_TOOL,
     WEB_SEARCH_TOOL,
+    REPORT_PROBLEM_TOOL,
 ]
 
 SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя задач в системе SwiftTask.
@@ -117,8 +150,13 @@ SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя з
 - search_my_tasks: Поиск по задачам ТОЛЬКО этого пользователя
 - search_documentation: Поиск по документации проекта
 - web_search: Поиск в интернете
+- report_problem: Отправить администратору отчет о проблеме по задаче
 
 ВАЖНО: При использовании search_my_tasks ты видишь ТОЛЬКО задачи текущего пользователя!
+
+Если исполнитель сообщает о проблеме по задаче, собери краткие детали, уточни task_id
+и вызови report_problem. После этого сообщи, что отчет отправлен и укажи имя администратора,
+если оно доступно.
 
 Отвечай на русском языке. Будь конкретен и полезен. Не придумывай ответы, если не знаешь — лучше скажи, что не знаешь.
 """
@@ -203,6 +241,62 @@ async def _execute_web_search(query: str, workspace_id: uuid.UUID, db: AsyncSess
     return await web_search(query, str(workspace_id), db)
 
 
+async def _execute_report_problem(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    task_id: str,
+    summary: str,
+    details: str | None,
+    tool_payload: dict | None = None,
+) -> str:
+    if not task_id:
+        return "Ошибка: необходимо указать task_id."
+    if not summary or not summary.strip():
+        return "Ошибка: summary обязателен для отчета."
+
+    try:
+        task_uuid = uuid.UUID(task_id)
+    except ValueError:
+        return "Ошибка: некорректный task_id."
+
+    result = await db.execute(
+        select(Task).where(Task.id == task_uuid, Task.workspace_id == workspace_id)
+    )
+    task = result.scalars().first()
+    if not task:
+        return "Ошибка: задача не найдена."
+
+    if task.assigned_to != user_id:
+        return "Ошибка: отчет можно отправить только по своей задаче."
+
+    payload = {
+        "summary": summary,
+        "details": details,
+    }
+    if tool_payload:
+        payload["tool_payload"] = tool_payload
+
+    try:
+        report, admin_name = await create_problem_report(
+            db=db,
+            workspace_id=str(workspace_id),
+            task=task,
+            reporter_id=user_id,
+            summary=summary,
+            details=details,
+            payload=payload,
+        )
+    except Exception as exc:
+        return f"Ошибка: не удалось отправить отчет ({str(exc)[:200]})"
+
+    admin_label = admin_name or "администратору"
+    return (
+        f"Отчет отправлен {admin_label}. "
+        "Администратор получил уведомление и скоро вернется с решением."
+    )
+
+
 async def _execute_tool(
     tool_name: str,
     tool_args: dict,
@@ -226,6 +320,19 @@ async def _execute_tool(
     if tool_name == "web_search":
         return await _execute_web_search(
             tool_args.get("query", ""), workspace_id, db
+        )
+
+    if tool_name == "report_problem":
+        return await _execute_report_problem(
+            db=db,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            task_id=tool_args.get("task_id", ""),
+            summary=tool_args.get("summary", ""),
+            details=tool_args.get("details"),
+            tool_payload={
+                "proposed_solution": tool_args.get("proposed_solution"),
+            },
         )
 
     return f"Unknown tool: {tool_name}"

@@ -11,6 +11,7 @@ from app.db.models.file_upload_job import FileUploadJob
 from app.db.models.invitation import Invitation
 from app.db.models.kpi_setting import KPISetting
 from app.db.models.profile import Profile
+from app.db.models.problem_report import ProblemReport
 from app.db.models.task import Task
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.token_usage_log import TokenUsageLog
@@ -34,6 +35,7 @@ __all__ = [
     "Invitation",
     "KPISetting",
     "Profile",
+    "ProblemReport",
     "Task",
     "TelegramUser",
     "TokenUsageLog",
