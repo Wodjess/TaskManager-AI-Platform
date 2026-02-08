@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
@@ -7,7 +7,7 @@ import time
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -31,6 +31,8 @@ from app.schemas.auth import (
     InvitationCreateRequest,
     InvitationCheckRequest,
     InvitationCheckResponse,
+    InvitationConfirmRequest,
+    InvitationConfirmResponse,
     InvitationEligibilityResponse,
     LoginRequest,
     TelegramWebAppLoginRequest,
@@ -39,6 +41,8 @@ from app.schemas.auth import (
     TokenPair,
     WorkspaceCreateRequest,
 )
+from app.services.invitation_email import hash_invitation_token
+from app.services.invitations import create_invitation_and_send
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -227,6 +231,11 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation already used")
     if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation expired")
+    if invitation.confirm_token_hash and not invitation.email_confirmed_at:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invitation not confirmed",
+        )
 
     existing = await db.execute(
         select(AuthCredentials).where(AuthCredentials.email == invitation.email)
@@ -314,30 +323,14 @@ async def invite_admin(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
-    existing_user = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == payload.email)
-    )
-    user = existing_user.scalars().first()
-    if user:
-        existing_membership = await db.execute(
-            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
-        )
-        if existing_membership.scalars().first():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User already belongs to a workspace",
-            )
-
-    invitation = Invitation(
+    invitation_id = await create_invitation_and_send(
+        db,
         email=payload.email,
-        workspace_id=workspace.id,
+        workspace=workspace,
         role=invite_role,
         invited_by=current_user.id,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
-    db.add(invitation)
-    await db.commit()
-    return {"invitation_id": str(invitation.id)}
+    return {"invitation_id": invitation_id}
 
 
 @router.post("/invitations/member")
@@ -362,30 +355,51 @@ async def invite_member(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
-    existing_user = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == payload.email)
-    )
-    user = existing_user.scalars().first()
-    if user:
-        existing_membership = await db.execute(
-            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
-        )
-        if existing_membership.scalars().first():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User already belongs to a workspace",
-            )
-
-    invitation = Invitation(
+    invitation_id = await create_invitation_and_send(
+        db,
         email=payload.email,
-        workspace_id=workspace.id,
+        workspace=workspace,
         role=invite_role,
         invited_by=current_user.id,
-        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
     )
-    db.add(invitation)
-    await db.commit()
-    return {"invitation_id": str(invitation.id)}
+    return {"invitation_id": invitation_id}
+
+
+@router.post("/invitations/confirm", response_model=InvitationConfirmResponse)
+async def confirm_invitation(
+    payload: InvitationConfirmRequest,
+    db: AsyncSession = Depends(get_db),
+) -> InvitationConfirmResponse:
+    token = payload.token.strip()
+    if not token:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing token")
+
+    token_hash = hash_invitation_token(token)
+    result = await db.execute(
+        select(Invitation, Workspace)
+        .join(Workspace, Workspace.id == Invitation.workspace_id)
+        .where(Invitation.confirm_token_hash == token_hash)
+    )
+    row = result.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+
+    invitation, workspace = row
+    if invitation.used_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation already used")
+    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation expired")
+
+    if invitation.email_confirmed_at is None:
+        invitation.email_confirmed_at = datetime.now(timezone.utc)
+        await db.commit()
+
+    return InvitationConfirmResponse(
+        invitation_id=str(invitation.id),
+        email=invitation.email,
+        workspace_name=workspace.name if workspace else None,
+        expires_at=invitation.expires_at,
+    )
 
 
 @router.post("/invitations/check", response_model=InvitationCheckResponse)
@@ -393,17 +407,32 @@ async def check_invitation(
     payload: InvitationCheckRequest,
     db: AsyncSession = Depends(get_db),
 ) -> InvitationCheckResponse:
+    now = datetime.now(timezone.utc)
     result = await db.execute(
-        select(Invitation).where(Invitation.email == payload.email)
+        select(Invitation).where(
+            Invitation.email == payload.email,
+            Invitation.used_at.is_(None),
+            or_(Invitation.expires_at.is_(None), Invitation.expires_at > now),
+            *(
+                [Invitation.workspace_id == payload.workspace_id]
+                if payload.workspace_id
+                else []
+            ),
+        )
     )
-    invitation = result.scalars().first()
-    if not invitation:
+    invitations = result.scalars().all()
+    if not invitations:
         return InvitationCheckResponse(invitation_id=None)
-    if invitation.used_at:
+
+    eligible = [
+        invite
+        for invite in invitations
+        if invite.confirm_token_hash is None or invite.email_confirmed_at is not None
+    ]
+    if len(eligible) != 1:
         return InvitationCheckResponse(invitation_id=None)
-    if invitation.expires_at and invitation.expires_at < datetime.now(timezone.utc):
-        return InvitationCheckResponse(invitation_id=None)
-    return InvitationCheckResponse(invitation_id=str(invitation.id))
+
+    return InvitationCheckResponse(invitation_id=str(eligible[0].id))
 
 
 @router.post("/invitations/check-user", response_model=InvitationEligibilityResponse)
@@ -412,20 +441,24 @@ async def check_user_can_be_invited(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(require_super_admin),
 ) -> InvitationEligibilityResponse:
-    existing_invitation = await db.execute(
-        select(Invitation).where(
-            Invitation.email == payload.email,
-            Invitation.used_at.is_(None),
+    now = datetime.now(timezone.utc)
+    if payload.workspace_id:
+        existing_invitation = await db.execute(
+            select(Invitation).where(
+                Invitation.email == payload.email,
+                Invitation.workspace_id == payload.workspace_id,
+                Invitation.used_at.is_(None),
+                or_(Invitation.expires_at.is_(None), Invitation.expires_at > now),
+            )
         )
-    )
-    invitation = existing_invitation.scalars().first()
-    if invitation:
-        workspace = await db.get(Workspace, invitation.workspace_id)
-        return InvitationEligibilityResponse(
-            can_invite=False,
-            reason="already_invited",
-            workspace_name=workspace.name if workspace else None,
-        )
+        invitation = existing_invitation.scalars().first()
+        if invitation:
+            workspace = await db.get(Workspace, invitation.workspace_id)
+            return InvitationEligibilityResponse(
+                can_invite=False,
+                reason="already_invited",
+                workspace_name=workspace.name if workspace else None,
+            )
 
     existing_user = await db.execute(
         select(AuthCredentials).where(AuthCredentials.email == payload.email)

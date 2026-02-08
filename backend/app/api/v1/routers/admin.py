@@ -127,6 +127,7 @@ async def list_invitations(
                 "role": role_to_api(invitation.role),
                 "created_at": invitation.created_at,
                 "expires_at": invitation.expires_at,
+                "email_confirmed_at": invitation.email_confirmed_at,
                 "used_at": invitation.used_at,
                 "workspace": {"name": workspace.name} if workspace else None,
             }

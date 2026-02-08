@@ -205,7 +205,7 @@ const SuperAdminPanel = () => {
       // Check if user can be invited (not already invited or registered anywhere)
       const result = await api.post<{ can_invite: boolean; reason?: string; workspace_name?: string }>(
         '/auth/invitations/check-user',
-        { email: inviteEmail.toLowerCase().trim() }
+        { email: inviteEmail.toLowerCase().trim(), workspace_id: inviteWorkspaceId }
       );
       
       if (result && !result.can_invite) {

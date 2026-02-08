@@ -70,6 +70,7 @@ class Settings(BaseSettings):
 
     # CORS
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
+    app_base_url: str = ""
 
     # AI defaults
     documentation_chat_max_tokens: int = 40000
@@ -100,6 +101,10 @@ class Settings(BaseSettings):
         env_allowed = os.getenv("ALLOWED_ORIGINS")
         if env_allowed is not None:
             self.allowed_origins = _parse_allowed_origins(env_allowed)
+
+        # Default app base URL (used in emails).
+        if not self.app_base_url:
+            self.app_base_url = self.allowed_origins[0] if self.allowed_origins else ""
 
         # Parse SQL_ECHO if present.
         env_sql_echo = os.getenv("SQL_ECHO")

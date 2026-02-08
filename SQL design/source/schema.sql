@@ -174,6 +174,8 @@ CREATE TABLE IF NOT EXISTS public.invitations (
   invited_by uuid NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz DEFAULT (now() + interval '30 days'),
+  confirm_token_hash text,
+  email_confirmed_at timestamptz,
   used_at timestamptz,
   CONSTRAINT invitations_pkey PRIMARY KEY (id),
   CONSTRAINT invitations_workspace_id_fkey
@@ -377,6 +379,12 @@ WHERE role::text IN ('super_admin','workspace_admin');
 UPDATE public.invitations
 SET role = 'user'
 WHERE role::text IN ('workspace_user');
+
+ALTER TABLE public.invitations
+  ADD COLUMN IF NOT EXISTS confirm_token_hash text;
+
+ALTER TABLE public.invitations
+  ADD COLUMN IF NOT EXISTS email_confirmed_at timestamptz;
 
 WITH ranked_embeddings AS (
   SELECT

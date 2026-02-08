@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,6 +26,18 @@ const Auth = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [showNotificationPrompt, setShowNotificationPrompt] = useState(false);
   const [notificationStatus, setNotificationStatus] = useState<NotificationPermission>('default');
+  const location = useLocation();
+  const inviteToken = new URLSearchParams(location.search).get('invite')?.trim() || '';
+  const [activeTab, setActiveTab] = useState(inviteToken ? 'signup' : 'signin');
+  const [inviteInfo, setInviteInfo] = useState<{
+    invitation_id: string;
+    email: string;
+    workspace_name?: string | null;
+    expires_at?: string | null;
+  } | null>(null);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [signupEmail, setSignupEmail] = useState('');
 
   // Check notification status on mount
   useEffect(() => {
@@ -36,6 +48,50 @@ const Auth = () => {
       setShowNotificationPrompt(permission === 'default');
     }
   }, []);
+
+  useEffect(() => {
+    if (!inviteToken) {
+      setInviteInfo(null);
+      setInviteError(null);
+      setSignupEmail('');
+      return;
+    }
+
+    setActiveTab('signup');
+    setInviteLoading(true);
+    setInviteError(null);
+
+    const fetchInvite = async () => {
+      try {
+        const response = await api.post<{
+          invitation_id: string;
+          email: string;
+          workspace_name?: string | null;
+          expires_at?: string | null;
+        }>('/auth/invitations/confirm', { token: inviteToken });
+        setInviteInfo(response);
+        setSignupEmail(response.email);
+      } catch (error) {
+        const rawMessage = error instanceof Error ? error.message : 'Не удалось подтвердить приглашение';
+        const normalized = rawMessage.toLowerCase();
+        let message = rawMessage;
+        if (normalized.includes('expired')) {
+          message = 'Срок действия приглашения истёк';
+        } else if (normalized.includes('not found')) {
+          message = 'Приглашение не найдено';
+        } else if (normalized.includes('already used')) {
+          message = 'Приглашение уже использовано';
+        } else if (normalized.includes('missing token')) {
+          message = 'Ссылка приглашения некорректна';
+        }
+        setInviteError(message);
+      } finally {
+        setInviteLoading(false);
+      }
+    };
+
+    fetchInvite();
+  }, [inviteToken]);
 
   // Redirect if already authenticated
   if (user) {
@@ -59,18 +115,6 @@ const Auth = () => {
     setShowNotificationPrompt(false);
   };
 
-  const checkInvitation = async (email: string): Promise<string | null> => {
-    try {
-      const response = await api.post<{ invitation_id: string | null }>('/auth/invitations/check', {
-        email,
-      });
-      return response.invitation_id;
-    } catch (error) {
-      console.error('Error checking invitation:', error);
-      return null;
-    }
-  };
-
   const handleSignIn = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setIsLoading(true);
@@ -85,24 +129,21 @@ const Auth = () => {
     e.preventDefault();
     setIsLoading(true);
     const formData = new FormData(e.currentTarget);
-    const email = formData.get('email') as string;
     const password = formData.get('password') as string;
     const username = formData.get('username') as string;
     const fullName = formData.get('fullName') as string;
 
-    // Check invitation before registration
-    const invitationId = await checkInvitation(email);
-    if (!invitationId) {
+    if (!inviteInfo?.invitation_id) {
       toast({
         variant: "destructive",
         title: "Регистрация невозможна",
-        description: "Регистрация возможна только по приглашению. Обратитесь к администратору.",
+        description: "Регистрация возможна только по ссылке из письма. Проверьте приглашение.",
       });
       setIsLoading(false);
       return;
     }
 
-    await signUp(invitationId, password, username, fullName);
+    await signUp(inviteInfo.invitation_id, password, username, fullName);
     setIsLoading(false);
   };
 
@@ -110,6 +151,31 @@ const Auth = () => {
     <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
       <AuthBackground />
       <div className="w-full max-w-md space-y-4 animate-fade-in">
+        {inviteToken && (
+          <Card className="backdrop-blur-sm bg-emerald-500/5 border-emerald-500/20 shadow-lg">
+            <CardContent className="p-4">
+              {inviteLoading && (
+                <p className="text-sm text-foreground">Проверяем приглашение...</p>
+              )}
+              {!inviteLoading && inviteError && (
+                <p className="text-sm text-destructive">{inviteError}</p>
+              )}
+              {!inviteLoading && inviteInfo && (
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-foreground">
+                    Приглашение подтверждено
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Workspace: {inviteInfo.workspace_name || 'Неизвестно'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Email: {inviteInfo.email}
+                  </p>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
         {/* Notification prompt */}
         {showNotificationPrompt && notificationStatus === 'default' && (
           <Card className="backdrop-blur-sm bg-primary/5 border-primary/20 shadow-lg">
@@ -165,7 +231,7 @@ const Auth = () => {
             <CardDescription>Войдите в свой аккаунт</CardDescription>
           </CardHeader>
           <CardContent>
-            <Tabs defaultValue="signin" className="w-full">
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="signin">Вход</TabsTrigger>
                 <TabsTrigger value="signup">Регистрация</TabsTrigger>
@@ -191,7 +257,16 @@ const Auth = () => {
                 <form onSubmit={handleSignUp} className="space-y-4">
                   <div className="space-y-2">
                     <Label htmlFor="signup-email">Email</Label>
-                    <Input id="signup-email" name="email" type="email" placeholder="your@example.com" required />
+                    <Input
+                      id="signup-email"
+                      name="email"
+                      type="email"
+                      placeholder="your@example.com"
+                      required
+                      value={signupEmail}
+                      onChange={(e) => setSignupEmail(e.target.value)}
+                      readOnly={Boolean(inviteInfo)}
+                    />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="signup-username">Имя пользователя</Label>
