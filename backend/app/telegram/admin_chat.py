@@ -370,7 +370,7 @@ ALL_TOOLS = [
 ]
 
 PROBLEM_SOLVER_TOOLS = [
-    LIST_EMPLOYEES_TOOL,
+    *ALL_TOOLS,
     GET_TASK_TOOL,
     UPDATE_TASK_TOOL,
     RESOLVE_PROBLEM_REPORT_TOOL,
@@ -415,6 +415,9 @@ PROBLEM_SOLVER_PROMPT = """Ты — Problem Solver для администрат
 - Если нужно изменить задачу, используй update_task.
 - После решения ОБЯЗАТЕЛЬНО вызови resolve_problem_report с report_id и короткой заметкой.
 - Если нужно переназначить задачу, сначала используй list_employees, чтобы получить UUID.
+- КРИТИЧНО: выполняй только те изменения, которые администратор ЯВНО попросил.
+- Не добавляй дополнительные изменения по умолчанию (дедлайн, исполнитель, приоритет, статус, описание).
+- Если есть несколько вариантов или нужно дополнительное действие — сначала уточни и получи подтверждение.
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
@@ -468,10 +471,33 @@ def _format_problem_reports(reports: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _build_problem_solver_prompt(reports: list[dict[str, Any]]) -> str:
+def _build_problem_solver_prompt(
+    reports: list[dict[str, Any]],
+    telegram_id: int,
+) -> str:
+    memory_section = ""
+    memory_items = _chat_memory.get(telegram_id, [])
+    if memory_items:
+        memory_section = "\n\n=== ЗАМЕТКИ ИЗ ПАМЯТИ ===\n"
+        for item in memory_items[-20:]:
+            memory_section += f"[{item.get('category')}] {item.get('key')}: {item.get('summary')}\n"
+            if item.get("related_files"):
+                memory_section += f"  Файлы: {', '.join(item['related_files'])}\n"
+            if item.get("related_employees"):
+                memory_section += f"  Сотрудники: {', '.join(item['related_employees'])}\n"
+
+    files_section = ""
+    files = _uploaded_files.get(telegram_id, [])
+    if files:
+        files_section = "\n\n=== ЗАГРУЖЕННЫЕ ПОЛЬЗОВАТЕЛЕМ ФАЙЛЫ ===\n"
+        files_section += "Используй view_user_files чтобы просмотреть содержимое.\n"
+        for idx, info in enumerate(files):
+            fid = info.get("file_id") or f"file_{idx + 1}"
+            files_section += f"• [{fid}] {info.get('filename', 'unknown')} ({info.get('size', 0) // 1024}KB)\n"
+
     today_section = f"\nСегодняшняя дата: {_today_date_str()}."
     reports_section = f"\n\n{_format_problem_reports(reports)}"
-    return f"{PROBLEM_SOLVER_PROMPT}{today_section}{reports_section}"
+    return f"{PROBLEM_SOLVER_PROMPT}{today_section}{memory_section}{files_section}{reports_section}"
 
 
 def _trim_chat_history(chat_history: list[dict[str, str]]) -> None:
@@ -876,34 +902,43 @@ async def _execute_problem_tool(
     tool_args: dict,
     db: AsyncSession,
     workspace_id: uuid.UUID,
+    client: AIClient,
+    telegram_id: int,
     telegram_user_id: uuid.UUID,
-) -> str:
-    if tool_name == "list_employees":
-        return await _execute_list_employees(db, workspace_id)
-
+) -> tuple[str, str | None, str | None]:
     if tool_name == "get_task":
-        return await _execute_get_task(
+        result = await _execute_get_task(
             db, workspace_id, tool_args.get("task_id", "")
         )
+        return result, None, None
 
     if tool_name == "update_task":
-        return await _execute_update_task(
+        result = await _execute_update_task(
             db,
             workspace_id,
             telegram_user_id,
             tool_args.get("task_id", ""),
             tool_args.get("patch", {}),
         )
+        return result, None, None
 
     if tool_name == "resolve_problem_report":
-        return await _execute_resolve_problem_report(
+        result = await _execute_resolve_problem_report(
             db,
             tool_args.get("report_id", ""),
             telegram_user_id,
             tool_args.get("resolution_note"),
         )
+        return result, None, None
 
-    return f"Unknown tool: {tool_name}"
+    return await _execute_tool(
+        tool_name,
+        tool_args,
+        db,
+        workspace_id,
+        client,
+        telegram_id,
+    )
 
 
 async def process_admin_message(
@@ -947,19 +982,18 @@ async def process_admin_message(
             _trim_chat_history(_chat_history[telegram_id])
 
             if mode == "problem":
-                messages = [{"role": "system", "content": _build_problem_solver_prompt(open_reports)}]
+                messages = [{"role": "system", "content": _build_problem_solver_prompt(open_reports, telegram_id)}]
                 messages.extend(_chat_history[telegram_id])
-                response_text = await _run_problem_solver_loop(
+                response_text, confirmation_id, preview = await _run_problem_solver_loop(
                     db,
                     workspace_id,
                     client,
                     messages,
+                    telegram_id,
                     admin_user_id,
                     status_message,
                     tool_usage,
                 )
-                confirmation_id = None
-                preview = None
             else:
                 messages = [{"role": "system", "content": _build_system_prompt(telegram_id)}]
                 messages.extend(_chat_history[telegram_id])
@@ -1160,13 +1194,17 @@ async def _run_problem_solver_loop(
     workspace_id: uuid.UUID,
     client: AIClient,
     messages: list[dict],
+    telegram_id: int,
     telegram_user_id: uuid.UUID,
     status_message,
     tool_usage: list[ToolUsageEntry],
-) -> str:
+) -> tuple[str, str | None, str | None]:
     model_name, provider, endpoint, headers = await client.get_provider_config(
         PROBLEM_ACTION_KEY, workspace_id
     )
+
+    confirmation_id = None
+    preview = None
 
     for iteration in range(PROBLEM_MAX_TOOL_ITERATIONS):
         _ensure_reasoning_content(messages, provider, model_name)
@@ -1184,13 +1222,13 @@ async def _run_problem_solver_loop(
         async with httpx.AsyncClient(timeout=timeout) as http_client:
             response = await http_client.post(endpoint, json=payload, headers=headers)
             if response.status_code >= 400:
-                return f"API error: {response.text[:500]}"
+                return f"API error: {response.text[:500]}", None, None
             data = response.json()
 
         if provider == "google":
             candidates = data.get("candidates", [])
             if not candidates:
-                return "Нет ответа от AI"
+                return "Нет ответа от AI", None, None
 
             content = candidates[0].get("content", {})
             parts = content.get("parts", [])
@@ -1209,13 +1247,25 @@ async def _run_problem_solver_loop(
                 tool_args = function_call.get("args", {})
 
                 try:
-                    result = await _execute_problem_tool(
-                        tool_name, tool_args, db, workspace_id, telegram_user_id
+                    result, conf_id, prev = await _execute_problem_tool(
+                        tool_name,
+                        tool_args,
+                        db,
+                        workspace_id,
+                        client,
+                        telegram_id,
+                        telegram_user_id,
                     )
-                    ok = _is_tool_success(tool_name, result, None)
+                    ok = _is_tool_success(tool_name, result, conf_id)
                 except Exception as exc:
                     result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                    conf_id = None
+                    prev = None
                     ok = False
+
+                if conf_id:
+                    confirmation_id = conf_id
+                    preview = prev
 
                 await _record_tool_usage(status_message, tool_usage, tool_name, result, ok)
 
@@ -1231,15 +1281,15 @@ async def _run_problem_solver_loop(
                 })
                 continue
             else:
-                return text_content
+                return text_content, confirmation_id, preview
 
         choices = data.get("choices", [])
         if not choices:
-            return "Нет ответа от AI"
+            return "Нет ответа от AI", None, None
 
         message = choices[0].get("message", {})
         if not message:
-            return "Нет ответа от AI"
+            return "Нет ответа от AI", None, None
 
         if message.get("tool_calls"):
             for tc in message.get("tool_calls", []):
@@ -1251,13 +1301,25 @@ async def _run_problem_solver_loop(
                     tool_args = {}
 
                 try:
-                    result = await _execute_problem_tool(
-                        tool_name, tool_args, db, workspace_id, telegram_user_id
+                    result, conf_id, prev = await _execute_problem_tool(
+                        tool_name,
+                        tool_args,
+                        db,
+                        workspace_id,
+                        client,
+                        telegram_id,
+                        telegram_user_id,
                     )
-                    ok = _is_tool_success(tool_name, result, None)
+                    ok = _is_tool_success(tool_name, result, conf_id)
                 except Exception as exc:
                     result = f"Ошибка инструмента {tool_name}: {str(exc)[:200]}"
+                    conf_id = None
+                    prev = None
                     ok = False
+
+                if conf_id:
+                    confirmation_id = conf_id
+                    preview = prev
 
                 await _record_tool_usage(status_message, tool_usage, tool_name, result, ok)
 
@@ -1277,9 +1339,9 @@ async def _run_problem_solver_loop(
                 })
             continue
 
-        return message.get("content", "")
+        return message.get("content", ""), confirmation_id, preview
 
-    return "Достигнут лимит итераций"
+    return "Достигнут лимит итераций", confirmation_id, preview
 
 
 def _is_tool_success(tool_name: str, result: str, conf_id: str | None) -> bool:

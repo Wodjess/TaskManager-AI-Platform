@@ -456,6 +456,8 @@ const AdminCreationSpace = () => {
             question: chatInput,
             chat_history: chatMessages.map(m => ({ role: m.role, content: m.content })),
             workspace_id: currentWorkspaceId,
+            memory: memory,
+            session_id: sessionId,
           }
         : {
             question: chatInput,

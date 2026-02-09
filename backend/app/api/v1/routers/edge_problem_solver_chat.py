@@ -22,22 +22,17 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.services.ai_client import AIClient
 from app.services import tasks as tasks_service
 from app.services.problem_reports import list_open_reports, resolve_problem_report
-from app.api.v1.routers.edge_creation_space import _execute_list_employees
+from app.schemas.edge_creation_space import MemoryItem
+from app.api.v1.routers.edge_creation_space import (
+    ALL_TOOLS as CREATION_SPACE_TOOLS,
+    _execute_tool as execute_creation_tool,
+)
 
 router = APIRouter(prefix="/edge", tags=["edge-problem-solver-chat"])
 
 ACTION_KEY = "problem_solver"
 MAX_TOKENS = 8000
 MAX_TOOL_ITERATIONS = 30
-
-LIST_EMPLOYEES_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "list_employees",
-        "description": "Получить список сотрудников (исключая администраторов) для переназначения задач",
-        "parameters": {"type": "object", "properties": {}, "required": []},
-    },
-}
 
 GET_TASK_TOOL = {
     "type": "function",
@@ -117,11 +112,15 @@ RESOLVE_PROBLEM_REPORT_TOOL = {
     },
 }
 
-ALL_TOOLS = [
-    LIST_EMPLOYEES_TOOL,
+PROBLEM_SOLVER_EXTRA_TOOLS = [
     GET_TASK_TOOL,
     UPDATE_TASK_TOOL,
     RESOLVE_PROBLEM_REPORT_TOOL,
+]
+
+ALL_TOOLS = [
+    *CREATION_SPACE_TOOLS,
+    *PROBLEM_SOLVER_EXTRA_TOOLS,
 ]
 
 SYSTEM_PROMPT = """Ты — Problem Solver для администраторов в системе SwiftTask.
@@ -133,6 +132,9 @@ SYSTEM_PROMPT = """Ты — Problem Solver для администраторов
 - Если нужно изменить задачу, используй update_task.
 - После решения ОБЯЗАТЕЛЬНО вызови resolve_problem_report с report_id и короткой заметкой.
 - Если нужно переназначить задачу, сначала используй list_employees, чтобы получить UUID.
+- КРИТИЧНО: выполняй только те изменения, которые администратор ЯВНО попросил.
+- Не добавляй дополнительные изменения по умолчанию (дедлайн, исполнитель, приоритет, статус, описание).
+- Если есть несколько вариантов или нужно дополнительное действие — сначала уточни и получи подтверждение.
 
 Отвечай на русском языке. Будь конкретен и полезен.
 """
@@ -147,6 +149,8 @@ class ProblemSolverChatRequest(BaseModel):
     question: str
     chat_history: list[ChatMessage] = Field(default_factory=list)
     workspace_id: str | None = None
+    memory: list[MemoryItem] | None = None
+    session_id: str | None = None
 
 
 async def _get_user_and_payload(
@@ -239,6 +243,19 @@ def _format_reports(reports: list[dict[str, Any]]) -> str:
         lines.append(f"   Проблема: {report.get('summary')}")
         if report.get("details"):
             lines.append(f"   Детали: {report.get('details')}")
+    return "\n".join(lines)
+
+
+def _format_memory(memory: list[MemoryItem] | None) -> str:
+    if not memory:
+        return ""
+    lines = ["\n\n=== ЗАМЕТКИ ИЗ ПАМЯТИ ==="]
+    for item in memory[-20:]:
+        lines.append(f"[{item.category}] {item.key}: {item.summary}")
+        if item.related_files:
+            lines.append(f"  Файлы: {', '.join(item.related_files)}")
+        if item.related_employees:
+            lines.append(f"  Сотрудники: {', '.join(item.related_employees)}")
     return "\n".join(lines)
 
 
@@ -362,31 +379,42 @@ async def _execute_tool(
     db: AsyncSession,
     workspace_id: str,
     user_id: uuid.UUID,
-) -> str:
-    if tool_name == "list_employees":
-        return await _execute_list_employees(db, workspace_id)
-
+    client: AIClient,
+    session_id: str | None = None,
+) -> tuple[str, dict | None]:
     if tool_name == "get_task":
-        return await _execute_get_task(db, workspace_id, tool_args.get("task_id", ""))
+        result = await _execute_get_task(
+            db, workspace_id, tool_args.get("task_id", "")
+        )
+        return result, None
 
     if tool_name == "update_task":
-        return await _execute_update_task(
+        result = await _execute_update_task(
             db,
             workspace_id,
             user_id,
             tool_args.get("task_id", ""),
             tool_args.get("patch", {}),
         )
+        return result, None
 
     if tool_name == "resolve_problem_report":
-        return await _execute_resolve_report(
+        result = await _execute_resolve_report(
             db,
             tool_args.get("report_id", ""),
             user_id,
             tool_args.get("resolution_note"),
         )
+        return result, None
 
-    return f"Unknown tool: {tool_name}"
+    return await execute_creation_tool(
+        db,
+        workspace_id,
+        client,
+        tool_name,
+        tool_args,
+        session_id,
+    )
 
 
 async def _stream_with_tools(
@@ -395,6 +423,7 @@ async def _stream_with_tools(
     client: AIClient,
     initial_messages: list[dict],
     user_id: uuid.UUID,
+    session_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     model_name, provider, endpoint, headers = await client.get_provider_config(
         ACTION_KEY, workspace_uuid
@@ -449,10 +478,19 @@ async def _stream_with_tools(
 
                 yield f"data: {json.dumps({'type': 'tool_call', 'name': tool_name, 'query': ''})}\n\n"
 
-                result = await _execute_tool(
-                    tool_name, tool_args, db, workspace_id, user_id
+                result, event = await _execute_tool(
+                    tool_name,
+                    tool_args,
+                    db,
+                    workspace_id,
+                    user_id,
+                    client,
+                    session_id,
                 )
-                yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': True})}\n\n"
+                if event:
+                    yield f"data: {json.dumps(event)}\n\n"
+                success = "error" not in (result or "").lower()
+                yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': success})}\n\n"
 
                 messages.append({"role": "model", "parts": parts})
                 messages.append({
@@ -550,10 +588,19 @@ async def _stream_with_tools(
                                 tool_args = args_raw
 
                             if tool_name:
-                                result = await _execute_tool(
-                                    tool_name, tool_args, db, workspace_id, user_id
+                                result, event = await _execute_tool(
+                                    tool_name,
+                                    tool_args,
+                                    db,
+                                    workspace_id,
+                                    user_id,
+                                    client,
+                                    session_id,
                                 )
-                                yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': True})}\n\n"
+                                if event:
+                                    yield f"data: {json.dumps(event)}\n\n"
+                                success = "error" not in (result or "").lower()
+                                yield f"data: {json.dumps({'type': 'tool_result', 'name': tool_name, 'success': success})}\n\n"
                                 tool_results.append({
                                     "id": tc_data.get("id", ""),
                                     "name": tool_name,
@@ -607,8 +654,10 @@ async def problem_solver_chat(
         )
 
     reports_context = _format_reports(reports)
+    memory_section = _format_memory(payload.memory)
     system_prompt = (
-        f"{SYSTEM_PROMPT}\nСегодняшняя дата: {_today_date_str()}.\n\n{reports_context}"
+        f"{SYSTEM_PROMPT}\nСегодняшняя дата: {_today_date_str()}."
+        f"{memory_section}\n\n{reports_context}"
     )
 
     messages: list[dict] = [{"role": "system", "content": system_prompt}]
@@ -619,7 +668,14 @@ async def problem_solver_chat(
     client = AIClient(db)
 
     async def event_stream() -> AsyncGenerator[str, None]:
-        async for chunk in _stream_with_tools(db, workspace_uuid, client, messages, user.id):
+        async for chunk in _stream_with_tools(
+            db,
+            workspace_uuid,
+            client,
+            messages,
+            user.id,
+            payload.session_id,
+        ):
             yield chunk
 
     return StreamingResponse(
