@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import logging
 import os
 import uuid
 from datetime import datetime, timezone
@@ -15,6 +17,8 @@ from app.db.models.ai_model_setting import AIModelSetting
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.services.ai_model_defaults import get_default_action_settings
+
+logger = logging.getLogger(__name__)
 
 MODEL_ALIASES = {
     "deepseek v3.2 thinking": "deepseek-reasoner",
@@ -136,6 +140,42 @@ DEFAULT_JSON_SCHEMA: dict = {
 class AIClient:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+
+    @staticmethod
+    def _fingerprint_secret(value: str) -> str:
+        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+        return digest[:12]
+
+    @staticmethod
+    def _last4(value: str) -> str:
+        if not value:
+            return ""
+        return value[-4:] if len(value) >= 4 else value
+
+    @staticmethod
+    def _should_log_key_fingerprint() -> bool:
+        return os.getenv("LOG_API_KEY_FINGERPRINTS", "").lower() in {"1", "true", "yes"}
+
+    def _log_key_fingerprint(
+        self,
+        *,
+        provider: str,
+        source: str,
+        workspace_id: uuid.UUID,
+        value: str,
+    ) -> None:
+        if not self._should_log_key_fingerprint():
+            return
+        fingerprint = self._fingerprint_secret(value)
+        last4 = self._last4(value)
+        logger.info(
+            "API key selected provider=%s source=%s workspace_id=%s fingerprint=%s last4=%s",
+            provider,
+            source,
+            str(workspace_id),
+            fingerprint,
+            last4,
+        )
 
     async def chat(
         self,
@@ -542,13 +582,21 @@ class AIClient:
             )
         for secret_key in secret_keys:
             result = await self.db.execute(
-                select(WorkspaceSecret).where(
+                select(WorkspaceSecret)
+                .where(
                     WorkspaceSecret.workspace_id == workspace_id,
                     WorkspaceSecret.secret_key == secret_key,
                 )
+                .order_by(WorkspaceSecret.updated_at.desc(), WorkspaceSecret.created_at.desc())
             )
             secret = result.scalars().first()
             if secret:
+                self._log_key_fingerprint(
+                    provider=provider,
+                    source="workspace_secret",
+                    workspace_id=workspace_id,
+                    value=secret.secret_value,
+                )
                 return secret.secret_value
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -563,6 +611,12 @@ class AIClient:
                 raise
         env_key = os.getenv("OPENAI_KEY", "")
         if env_key:
+            self._log_key_fingerprint(
+                provider="openai",
+                source="env",
+                workspace_id=workspace_id,
+                value=env_key,
+            )
             return env_key
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

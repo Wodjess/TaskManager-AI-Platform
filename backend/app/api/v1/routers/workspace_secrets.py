@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import os
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
@@ -12,6 +15,8 @@ from app.db.models.app_role import AppRole
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.workspace_secret import WorkspaceSecret
 from app.schemas.workspace_secret import (
+    WorkspaceSecretDiagnoseRequest,
+    WorkspaceSecretDiagnoseResponse,
     WorkspaceSecretLookupRequest,
     WorkspaceSecretLookupResponse,
     WorkspaceSecretUpsertRequest,
@@ -28,7 +33,19 @@ def _serialize_secret(secret: WorkspaceSecret) -> dict:
         "workspace_id": str(secret.workspace_id),
         "secret_key": secret.secret_key,
         "created_at": secret.created_at,
+        "updated_at": secret.updated_at,
     }
+
+
+def _fingerprint_secret(value: str) -> str:
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
+    return digest[:12]
+
+
+def _last4(value: str) -> str:
+    if not value:
+        return ""
+    return value[-4:] if len(value) >= 4 else value
 
 
 @router.post("/upsert")
@@ -64,15 +81,18 @@ async def upsert_workspace_secrets(
                 WorkspaceSecret.secret_key == item.secret_key,
             )
         )
-        secret = existing.scalars().first()
-        if secret:
-            secret.secret_value = item.value
+        secrets = existing.scalars().all()
+        if secrets:
+            for secret in secrets:
+                secret.secret_value = item.value
+                secret.updated_at = datetime.now(timezone.utc)
         else:
             db.add(
                 WorkspaceSecret(
                     workspace_id=payload.workspace_id,
                     secret_key=item.secret_key,
                     secret_value=item.value,
+                    updated_at=datetime.now(timezone.utc),
                 )
             )
 
@@ -114,6 +134,74 @@ async def get_workspace_secret_value(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Secret not found")
 
     return WorkspaceSecretLookupResponse(secret_key=secret.secret_key, value=secret.secret_value)
+
+
+@router.post("/diagnose", response_model=WorkspaceSecretDiagnoseResponse)
+async def diagnose_workspace_secret(
+    payload: WorkspaceSecretDiagnoseRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: AuthCredentials = Depends(get_current_user),
+) -> WorkspaceSecretDiagnoseResponse:
+    if not current_user.is_super_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Super admin required"
+        )
+
+    result = await db.execute(
+        select(WorkspaceSecret)
+        .where(
+            WorkspaceSecret.workspace_id == payload.workspace_id,
+            WorkspaceSecret.secret_key == payload.secret_key,
+        )
+        .order_by(WorkspaceSecret.updated_at.desc(), WorkspaceSecret.created_at.desc())
+    )
+    secret = result.scalars().first()
+
+    source = "missing"
+    value: str | None = None
+    updated_at: datetime | None = None
+
+    if secret:
+        source = "workspace_secret"
+        value = secret.secret_value
+        updated_at = secret.updated_at
+    else:
+        env_value = os.getenv(payload.secret_key, "")
+        if env_value:
+            source = "env"
+            value = env_value
+
+    fingerprint = _fingerprint_secret(value) if value else None
+    last4 = _last4(value) if value else None
+
+    probe_status: int | None = None
+    probe_error: str | None = None
+    if payload.probe and payload.secret_key == "OPENAI_KEY" and value:
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                response = await client.get(
+                    "https://api.openai.com/v1/models",
+                    headers={
+                        "Authorization": f"Bearer {value}",
+                    },
+                )
+            probe_status = response.status_code
+            if response.status_code >= 400:
+                probe_error = response.text[:200]
+        except Exception as exc:
+            probe_error = str(exc)[:200]
+
+    return WorkspaceSecretDiagnoseResponse(
+        secret_key=payload.secret_key,
+        source=source,
+        fingerprint=fingerprint,
+        last4=last4,
+        updated_at=updated_at,
+        probe_status=probe_status,
+        probe_error=probe_error,
+    )
 
 
 @router.get("")
