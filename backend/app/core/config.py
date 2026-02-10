@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     twilio_messaging_service_sid: str = ""
     twilio_verify_signature: bool = True
     twilio_webhook_base_url: str = "https://dev.swifttask.ru"
+    twilio_reply_via_rest: bool = False
     twilio_template_new_task_sid: str = "HX996a6ff71170dc66ed43c21f78f8b7c6"
     twilio_template_task_status_sid: str = ""
     twilio_template_task_completed_sid: str = "HX90dd8235ac4a40b9db4e09ffffeed02c"
@@ -128,6 +129,11 @@ class Settings(BaseSettings):
         if env_twilio_verify is not None:
             self.twilio_verify_signature = _parse_bool(
                 env_twilio_verify, default=self.twilio_verify_signature
+            )
+        env_twilio_reply = os.getenv("TWILIO_REPLY_VIA_REST")
+        if env_twilio_reply is not None:
+            self.twilio_reply_via_rest = _parse_bool(
+                env_twilio_reply, default=self.twilio_reply_via_rest
             )
 
         # Normalize DB URL: strip surrounding quotes (common in .env files).

@@ -70,6 +70,17 @@ def _twiml_message(text: str | None) -> str:
     )
 
 
+async def _reply_text(to_number: str, text: str | None) -> str:
+    if not text:
+        return _twiml_message(None)
+    if settings.twilio_reply_via_rest and to_number:
+        from app.twilio.client import send_whatsapp_message
+
+        asyncio.create_task(send_whatsapp_message(to_number=to_number, body=text))
+        return _twiml_message(None)
+    return _twiml_message(text)
+
+
 def _cleanup_expired_auth() -> None:
     now = time.time()
     expired = [tid for tid, auth in _pending_auth.items() if now - auth.created_at > AUTH_TTL_SECONDS]
@@ -478,57 +489,58 @@ async def handle_incoming_message(form: dict[str, str]) -> str:
     if not wa_id:
         wa_id = from_number
     if not wa_id:
-        return _twiml_message("Не удалось определить отправителя.")
+        return _reply_text(from_number, "Не удалось определить отправителя.")
 
     text_lower = body.lower()
 
     if text_lower in {"/start", "start"}:
-        return _twiml_message(await start_command(wa_id, from_number))
+        return await _reply_text(from_number, await start_command(wa_id, from_number))
     if text_lower in {"/login", "login"}:
-        return _twiml_message(await login_command(wa_id))
+        return await _reply_text(from_number, await login_command(wa_id))
     if text_lower in {"/logout", "logout"}:
-        return _twiml_message(await logout_command(wa_id))
+        return await _reply_text(from_number, await logout_command(wa_id))
     if text_lower in {"/help", "help"}:
-        return _twiml_message(await help_command(wa_id))
+        return await _reply_text(from_number, await help_command(wa_id))
 
     if wa_id in _pending_auth:
-        return _twiml_message(
+        return await _reply_text(
+            from_number,
             await handle_auth_flow(
                 wa_id=wa_id,
                 phone_number=from_number,
                 profile_name=profile_name,
                 text=body,
-            )
+            ),
         )
 
     async with async_session_maker() as db:
         wa_user = await get_whatsapp_user(db, wa_id)
 
     if not wa_user:
-        return _twiml_message("Вы не авторизованы. Используйте login для входа.")
+        return await _reply_text(from_number, "Вы не авторизованы. Используйте login для входа.")
 
     media_items = _parse_media(form)
     if media_items:
         media = media_items[0]
         asyncio.create_task(_process_media_message(wa_user, body, media))
-        return _twiml_message("Запрос обрабатывается...")
+        return await _reply_text(from_number, "Запрос обрабатывается...")
 
     if text_lower.startswith("confirm ") or text_lower.startswith("cancel "):
         parts = text_lower.split()
         if len(parts) >= 2:
             confirmation_id = parts[1].strip()
             if not await _is_admin_user(wa_user):
-                return _twiml_message("Недостаточно прав для подтверждения задачи.")
+                return await _reply_text(from_number, "Недостаточно прав для подтверждения задачи.")
 
             if text_lower.startswith("confirm "):
                 asyncio.create_task(handle_task_confirmation(wa_user, confirmation_id))
             else:
                 asyncio.create_task(handle_task_cancellation(wa_user, confirmation_id))
-            return _twiml_message("Запрос обрабатывается...")
+            return await _reply_text(from_number, "Запрос обрабатывается...")
 
     if not body:
-        return _twiml_message("Пустое сообщение.")
+        return await _reply_text(from_number, "Пустое сообщение.")
 
     # Process normal message in background
     asyncio.create_task(_process_text_message(wa_user, body))
-    return _twiml_message("Запрос обрабатывается...")
+    return await _reply_text(from_number, "Запрос обрабатывается...")
