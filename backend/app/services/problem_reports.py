@@ -19,6 +19,9 @@ from app.telegram.notifications import (
     notify_admin_problem_report,
     delete_admin_problem_message,
 )
+from app.twilio.notifications import (
+    notify_admin_problem_report as notify_admin_problem_report_whatsapp,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +163,19 @@ async def create_problem_report(
             await db.commit()
     except Exception as exc:
         logger.debug("Failed to send problem report telegram: %s", exc)
+
+    # WhatsApp notification
+    try:
+        await notify_admin_problem_report_whatsapp(
+            user_id=assigned_admin_id,
+            task_title=task.title,
+            reporter_name=reporter_name,
+            summary=summary,
+            details=details,
+            report_id=str(report.id),
+        )
+    except Exception as exc:
+        logger.debug("Failed to send problem report WhatsApp: %s", exc)
 
     return report, admin_name
 

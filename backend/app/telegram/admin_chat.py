@@ -1462,6 +1462,12 @@ async def handle_task_confirmation(
                 task_data["title"],
                 description,
             )
+            from app.twilio.notifications import notify_user_new_task as notify_user_new_task_whatsapp
+            await notify_user_new_task_whatsapp(
+                uuid.UUID(task_data["assigned_to"]),
+                task_data["title"],
+                description,
+            )
 
         except Exception as e:
             logger.exception("Failed to create task via Telegram confirmation")

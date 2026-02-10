@@ -32,6 +32,7 @@ from app.api.v1.routers import (
     kpi_settings,
     token_usage,
     tasks,
+    twilio,
     workspace_secrets,
     workspaces,
 )
@@ -70,6 +71,7 @@ __all__ = [
     "kpi_settings",
     "token_usage",
     "tasks",
+    "twilio",
     "workspace_secrets",
     "workspaces",
 ]

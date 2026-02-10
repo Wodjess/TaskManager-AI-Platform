@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     # Telegram
     telegram_bot_token: str = ""
 
+    # Twilio WhatsApp
+    twilio_account_sid: str = "REDACTED_TWILIO_ACCOUNT_SID"
+    twilio_auth_token: str = "REDACTED_TWILIO_AUTH_TOKEN"
+    twilio_whatsapp_sender: str = "+19794935883"
+    twilio_messaging_service_sid: str = ""
+    twilio_verify_signature: bool = True
+    twilio_webhook_base_url: str = "https://dev.swifttask.ru"
+
     # CORS
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
     app_base_url: str = ""
@@ -111,9 +119,32 @@ class Settings(BaseSettings):
         if env_sql_echo is not None:
             self.sql_echo = _parse_bool(env_sql_echo, default=self.sql_echo)
 
+        # Parse TWILIO_VERIFY_SIGNATURE if present.
+        env_twilio_verify = os.getenv("TWILIO_VERIFY_SIGNATURE")
+        if env_twilio_verify is not None:
+            self.twilio_verify_signature = _parse_bool(
+                env_twilio_verify, default=self.twilio_verify_signature
+            )
+
         # Normalize DB URL: strip surrounding quotes (common in .env files).
         if self.database_url:
             self.database_url = self.database_url.strip().strip('"').strip("'")
+
+        # Normalize Twilio values (strip surrounding quotes).
+        if self.twilio_account_sid:
+            self.twilio_account_sid = self.twilio_account_sid.strip().strip('"').strip("'")
+        if self.twilio_auth_token:
+            self.twilio_auth_token = self.twilio_auth_token.strip().strip('"').strip("'")
+        if self.twilio_whatsapp_sender:
+            self.twilio_whatsapp_sender = self.twilio_whatsapp_sender.strip().strip('"').strip("'")
+        if self.twilio_messaging_service_sid:
+            self.twilio_messaging_service_sid = (
+                self.twilio_messaging_service_sid.strip().strip('"').strip("'")
+            )
+        if self.twilio_webhook_base_url:
+            self.twilio_webhook_base_url = (
+                self.twilio_webhook_base_url.strip().strip('"').strip("'")
+            )
 
 
 settings = Settings()

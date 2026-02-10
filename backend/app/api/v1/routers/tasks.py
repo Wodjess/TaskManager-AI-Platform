@@ -111,6 +111,16 @@ async def _send_task_notifications(
     except Exception as e:
         _tasks_logger.warning(f"Failed to send Telegram notification: {e}")
 
+    try:
+        from app.twilio.notifications import notify_user_new_task as notify_user_new_task_whatsapp
+        await notify_user_new_task_whatsapp(
+            user_id=user_id,
+            task_title=task_title,
+            task_description=task_description,
+        )
+    except Exception as e:
+        _tasks_logger.warning(f"Failed to send WhatsApp notification: {e}")
+
 
 async def _send_task_notifications_bg(
     user_id,

@@ -14,6 +14,7 @@ from app.db.models.profile import Profile
 from app.db.models.problem_report import ProblemReport
 from app.db.models.task import Task
 from app.db.models.telegram_user import TelegramUser
+from app.db.models.whatsapp_user import WhatsAppUser
 from app.db.models.token_usage_log import TokenUsageLog
 from app.db.models.user_role import UserRole
 from app.db.models.verification_job import VerificationJob
@@ -38,6 +39,7 @@ __all__ = [
     "ProblemReport",
     "Task",
     "TelegramUser",
+    "WhatsAppUser",
     "TokenUsageLog",
     "UserRole",
     "VerificationJob",

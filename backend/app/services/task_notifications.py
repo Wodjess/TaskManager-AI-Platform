@@ -12,6 +12,7 @@ from app.db.models.workspace_member import WorkspaceMember
 from app.db.session import SessionLocal
 from app.services.push_notifications import send_push_notification
 from app.telegram.notifications import notify_admin_task_completed
+from app.twilio.notifications import notify_admin_task_completed as notify_admin_task_completed_whatsapp
 
 logger = logging.getLogger(__name__)
 ADMIN_ROLES = (AppRole.ADMIN,)
@@ -101,6 +102,18 @@ async def notify_admins_task_completed(
         except Exception as exc:
             logger.warning(
                 "Failed to send completion Telegram to admin %s: %s", admin_id, exc
+            )
+
+        try:
+            await notify_admin_task_completed_whatsapp(
+                user_id=admin_id,
+                task_title=task_title,
+                completed_by=completed_by_name,
+                task_description=task_description or "",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to send completion WhatsApp to admin %s: %s", admin_id, exc
             )
 
 

@@ -42,6 +42,7 @@ from app.api.v1.routers import (
     scheduler,
     token_usage,
     tasks,
+    twilio,
     workspace_secrets,
     workspaces,
 )
@@ -90,3 +91,4 @@ api_router.include_router(problem_reports.router)
 api_router.include_router(push_notifications.router)
 api_router.include_router(scheduler.router)
 api_router.include_router(tasks.router)
+api_router.include_router(twilio.router)
