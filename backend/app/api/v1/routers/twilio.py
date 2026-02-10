@@ -9,6 +9,7 @@ from app.twilio.bot import handle_incoming_message, validate_twilio_signature
 
 router = APIRouter(prefix="/twilio", tags=["twilio"])
 logger = logging.getLogger(__name__)
+_EMPTY_TWIML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response></Response>"
 
 
 def _mask_value(value: str | None) -> str:
@@ -22,7 +23,12 @@ def _mask_value(value: str | None) -> str:
 
 @router.post("/whatsapp")
 async def twilio_whatsapp_webhook(request: Request) -> Response:
-    form = await request.form()
+    try:
+        form = await request.form()
+    except Exception:
+        logger.exception("Twilio inbound: failed to parse form")
+        return Response(content=_EMPTY_TWIML, media_type="text/xml")
+
     form_dict = {key: str(value) for key, value in form.items()}
     if logger.isEnabledFor(logging.INFO):
         body = (form_dict.get("Body") or "").strip()
@@ -31,8 +37,10 @@ async def twilio_whatsapp_webhook(request: Request) -> Response:
             body_marker = body_lower
         else:
             body_marker = "<redacted>"
+        message_sid = form_dict.get("MessageSid") or form_dict.get("SmsSid") or ""
         logger.info(
-            "Twilio inbound: wa_id=%s from=%s body=%s body_len=%s num_media=%s",
+            "Twilio inbound: sid=%s wa_id=%s from=%s body=%s body_len=%s num_media=%s",
+            message_sid,
             _mask_value(form_dict.get("WaId")),
             _mask_value(form_dict.get("From")),
             body_marker,
@@ -47,9 +55,25 @@ async def twilio_whatsapp_webhook(request: Request) -> Response:
             form=form_dict,
             signature=signature,
         ):
+            logger.warning(
+                "Twilio signature validation failed: sid=%s wa_id=%s from=%s",
+                form_dict.get("MessageSid") or form_dict.get("SmsSid"),
+                _mask_value(form_dict.get("WaId")),
+                _mask_value(form_dict.get("From")),
+            )
             return Response(status_code=status.HTTP_403_FORBIDDEN)
 
-    twiml = await handle_incoming_message(form_dict)
+    try:
+        twiml = await handle_incoming_message(form_dict)
+    except Exception:
+        logger.exception(
+            "Twilio handler failed: sid=%s wa_id=%s from=%s",
+            form_dict.get("MessageSid") or form_dict.get("SmsSid"),
+            _mask_value(form_dict.get("WaId")),
+            _mask_value(form_dict.get("From")),
+        )
+        twiml = _EMPTY_TWIML
+
     if logger.isEnabledFor(logging.INFO):
         logger.info("Twilio response length=%s", len(twiml or ""))
     return Response(content=twiml, media_type="text/xml")
