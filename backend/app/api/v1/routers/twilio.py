@@ -23,4 +23,4 @@ async def twilio_whatsapp_webhook(request: Request) -> Response:
             return Response(status_code=status.HTTP_403_FORBIDDEN)
 
     twiml = await handle_incoming_message(form_dict)
-    return Response(content=twiml, media_type="application/xml")
+    return Response(content=twiml, media_type="text/xml")

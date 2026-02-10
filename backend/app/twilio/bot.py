@@ -246,7 +246,7 @@ async def _download_media(media: IncomingMedia) -> bytes:
         return response.content
 
 
-async def start_command(wa_id: str) -> str:
+async def start_command(wa_id: str, from_number: str | None = None) -> str:
     async with async_session_maker() as db:
         wa_user = await get_whatsapp_user(db, wa_id, from_number)
 
@@ -483,7 +483,7 @@ async def handle_incoming_message(form: dict[str, str]) -> str:
     text_lower = body.lower()
 
     if text_lower in {"/start", "start"}:
-        return _twiml_message(await start_command(wa_id))
+        return _twiml_message(await start_command(wa_id, from_number))
     if text_lower in {"/login", "login"}:
         return _twiml_message(await login_command(wa_id))
     if text_lower in {"/logout", "logout"}:
