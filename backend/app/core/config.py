@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     twilio_messaging_service_sid: str = ""
     twilio_verify_signature: bool = True
     twilio_webhook_base_url: str = "https://dev.swifttask.ru"
+    twilio_template_new_task_sid: str = "HX996a6ff71170dc66ed43c21f78f8b7c6"
+    twilio_template_task_status_sid: str = ""
+    twilio_template_task_completed_sid: str = "HX90dd8235ac4a40b9db4e09ffffeed02c"
+    twilio_template_problem_report_sid: str = "HX9b336e4d7adfc3bd1e533754cac341b9"
 
     # CORS
     allowed_origins: list[str] = DEFAULT_ALLOWED_ORIGINS.copy()
@@ -144,6 +148,22 @@ class Settings(BaseSettings):
         if self.twilio_webhook_base_url:
             self.twilio_webhook_base_url = (
                 self.twilio_webhook_base_url.strip().strip('"').strip("'")
+            )
+        if self.twilio_template_new_task_sid:
+            self.twilio_template_new_task_sid = (
+                self.twilio_template_new_task_sid.strip().strip('"').strip("'")
+            )
+        if self.twilio_template_task_status_sid:
+            self.twilio_template_task_status_sid = (
+                self.twilio_template_task_status_sid.strip().strip('"').strip("'")
+            )
+        if self.twilio_template_task_completed_sid:
+            self.twilio_template_task_completed_sid = (
+                self.twilio_template_task_completed_sid.strip().strip('"').strip("'")
+            )
+        if self.twilio_template_problem_report_sid:
+            self.twilio_template_problem_report_sid = (
+                self.twilio_template_problem_report_sid.strip().strip('"').strip("'")
             )
 
 

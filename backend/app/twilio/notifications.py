@@ -72,6 +72,8 @@ async def _send_with_workspace_delay(
     workspace_id: uuid.UUID,
     to_number: str,
     body: str,
+    content_sid: str | None = None,
+    content_variables: dict[str, str] | None = None,
 ) -> bool:
     async def _throttle() -> None:
         await _throttle_workspace(str(workspace_id))
@@ -79,6 +81,8 @@ async def _send_with_workspace_delay(
     return await send_whatsapp_message(
         to_number=to_number,
         body=body,
+        content_sid=content_sid,
+        content_variables=content_variables,
         throttle=_throttle,
     )
 
@@ -95,6 +99,19 @@ async def notify_user_new_task(
     description_preview = (
         task_description[:300] + "..." if len(task_description) > 300 else task_description
     )
+    template_sid = settings.twilio_template_new_task_sid
+    if template_sid:
+        return await _send_with_workspace_delay(
+            workspace_id=wa_user.workspace_id,
+            to_number=wa_user.phone_number,
+            body="",
+            content_sid=template_sid,
+            content_variables={
+                "1": task_title or "",
+                "2": description_preview or "",
+            },
+        )
+
     message = (
         "📋 Новая задача!\n\n"
         f"{task_title or ''}\n\n"
@@ -118,6 +135,20 @@ async def notify_task_status_changed(
     wa_user = await _get_whatsapp_user(user_id)
     if not wa_user:
         return False
+
+    template_sid = settings.twilio_template_task_status_sid
+    if template_sid:
+        return await _send_with_workspace_delay(
+            workspace_id=wa_user.workspace_id,
+            to_number=wa_user.phone_number,
+            body="",
+            content_sid=template_sid,
+            content_variables={
+                "1": task_title or "",
+                "2": old_status or "",
+                "3": new_status or "",
+            },
+        )
 
     status_emoji = {
         "pending": "⏳",
@@ -148,6 +179,27 @@ async def notify_admin_task_completed(
     if not wa_user:
         return False
 
+    template_sid = settings.twilio_template_task_completed_sid
+    if template_sid:
+        preview = ""
+        if task_description:
+            preview = (
+                task_description[:300] + "..."
+                if len(task_description) > 300
+                else task_description
+            )
+        return await _send_with_workspace_delay(
+            workspace_id=wa_user.workspace_id,
+            to_number=wa_user.phone_number,
+            body="",
+            content_sid=template_sid,
+            content_variables={
+                "1": task_title or "",
+                "2": completed_by or "",
+                "3": preview or "",
+            },
+        )
+
     message_lines = ["✅ Задача завершена", "", task_title or ""]
     if completed_by:
         message_lines.append("")
@@ -177,6 +229,21 @@ async def notify_admin_problem_report(
     wa_user = await _get_whatsapp_user(user_id)
     if not wa_user:
         return False
+
+    template_sid = settings.twilio_template_problem_report_sid
+    if template_sid:
+        return await _send_with_workspace_delay(
+            workspace_id=wa_user.workspace_id,
+            to_number=wa_user.phone_number,
+            body="",
+            content_sid=template_sid,
+            content_variables={
+                "1": task_title or "",
+                "2": reporter_name or "",
+                "3": summary or "",
+                "4": report_id or "",
+            },
+        )
 
     lines = ["⚠️ Проблема по задаче", "", task_title or ""]
     if reporter_name:

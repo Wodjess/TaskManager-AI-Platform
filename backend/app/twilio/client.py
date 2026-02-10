@@ -5,6 +5,7 @@ import logging
 from typing import Iterable
 
 import httpx
+import json
 
 from app.core.config import settings
 
@@ -41,6 +42,8 @@ async def send_whatsapp_message(
     to_number: str,
     body: str,
     media_urls: Iterable[str] | None = None,
+    content_sid: str | None = None,
+    content_variables: dict[str, str] | None = None,
     throttle: callable | None = None,
 ) -> bool:
     account_sid, auth_token, sender, messaging_service_sid = _get_twilio_auth()
@@ -58,7 +61,18 @@ async def send_whatsapp_message(
     if not to_value:
         return False
 
-    data: list[tuple[str, str]] = [("To", to_value), ("Body", body or "")]
+    data: list[tuple[str, str]] = [("To", to_value)]
+    if content_sid:
+        data.append(("ContentSid", content_sid))
+        if content_variables is not None:
+            data.append(
+                (
+                    "ContentVariables",
+                    json.dumps(content_variables, ensure_ascii=False),
+                )
+            )
+    else:
+        data.append(("Body", body or ""))
     if messaging_service_sid:
         data.append(("MessagingServiceSid", messaging_service_sid))
     else:
@@ -68,7 +82,7 @@ async def send_whatsapp_message(
             return False
         data.append(("From", from_value))
 
-    if media_urls:
+    if media_urls and not content_sid:
         for url in media_urls:
             if url:
                 data.append(("MediaUrl", url))
