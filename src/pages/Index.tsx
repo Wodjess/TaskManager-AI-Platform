@@ -9,6 +9,7 @@ import AdminDashboard from '@/components/AdminDashboard';
 import SuperAdminPanel from '@/components/SuperAdminPanel';
 import UserLayout from '@/components/UserLayout';
 import UserDashboard from '@/components/UserDashboard';
+import PwaInstallBanner from '@/components/PwaInstallBanner';
 import { LogOut, Shield } from 'lucide-react';
 import LoadingScreen from '@/components/LoadingScreen';
 
@@ -126,6 +127,7 @@ const Index = () => {
             </div>
           </div>
         </header>
+        <PwaInstallBanner />
         <main className="container mx-auto px-4 py-8">
           <SuperAdminPanel />
         </main>

@@ -5,6 +5,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { LogOut, User, ListTodo, TrendingUp, Settings, Sparkles } from 'lucide-react';
 import WorkspaceSwitcher from '@/components/WorkspaceSwitcher';
 import TabNavigation from '@/components/TabNavigation';
+import PwaInstallBanner from '@/components/PwaInstallBanner';
 
 const tabs = [
   { id: 'tasks', label: 'Задачи', icon: <ListTodo className="w-4 h-4" /> },
@@ -56,6 +57,8 @@ const AdminLayout = ({ children, activeTab, onTabChange }: AdminLayoutProps) => 
           </div>
         </div>
       </header>
+
+      <PwaInstallBanner />
 
       <main className="container mx-auto px-4 py-8">
         {children}
