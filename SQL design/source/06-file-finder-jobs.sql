@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS file_finder_jobs (
     result JSONB,
     error_message TEXT,
     tool_log JSONB,
+    agent_state JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     completed_at TIMESTAMPTZ

@@ -24,6 +24,7 @@ class FileFinderJob(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)
     error_message: Mapped[str | None] = mapped_column(Text)
     tool_log: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    agent_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

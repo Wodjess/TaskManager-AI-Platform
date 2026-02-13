@@ -44,9 +44,12 @@ router = APIRouter(prefix="/edge", tags=["edge-file-finder"])
 
 ACTION_KEY = "file_finder"
 MAX_TOOL_ITERATIONS = 60
+MAX_PHASE2_TOOL_ITERATIONS = 120
 MAX_TOOL_LOG_SIZE = 100
 CONFIDENCE_THRESHOLD = 75
 LLM_MAX_REQUEST_ATTEMPTS = 3
+MAX_FILE_LINES_PER_TOOL = 400
+DEFAULT_SEARCH_MAX_HITS = 20
 
 # === TOOLS ===
 
@@ -111,6 +114,99 @@ GET_FILE_CONTENT_FULL_TOOL = {
                 "branch": {"type": "string", "default": "main"},
             },
             "required": ["repo", "file_path"],
+        },
+    },
+}
+
+GET_FILE_LINES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_file_lines",
+        "description": "Получить диапазон строк из файла (построчное чтение)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "file_path": {"type": "string", "description": "Путь к файлу"},
+                "branch": {"type": "string", "default": "main"},
+                "start_line": {"type": "integer", "description": "Начальная строка (1-based)"},
+                "end_line": {"type": "integer", "description": "Конечная строка (1-based, включительно)"},
+                "max_lines": {"type": "integer", "description": "Максимум строк за один вызов (1-400)"},
+            },
+            "required": ["repo", "file_path"],
+        },
+    },
+}
+
+SEARCH_IN_FILES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "search_in_files",
+        "description": "Поиск внутри списка файлов (только переданные в фазе 2)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "file_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Список путей файлов для поиска",
+                },
+                "query": {"type": "string", "description": "Строка поиска"},
+                "branch": {"type": "string", "default": "main"},
+                "case_sensitive": {"type": "boolean", "default": False},
+                "max_hits": {"type": "integer", "description": "Максимальное число совпадений (1-50)"},
+            },
+            "required": ["repo", "file_paths", "query"],
+        },
+    },
+}
+
+APPEND_EVIDENCE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "append_evidence",
+        "description": "Сохранить доказательство в журнал фазы 2",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "criterion_id": {"type": "string", "description": "ID критерия (например C1)"},
+                "repo": {"type": "string", "description": "Полное имя репозитория (owner/repo)"},
+                "commit_sha": {"type": "string", "description": "SHA коммита (если относится к коммиту)"},
+                "file_path": {"type": "string", "description": "Путь к файлу"},
+                "branch": {"type": "string", "default": "main"},
+                "start_line": {"type": "integer", "description": "Начальная строка (1-based)"},
+                "end_line": {"type": "integer", "description": "Конечная строка (1-based, включительно)"},
+                "summary": {"type": "string", "description": "Краткое описание доказательства"},
+                "snippet": {"type": "string", "description": "Короткий фрагмент кода (опционально)"},
+            },
+            "required": ["criterion_id", "repo", "file_path", "summary"],
+        },
+    },
+}
+
+SET_CRITERION_STATUS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "set_criterion_status",
+        "description": "Сохранить статус критерия в фазе 2",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "ID критерия (например C1)"},
+                "status": {
+                    "type": "string",
+                    "enum": ["pass", "fail", "partial", "unknown"],
+                    "description": "Статус критерия",
+                },
+                "confidence": {"type": "integer", "minimum": 0, "maximum": 100},
+                "evidence_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Список evidence_id, подтверждающих критерий",
+                },
+            },
+            "required": ["id", "status"],
         },
     },
 }
@@ -322,7 +418,7 @@ VERIFY_COMPLETION_TOOL = {
     "type": "function",
     "function": {
         "name": "verify_completion",
-        "description": "ФИНАЛЬНЫЙ ШАГ: Вызови когда проверил файлы на соответствие ТЗ. Передай результаты по критериям и доказательства.",
+        "description": "ФИНАЛЬНЫЙ ШАГ: Вызови когда проверил файлы на соответствие ТЗ. Передай результаты по критериям и доказательства (если они уже сохранены через append_evidence/set_criterion_status — можно передать пустые массивы).",
         "parameters": {
             "type": "object",
             "properties": {
@@ -364,7 +460,7 @@ VERIFY_COMPLETION_TOOL = {
                         },
                         "required": ["id", "requirement", "text", "status"],
                     },
-                    "description": "Результаты проверки по каждому критерию ТЗ",
+                    "description": "Результаты проверки по каждому критерию ТЗ (можно пустой массив, если статусы уже сохранены)",
                 },
                 "evidence": {
                     "type": "array",
@@ -414,7 +510,7 @@ VERIFY_COMPLETION_TOOL = {
                         },
                         "required": ["criterion_id", "repo", "file_path", "summary"],
                     },
-                    "description": "Доказательства соответствия критериям",
+                    "description": "Доказательства соответствия критериям (можно пустой массив, если доказательства уже сохранены)",
                 },
                 "reasoning": {
                     "type": "string",
@@ -510,6 +606,10 @@ PHASE1_TOOLS = [
 ]
 
 PHASE2_TOOLS = [
+    GET_FILE_LINES_TOOL,
+    SEARCH_IN_FILES_TOOL,
+    APPEND_EVIDENCE_TOOL,
+    SET_CRITERION_STATUS_TOOL,
     GET_FILE_CONTENT_FULL_TOOL,
     GET_COMMIT_FILES_FULL_TOOL,
     GET_FILE_BLAME_TOOL,
@@ -589,25 +689,30 @@ def _build_phase1_system_prompt(
 
 
 def _build_phase2_system_prompt(assignee_username: str) -> str:
-    return f"""Ты - AI агент фазы 2 (проверка выполнения). Тебе передан список файлов для проверки. Твоя задача - проверить соответствие ТЗ, используя ПОЛНОЕ содержимое файлов, и завершить проверку.
+    return f"""Ты - AI агент фазы 2 (проверка выполнения). Тебе передан список файлов для проверки. Твоя задача - проверить соответствие ТЗ, экономя контекст, и завершить проверку.
 
 ТВОЯ ЗАДАЧА (ФАЗА 2):
-1. Изучи описание задачи
-2. Если переданы коммиты — используй get_commit_files_full и опирайся на diff/контент из коммита
-3. Если коммиты не переданы — получи полное содержимое файлов через get_file_content_full
-4. Убедись, что код принадлежит исполнителю (проверь через get_file_blame или get_file_history)
-5. Когда уверен, что исполнитель выполнил задачу в соответствии с ТЗ - вызови verify_completion, не забудь указать полный перечень проверенных файлов/коммитов
-6. Дай результат по каждому критерию (PASS/FAIL/partial/unknown) и приложи доказательства
+1. Изучи описание задачи.
+2. Если переданы коммиты — используй get_commit_files_full и опирайся на diff/контент из коммита.
+3. Если коммиты не переданы — читай файлы ПО СТРОКАМ через get_file_lines и ищи через search_in_files.
+4. Убедись, что код принадлежит исполнителю (get_file_blame / get_file_history).
+5. После каждого найденного соответствия сразу сохраняй доказательство через append_evidence,
+   затем фиксируй статус критерия через set_criterion_status.
+6. Когда уверен, что всё проверено — вызови verify_completion и передай список проверенных файлов/коммитов.
 
 ОГРАНИЧЕНИЯ:
 - Ищи только код, написанный исполнителем: {assignee_username}
 - Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
 - Работай ТОЛЬКО с переданным списком файлов/коммитов (не ищи новые)
 - Confidence должен быть > 75% для успешного закрытия
+- get_file_content_full запрещен для больших файлов; используй его только если файл очень маленький
 
 ИНСТРУМЕНТЫ:
-- get_file_content_full: Полное содержимое файла с авторами
-- get_commit_files_full: Полные изменения коммита (diff и/или полный контент файлов)
+- get_file_lines: Читать файл порциями по строкам
+- search_in_files: Поиск внутри переданных файлов
+- append_evidence: Сохранить доказательство (в журнал)
+- set_criterion_status: Сохранить статус критерия
+- get_commit_files_full: Полные изменения коммита
 - get_file_blame: Авторы файла (проверить владение)
 - get_file_history: История изменений файла
 - open_office: Открыть офисные документы (PDF, Word, Excel) и извлечь текст
@@ -615,18 +720,20 @@ def _build_phase2_system_prompt(assignee_username: str) -> str:
 - verify_completion: Финальный шаг с итогом проверки
 
 ВАЖНО:
-- Если файлов недостаточно для уверенного ответа - объясни это и поставь confidence < 75
+- Если файлов недостаточно для уверенного ответа - объясни это и поставь confidence < 75.
 - Если невозможно сделать уверенный вывод из переданных файлов, но видишь что нужно проверить другие файлы,
   вызови request_phase1_retry и укажи полное reasoning + кратко чего не хватает (missing_context),
   а также список файлов и коммитов, которые уже проверил (files_checked, commits_checked).
 - Правило: если по критерию нет доказательства в коде/диффе — этот критерий считается НЕ выполненным.
 - Для каждого критерия из чек-листа (особенно must) добавь минимум одно evidence с criterion_id,
   РОВНО равным ID критерия (например "C3") без добавления текста/описаний.
-- Если чек-лист критериев не передан, сформируй его из ТЗ и используй в verify_completion.
-- В verify_completion всегда передавай commits_checked, если проверял коммиты.
 - В evidence обязательно указывай repo, file_path и либо line range (start_line/end_line), либо snippet.
 - snippet должен быть точным фрагментом кода без diff-маркеров (+/-/@@).
 - Если evidence относится к коммиту, укажи commit_sha (тогда проверка идет по снимку коммита).
+- В контексте модели держи только: статусы критериев, evidence IDs, текущие cursor-позиции.
+  Любые уже сохраненные фрагменты кода удаляй из контекста после append_evidence.
+- В verify_completion можно передать пустые массивы criteria_results/evidence, если всё уже сохранено
+  через append_evidence и set_criterion_status.
 """
 
 
@@ -671,7 +778,7 @@ def _build_phase2_user_prompt(
         f"{files_lines}\n\n"
         "Проверь ТОЛЬКО эти файлы/коммиты. "
         "Если коммиты переданы, используй get_commit_files_full. "
-        "Иначе используй get_file_content_full для получения полного содержимого."
+        "Иначе читай файлы порциями через get_file_lines и используй search_in_files."
     )
 
 
@@ -876,6 +983,106 @@ async def _execute_get_file_content_full(
             result_text += "\n"
         result_text += f"Содержимое:\n```\n{content}\n```"
         return result_text
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_get_file_lines(
+    db: AsyncSession,
+    workspace_id: str,
+    repo: str,
+    file_path: str,
+    branch: str,
+    start_line: int | None,
+    end_line: int | None,
+    max_lines: int | None,
+) -> dict[str, Any] | str:
+    git_service = GitProviderService(db)
+    try:
+        content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+        if content is None:
+            return f"Файл {file_path} не найден."
+        lines = content.splitlines()
+        total_lines = len(lines)
+        if total_lines == 0:
+            return {
+                "total_lines": 0,
+                "returned_start": 0,
+                "returned_end": 0,
+                "content": "",
+            }
+
+        requested_start = 1
+        if isinstance(start_line, int):
+            requested_start = start_line
+        requested_end: int | None = end_line if isinstance(end_line, int) else None
+        max_lines_value = max_lines if isinstance(max_lines, int) else MAX_FILE_LINES_PER_TOOL
+        max_lines_value = max(1, min(MAX_FILE_LINES_PER_TOOL, max_lines_value))
+
+        requested_start = max(1, min(total_lines, requested_start))
+        if requested_end is None or requested_end < requested_start:
+            requested_end = min(total_lines, requested_start + max_lines_value - 1)
+        else:
+            requested_end = min(total_lines, requested_end, requested_start + max_lines_value - 1)
+
+        sliced = lines[requested_start - 1 : requested_end]
+        return {
+            "total_lines": total_lines,
+            "returned_start": requested_start,
+            "returned_end": requested_end,
+            "content": "\n".join(sliced),
+        }
+    except HTTPException as e:
+        if e.status_code in (403, 429):
+            return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
+        return f"Ошибка: {e.detail}"
+
+
+async def _execute_search_in_files(
+    db: AsyncSession,
+    workspace_id: str,
+    repo: str,
+    file_paths: list[str] | None,
+    branch: str,
+    query: str,
+    case_sensitive: bool | None,
+    max_hits: int | None,
+) -> list[dict[str, Any]] | str:
+    if not query:
+        return "Пустой поисковый запрос."
+    if not file_paths:
+        return "Не переданы файлы для поиска."
+
+    git_service = GitProviderService(db)
+    results: list[dict[str, Any]] = []
+    hits_limit = max_hits if isinstance(max_hits, int) else DEFAULT_SEARCH_MAX_HITS
+    hits_limit = max(1, min(50, hits_limit))
+    needle = query if case_sensitive else query.lower()
+
+    try:
+        for file_path in file_paths:
+            content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+            if content is None:
+                continue
+            for idx, line in enumerate(content.splitlines(), start=1):
+                haystack = line if case_sensitive else line.lower()
+                if needle in haystack:
+                    results.append(
+                        {
+                            "file_path": file_path,
+                            "line_number": idx,
+                            "line_text": line[:300],
+                        }
+                    )
+                    if len(results) >= hits_limit:
+                        break
+            if len(results) >= hits_limit:
+                break
+        if not results:
+            return f"Совпадений по запросу '{query}' не найдено."
+        return results
     except HTTPException as e:
         if e.status_code in (403, 429):
             return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
@@ -1454,10 +1661,91 @@ async def _execute_open_office(
         return f"Ошибка: {e.detail}"
 
 
+def _ensure_agent_state(job: FileFinderJob) -> dict[str, Any]:
+    if not isinstance(job.agent_state, dict):
+        job.agent_state = {}
+    return job.agent_state
+
+
+def _allowlist_active(job: FileFinderJob) -> bool:
+    state = job.agent_state
+    if not isinstance(state, dict):
+        return False
+    return "allowed_files" in state or "allowed_commits" in state
+
+
+def _normalize_allowlist_path(repo: str, file_path: str) -> str:
+    return _normalize_evidence_file_path(repo, file_path)
+
+
+def _is_allowed_file(job: FileFinderJob, repo: str, file_path: str, branch: str) -> bool:
+    state = job.agent_state if isinstance(job.agent_state, dict) else {}
+    allowed_files = state.get("allowed_files") or []
+    if not isinstance(allowed_files, list):
+        return False
+    normalized_target = _normalize_allowlist_path(repo, file_path)
+    for item in allowed_files:
+        if not isinstance(item, dict):
+            continue
+        item_repo = (item.get("repo") or "").strip()
+        item_branch = (item.get("branch") or "main").strip()
+        item_path = _normalize_allowlist_path(item_repo, item.get("file_path") or "")
+        if item_repo == repo and item_branch == branch and item_path == normalized_target:
+            return True
+    return False
+
+
+def _is_allowed_commit(job: FileFinderJob, repo: str, commit_sha: str) -> bool:
+    state = job.agent_state if isinstance(job.agent_state, dict) else {}
+    allowed_commits = state.get("allowed_commits") or []
+    if not isinstance(allowed_commits, list):
+        return False
+    for item in allowed_commits:
+        if not isinstance(item, dict):
+            continue
+        item_repo = (item.get("repo") or "").strip()
+        item_sha = (item.get("commit_sha") or "").strip()
+        if item_repo == repo and item_sha == commit_sha:
+            return True
+    return False
+
+
+def _next_evidence_id(evidence_ledger: dict[str, Any]) -> str:
+    max_id = 0
+    for key in evidence_ledger.keys():
+        if isinstance(key, str) and key.startswith("E"):
+            tail = key[1:]
+            if tail.isdigit():
+                max_id = max(max_id, int(tail))
+    return f"E{max_id + 1}"
+
+
 async def _execute_tool(
-    db: AsyncSession, workspace_id: str, tool_name: str, tool_args: dict
+    db: AsyncSession, workspace_id: str, job: FileFinderJob, tool_name: str, tool_args: dict
 ) -> str | dict:
     """Execute a tool and return result."""
+    allowlist_enabled = _allowlist_active(job)
+
+    def _block_file_access(repo: str, file_path: str, branch: str) -> str | None:
+        if not allowlist_enabled:
+            return None
+        if not _is_allowed_file(job, repo, file_path, branch):
+            return (
+                "Запрещен доступ к файлу вне списка фазы 1. "
+                "Проверяй только переданные файлы."
+            )
+        return None
+
+    def _block_commit_access(repo: str, commit_sha: str) -> str | None:
+        if not allowlist_enabled:
+            return None
+        if not _is_allowed_commit(job, repo, commit_sha):
+            return (
+                "Запрещен доступ к коммиту вне списка фазы 1. "
+                "Проверяй только переданные коммиты."
+            )
+        return None
+
     if tool_name == "list_repos":
         return await _execute_list_repos(db, workspace_id)
     if tool_name == "search_code":
@@ -1477,11 +1765,68 @@ async def _execute_tool(
             tool_args.get("branch", "main"),
         )
     if tool_name == "get_file_content_full":
+        repo = tool_args.get("repo", "")
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path", ""))
+        branch = tool_args.get("branch", "main")
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
         return await _execute_get_file_content_full(
             db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("file_path", ""),
-            tool_args.get("branch", "main"),
+            repo,
+            file_path,
+            branch,
+        )
+    if tool_name == "get_file_lines":
+        repo = tool_args.get("repo", "")
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path", ""))
+        branch = tool_args.get("branch", "main")
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
+        result = await _execute_get_file_lines(
+            db, workspace_id,
+            repo,
+            file_path,
+            branch,
+            tool_args.get("start_line"),
+            tool_args.get("end_line"),
+            tool_args.get("max_lines"),
+        )
+        if isinstance(result, dict):
+            returned_end = result.get("returned_end")
+            if isinstance(returned_end, int) and returned_end > 0:
+                state = _ensure_agent_state(job)
+                file_cursors = state.get("file_cursors")
+                if not isinstance(file_cursors, dict):
+                    file_cursors = {}
+                file_cursors[_normalize_allowlist_path(repo, file_path)] = returned_end
+                state["file_cursors"] = file_cursors
+                job.agent_state = state
+                flag_modified(job, "agent_state")
+        return result
+    if tool_name == "search_in_files":
+        repo = tool_args.get("repo", "")
+        branch = tool_args.get("branch", "main")
+        raw_paths = tool_args.get("file_paths") or []
+        if not isinstance(raw_paths, list):
+            return "Неверный формат file_paths."
+        normalized_paths = [_normalize_allowlist_path(repo, str(path)) for path in raw_paths]
+        if allowlist_enabled:
+            for path in normalized_paths:
+                if not _is_allowed_file(job, repo, str(path), branch):
+                    return (
+                        "Запрещен доступ к файлам вне списка фазы 1. "
+                        "Проверяй только переданные файлы."
+                    )
+        return await _execute_search_in_files(
+            db, workspace_id,
+            repo,
+            [str(path) for path in normalized_paths],
+            branch,
+            tool_args.get("query", ""),
+            tool_args.get("case_sensitive", False),
+            tool_args.get("max_hits"),
         )
     if tool_name == "list_repo_files":
         return await _execute_list_repo_files(
@@ -1513,11 +1858,17 @@ async def _execute_tool(
             tool_args.get("repo"),
         )
     if tool_name == "get_file_blame":
+        repo = tool_args.get("repo", "")
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path", ""))
+        branch = tool_args.get("branch", "main")
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
         return await _execute_get_file_blame(
             db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("file_path", ""),
-            tool_args.get("branch", "main"),
+            repo,
+            file_path,
+            branch,
         )
     if tool_name == "get_commit_details":
         return await _execute_get_commit_details(
@@ -1526,27 +1877,126 @@ async def _execute_tool(
             tool_args.get("commit_sha", ""),
         )
     if tool_name == "get_commit_files_full":
+        repo = tool_args.get("repo", "")
+        commit_sha = tool_args.get("commit_sha", "")
+        blocked = _block_commit_access(repo, commit_sha)
+        if blocked:
+            return blocked
         return await _execute_get_commit_files_full(
             db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("commit_sha", ""),
+            repo,
+            commit_sha,
             tool_args.get("branch", "main"),
         )
     if tool_name == "get_file_history":
+        repo = tool_args.get("repo", "")
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path", ""))
+        branch = tool_args.get("branch", "main")
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
         return await _execute_get_file_history(
             db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("file_path", ""),
-            tool_args.get("branch", "main"),
+            repo,
+            file_path,
+            branch,
             tool_args.get("limit", 10),
         )
     if tool_name == "open_office":
+        repo = tool_args.get("repo", "")
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path", ""))
+        branch = tool_args.get("branch", "main")
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
         return await _execute_open_office(
             db, workspace_id,
-            tool_args.get("repo", ""),
-            tool_args.get("file_path", ""),
-            tool_args.get("branch", "main"),
+            repo,
+            file_path,
+            branch,
         )
+    if tool_name == "append_evidence":
+        state = _ensure_agent_state(job)
+        ledger = state.get("evidence_ledger")
+        if not isinstance(ledger, dict):
+            ledger = {}
+        criterion_id = _normalize_criterion_id(tool_args.get("criterion_id") or "")
+        repo = (tool_args.get("repo") or "").strip()
+        file_path = _normalize_allowlist_path(repo, tool_args.get("file_path") or "")
+        branch = (tool_args.get("branch") or "main").strip()
+        commit_sha = (tool_args.get("commit_sha") or "").strip()
+        blocked = _block_file_access(repo, file_path, branch)
+        if blocked:
+            return blocked
+        if commit_sha:
+            blocked_commit = _block_commit_access(repo, commit_sha)
+            if blocked_commit:
+                return blocked_commit
+        summary = (tool_args.get("summary") or "").strip()
+        if not criterion_id or not repo or not file_path or not summary:
+            return "Не хватает данных для сохранения доказательства."
+        snippet = _clean_snippet(tool_args.get("snippet") or "")
+        if snippet and len(snippet) > 300:
+            snippet = snippet[:300]
+        try:
+            start_line = int(tool_args.get("start_line")) if tool_args.get("start_line") is not None else None
+        except (TypeError, ValueError):
+            start_line = None
+        try:
+            end_line = int(tool_args.get("end_line")) if tool_args.get("end_line") is not None else None
+        except (TypeError, ValueError):
+            end_line = None
+        has_line_range = isinstance(start_line, int) and isinstance(end_line, int)
+        if not snippet and not has_line_range:
+            return "Нужно указать snippet или диапазон строк (start_line/end_line)."
+        evidence_id = _next_evidence_id(ledger)
+        ledger[evidence_id] = {
+            "criterion_id": criterion_id,
+            "repo": repo,
+            "commit_sha": commit_sha,
+            "file_path": file_path,
+            "branch": branch,
+            "start_line": start_line,
+            "end_line": end_line,
+            "snippet": snippet,
+            "summary": summary,
+        }
+        state["evidence_ledger"] = ledger
+        job.agent_state = state
+        flag_modified(job, "agent_state")
+        return {"evidence_id": evidence_id}
+    if tool_name == "set_criterion_status":
+        state = _ensure_agent_state(job)
+        criteria_state = state.get("criteria_state")
+        if not isinstance(criteria_state, dict):
+            criteria_state = {}
+        criterion_id = _normalize_criterion_id(tool_args.get("id") or "")
+        if not criterion_id:
+            return "Не указан ID критерия."
+        status = (tool_args.get("status") or "").strip().lower()
+        if status not in ("pass", "fail", "partial", "unknown"):
+            return "Недопустимый статус критерия."
+        confidence = tool_args.get("confidence")
+        if not isinstance(confidence, int):
+            confidence = 0
+        confidence = max(0, min(100, confidence))
+        evidence_ids = tool_args.get("evidence_ids") or []
+        if not isinstance(evidence_ids, list):
+            evidence_ids = []
+        criteria_state[criterion_id or ""] = {
+            "status": status,
+            "confidence": confidence,
+            "evidence_ids": [str(eid) for eid in evidence_ids],
+        }
+        state["criteria_state"] = criteria_state
+        job.agent_state = state
+        flag_modified(job, "agent_state")
+        return {
+            "id": criterion_id,
+            "status": status,
+            "confidence": confidence,
+            "evidence_ids": [str(eid) for eid in evidence_ids],
+        }
     if tool_name == "request_phase1_retry":
         return {
             "type": "phase1_retry",
@@ -1829,6 +2279,125 @@ def _normalize_evidence(raw_evidence: list[object] | None) -> list[dict[str, Any
     return normalized
 
 
+def _build_phase2_agent_state(
+    criteria_list: list[dict[str, str]] | None,
+    files: list[dict[str, str]],
+    commits: list[dict[str, str]],
+) -> dict[str, Any]:
+    criteria_state: dict[str, Any] = {}
+    if criteria_list:
+        for item in criteria_list:
+            cid = _normalize_criterion_id(item.get("id") or "")
+            if not cid:
+                continue
+            criteria_state[cid] = {
+                "status": "unknown",
+                "confidence": 0,
+                "evidence_ids": [],
+            }
+
+    allowed_files: list[dict[str, str]] = []
+    for item in files or []:
+        if not isinstance(item, dict):
+            continue
+        repo = (item.get("repo") or "").strip()
+        file_path = (item.get("file_path") or "").strip()
+        branch = (item.get("branch") or "main").strip()
+        if repo and file_path:
+            normalized_path = _normalize_allowlist_path(repo, file_path)
+            allowed_files.append(
+                {"repo": repo, "file_path": normalized_path, "branch": branch}
+            )
+
+    allowed_commits: list[dict[str, str]] = []
+    for item in commits or []:
+        if not isinstance(item, dict):
+            continue
+        repo = (item.get("repo") or "").strip()
+        commit_sha = (item.get("commit_sha") or "").strip()
+        branch = (item.get("branch") or "main").strip()
+        if repo and commit_sha:
+            allowed_commits.append(
+                {"repo": repo, "commit_sha": commit_sha, "branch": branch}
+            )
+
+    return {
+        "criteria_state": criteria_state,
+        "evidence_ledger": {},
+        "file_cursors": {},
+        "allowed_files": allowed_files,
+        "allowed_commits": allowed_commits,
+    }
+
+
+def _build_criteria_results_from_state(
+    criteria_list: list[dict[str, str]] | None,
+    criteria_state: dict[str, Any],
+) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    if criteria_list:
+        for item in criteria_list:
+            cid = _normalize_criterion_id(item.get("id") or "")
+            if not cid:
+                continue
+            state = criteria_state.get(cid) if isinstance(criteria_state, dict) else {}
+            status = (state.get("status") or "unknown").strip().lower()
+            if status not in ("pass", "fail", "partial", "unknown"):
+                status = "unknown"
+            results.append(
+                {
+                    "id": cid,
+                    "requirement": item.get("requirement", "must"),
+                    "text": item.get("text", ""),
+                    "status": status,
+                }
+            )
+        return results
+
+    for cid, state in sorted(criteria_state.items()):
+        status = (state.get("status") or "unknown").strip().lower()
+        if status not in ("pass", "fail", "partial", "unknown"):
+            status = "unknown"
+        results.append(
+            {
+                "id": cid,
+                "requirement": "must",
+                "text": "",
+                "status": status,
+            }
+        )
+    return results
+
+
+def _merge_evidence(
+    ledger_evidence: list[dict[str, Any]],
+    provided_evidence: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+
+    def _key(item: dict[str, Any]) -> tuple[Any, ...]:
+        return (
+            item.get("criterion_id"),
+            item.get("repo"),
+            item.get("file_path"),
+            item.get("start_line"),
+            item.get("end_line"),
+            item.get("snippet"),
+            item.get("summary"),
+        )
+
+    for item in ledger_evidence + provided_evidence:
+        if not isinstance(item, dict):
+            continue
+        key = _key(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(item)
+    return merged
+
+
 def _hash_snippet(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
@@ -2050,6 +2619,7 @@ async def _run_file_finder_phase(
     completion_tool_name: str,
     completion_types: set[str],
     phase_label: str,
+    tool_limit: int | None = None,
 ) -> tuple[dict | None, bool]:
     allowed_tool_names = {
         tool.get("function", {}).get("name", "") for tool in tools if tool.get("function")
@@ -2065,16 +2635,17 @@ async def _run_file_finder_phase(
     tool_iterations = 0
     limit_exceeded = False
     rate_limited = False
-    max_loop_iterations = MAX_TOOL_ITERATIONS + 50
+    tool_limit_value = tool_limit or MAX_TOOL_ITERATIONS
+    max_loop_iterations = tool_limit_value + 50
 
     while iteration < max_loop_iterations:
         iteration += 1
         print(
-            f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{MAX_TOOL_ITERATIONS}",
+            f"[FILE-FINDER] Iteration {iteration}, tool_calls={tool_iterations}/{tool_limit_value}",
             flush=True,
         )
 
-        if tool_iterations >= MAX_TOOL_ITERATIONS and not limit_exceeded:
+        if tool_iterations >= tool_limit_value and not limit_exceeded:
             limit_exceeded = True
             print("[FILE-FINDER] Tool limit exceeded, switching to soft limit mode", flush=True)
             messages.append({
@@ -2285,7 +2856,7 @@ async def _run_file_finder_phase(
                 )
                 print(f"[FILE-FINDER] Soft limit: blocked {tool_name}", flush=True)
             elif result is None:
-                result = await _execute_tool(db, workspace_id, tool_name, tool_args)
+                result = await _execute_tool(db, workspace_id, job, tool_name, tool_args)
 
             tool_log[-1]["status"] = "completed"
             job.tool_log = tool_log
@@ -2454,6 +3025,13 @@ async def _run_file_finder_job(
                 merged_commits = selected_commits
 
                 while True:
+                    job.agent_state = _build_phase2_agent_state(
+                        criteria_list, merged_files, merged_commits
+                    )
+                    flag_modified(job, "agent_state")
+                    job.updated_at = datetime.now(timezone.utc)
+                    await db.commit()
+
                     phase2_user_prompt = _build_phase2_user_prompt(
                         job.task_description, merged_files, merged_commits, criteria_list
                     )
@@ -2475,6 +3053,7 @@ async def _run_file_finder_job(
                         completion_tool_name="verify_completion",
                         completion_types={"completion", "phase1_retry"},
                         phase_label="phase2",
+                        tool_limit=MAX_PHASE2_TOOL_ITERATIONS,
                     )
 
                     if rate_limited:
@@ -2589,10 +3168,50 @@ async def _run_file_finder_job(
                         completion_result.get("commits_checked", [])
                     )
                     reasoning = completion_result.get("reasoning", "")
-                    criteria_results = _normalize_criteria_results(
-                        completion_result.get("criteria_results", [])
+                    agent_state = job.agent_state if isinstance(job.agent_state, dict) else {}
+                    criteria_state = agent_state.get("criteria_state")
+                    if isinstance(criteria_state, dict) and criteria_state:
+                        criteria_results = _build_criteria_results_from_state(
+                            criteria_list, criteria_state
+                        )
+                    else:
+                        criteria_results = completion_result.get("criteria_results", [])
+                    criteria_results = _normalize_criteria_results(criteria_results)
+
+                    raw_evidence_input = completion_result.get("evidence", [])
+                    ledger = agent_state.get("evidence_ledger")
+                    if isinstance(ledger, dict) and ledger:
+                        ledger_values = list(ledger.values())
+                        if raw_evidence_input:
+                            raw_evidence_input = _merge_evidence(
+                                ledger_values,
+                                raw_evidence_input if isinstance(raw_evidence_input, list) else [],
+                            )
+                        else:
+                            raw_evidence_input = ledger_values
+                    if _allowlist_active(job) and isinstance(raw_evidence_input, list):
+                        filtered_evidence: list[dict[str, Any]] = []
+                        for item in raw_evidence_input:
+                            if not isinstance(item, dict):
+                                continue
+                            repo = (item.get("repo") or "").strip()
+                            file_path = _normalize_allowlist_path(repo, item.get("file_path") or "")
+                            branch = (item.get("branch") or "main").strip()
+                            commit_sha = (item.get("commit_sha") or "").strip()
+                            if commit_sha:
+                                if _is_allowed_commit(job, repo, commit_sha):
+                                    cleaned = dict(item)
+                                    cleaned["file_path"] = file_path
+                                    filtered_evidence.append(cleaned)
+                            else:
+                                if _is_allowed_file(job, repo, file_path, branch):
+                                    cleaned = dict(item)
+                                    cleaned["file_path"] = file_path
+                                    filtered_evidence.append(cleaned)
+                        raw_evidence_input = filtered_evidence
+                    raw_evidence = _normalize_evidence(
+                        raw_evidence_input if isinstance(raw_evidence_input, list) else []
                     )
-                    raw_evidence = _normalize_evidence(completion_result.get("evidence", []))
                     evidence_mentions: dict[str, list[dict[str, Any]]] = {}
                     for item in raw_evidence:
                         cid = item.get("criterion_id") or ""
