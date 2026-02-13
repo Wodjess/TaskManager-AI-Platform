@@ -13,7 +13,7 @@ from app.db.models.whatsapp_user import WhatsAppUser
 from app.db.models.task import Task
 from app.db.session import SessionLocal as async_session_maker
 from app.services.ai_client import AIClient
-from app.services.problem_reports import create_problem_report
+from app.services.problem_reports import create_problem_report, resolve_admin_for_report
 from app.twilio.client import send_whatsapp_message
 from app.twilio.progress import ToolUsageEntry, edit_progress_message
 from app.twilio.markdown import markdown_to_whatsapp_text, split_markdown_chunks
@@ -124,6 +124,10 @@ REPORT_PROBLEM_TOOL = {
                     "type": "string",
                     "description": "Детали: что случилось, влияние, ожидания, просьба",
                 },
+                "admin_name": {
+                    "type": "string",
+                    "description": "Имя или username администратора, если пользователь просит отправить отчет конкретному человеку",
+                },
                 "proposed_solution": {
                     "type": "string",
                     "description": "Опционально: предложенное решение или варианты",
@@ -157,7 +161,8 @@ SYSTEM_PROMPT = """Ты — AI-помощник для исполнителя з
 ВАЖНО: При использовании search_my_tasks ты видишь ТОЛЬКО задачи текущего пользователя!
 
 Если исполнитель сообщает о проблеме по задаче, собери краткие детали, уточни task_id
-и вызови report_problem. После этого сообщи, что отчет отправлен и укажи имя администратора,
+и вызови report_problem. Если пользователь просит конкретного администратора, укажи его имя/username
+в параметре admin_name. После этого сообщи, что отчет отправлен и укажи имя администратора,
 если оно доступно.
 
 Отвечай на русском языке. Будь конкретен и полезен. Не придумывай ответы, если не знаешь — лучше скажи, что не знаешь.
@@ -250,6 +255,7 @@ async def _execute_report_problem(
     task_id: str,
     summary: str,
     details: str | None,
+    admin_name: str | None,
     tool_payload: dict | None = None,
 ) -> str:
     if not task_id:
@@ -272,12 +278,29 @@ async def _execute_report_problem(
     if task.assigned_to != user_id:
         return "Ошибка: отчет можно отправить только по своей задаче."
 
+    assigned_admin_id = None
+    if admin_name and admin_name.strip():
+        resolved_admin_id, error_message, options = await resolve_admin_for_report(
+            db, workspace_id, admin_name
+        )
+        if error_message:
+            if options:
+                options_text = ", ".join(options)
+                return (
+                    f"Ошибка: {error_message} "
+                    f"Доступные администраторы: {options_text}."
+                )
+            return f"Ошибка: {error_message}"
+        assigned_admin_id = resolved_admin_id
+
     payload = {
         "summary": summary,
         "details": details,
     }
     if tool_payload:
         payload["tool_payload"] = tool_payload
+    if admin_name and admin_name.strip():
+        payload["requested_admin"] = admin_name.strip()
 
     try:
         report, admin_name = await create_problem_report(
@@ -287,6 +310,7 @@ async def _execute_report_problem(
             reporter_id=user_id,
             summary=summary,
             details=details,
+            assigned_admin_id=assigned_admin_id,
             payload=payload,
         )
     except Exception as exc:
@@ -332,6 +356,7 @@ async def _execute_tool(
             task_id=tool_args.get("task_id", ""),
             summary=tool_args.get("summary", ""),
             details=tool_args.get("details"),
+            admin_name=tool_args.get("admin_name"),
             tool_payload={
                 "proposed_solution": tool_args.get("proposed_solution"),
             },

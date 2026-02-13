@@ -25,6 +25,8 @@ from app.twilio.notifications import (
 
 logger = logging.getLogger(__name__)
 
+REPORT_ADMIN_ROLES = (AppRole.ADMIN, AppRole.WORKSPACE_ADMIN)
+
 
 def _display_name(full_name: str | None, username: str | None) -> str | None:
     if full_name:
@@ -34,13 +36,130 @@ def _display_name(full_name: str | None, username: str | None) -> str | None:
     return None
 
 
+def _admin_option_label(
+    full_name: str | None, username: str | None, user_id: uuid.UUID
+) -> str:
+    if full_name and username:
+        return f"{full_name} (@{username})"
+    if full_name:
+        return full_name
+    if username:
+        return f"@{username}"
+    return str(user_id)
+
+
+def _normalize_admin_hint(text: str) -> str:
+    cleaned = " ".join(text.strip().lstrip("@").split())
+    return cleaned.casefold()
+
+
+async def _list_workspace_admins(
+    db: AsyncSession, workspace_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    stmt = (
+        select(
+            WorkspaceMember.user_id,
+            WorkspaceMember.created_at,
+            Profile.full_name,
+            Profile.username,
+        )
+        .outerjoin(Profile, Profile.user_id == WorkspaceMember.user_id)
+        .where(WorkspaceMember.workspace_id == workspace_id)
+        .where(WorkspaceMember.role.in_(REPORT_ADMIN_ROLES))
+        .order_by(WorkspaceMember.created_at.asc())
+    )
+    result = await db.execute(stmt)
+    admins: list[dict[str, Any]] = []
+    for row in result.all():
+        user_id, _created_at, full_name, username = row
+        names = []
+        if full_name:
+            names.append(_normalize_admin_hint(full_name))
+        if username:
+            names.append(_normalize_admin_hint(username))
+        admins.append(
+            {
+                "user_id": user_id,
+                "full_name": full_name,
+                "username": username,
+                "names": names,
+                "label": _admin_option_label(full_name, username, user_id),
+            }
+        )
+    return admins
+
+
+async def resolve_admin_for_report(
+    db: AsyncSession, workspace_id: uuid.UUID, admin_hint: str
+) -> tuple[uuid.UUID | None, str | None, list[str] | None]:
+    if not admin_hint or not admin_hint.strip():
+        return None, None, None
+
+    cleaned_hint = admin_hint.strip()
+    try:
+        admin_uuid = uuid.UUID(cleaned_hint)
+    except ValueError:
+        admin_uuid = None
+
+    if admin_uuid:
+        stmt = select(WorkspaceMember.user_id).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.role.in_(REPORT_ADMIN_ROLES),
+            WorkspaceMember.user_id == admin_uuid,
+        )
+        result = await db.execute(stmt)
+        if result.scalar():
+            return admin_uuid, None, None
+
+    admins = await _list_workspace_admins(db, workspace_id)
+    if not admins:
+        return None, "В этом рабочем пространстве нет администраторов.", None
+
+    normalized = _normalize_admin_hint(cleaned_hint)
+    if not normalized:
+        return None, None, None
+
+    exact_matches = [
+        admin for admin in admins if normalized in admin.get("names", [])
+    ]
+    if len(exact_matches) == 1:
+        return exact_matches[0]["user_id"], None, None
+    if len(exact_matches) > 1:
+        return (
+            None,
+            "Найдено несколько администраторов с таким именем.",
+            [admin["label"] for admin in exact_matches],
+        )
+
+    if len(normalized) >= 3:
+        partial_matches = [
+            admin
+            for admin in admins
+            if any(normalized in name for name in admin.get("names", []))
+        ]
+        if len(partial_matches) == 1:
+            return partial_matches[0]["user_id"], None, None
+        if len(partial_matches) > 1:
+            return (
+                None,
+                "Найдено несколько администраторов, уточните имя.",
+                [admin["label"] for admin in partial_matches],
+            )
+
+    return (
+        None,
+        "Администратор не найден.",
+        [admin["label"] for admin in admins],
+    )
+
+
 async def select_admin_for_report(
     db: AsyncSession, workspace_id: uuid.UUID
 ) -> uuid.UUID | None:
     admin_subq = (
         select(WorkspaceMember.user_id, WorkspaceMember.created_at)
         .where(WorkspaceMember.workspace_id == workspace_id)
-        .where(WorkspaceMember.role == AppRole.ADMIN)
+        .where(WorkspaceMember.role.in_(REPORT_ADMIN_ROLES))
         .subquery()
     )
 
@@ -83,13 +202,15 @@ async def create_problem_report(
     reporter_id: uuid.UUID,
     summary: str,
     details: str | None,
+    assigned_admin_id: uuid.UUID | None = None,
     payload: dict | None = None,
 ) -> tuple[ProblemReport, str | None]:
     workspace_uuid = uuid.UUID(workspace_id)
 
-    assigned_admin_id = await select_admin_for_report(db, workspace_uuid)
     if assigned_admin_id is None:
-        assigned_admin_id = task.assigned_by
+        assigned_admin_id = await select_admin_for_report(db, workspace_uuid)
+        if assigned_admin_id is None:
+            assigned_admin_id = task.assigned_by
 
     report = ProblemReport(
         workspace_id=workspace_uuid,
