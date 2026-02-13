@@ -7,6 +7,7 @@ from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.app_role import AppRole, parse_app_role, role_to_api
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
+from app.db.models.user_role import UserRole
 from app.schemas.workspace import (
     WorkspaceInviteRequest,
     WorkspaceMemberResponse,
@@ -136,5 +137,25 @@ async def update_member_role(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
 
     member.role = new_role
+
+    # Keep user_roles in sync with workspace membership role.
+    result = await db.execute(
+        select(UserRole).where(
+            UserRole.user_id == member.user_id,
+            UserRole.workspace_id == member.workspace_id,
+        )
+    )
+    user_role = result.scalars().first()
+    if user_role:
+        user_role.role = new_role
+    else:
+        db.add(
+            UserRole(
+                user_id=member.user_id,
+                role=new_role,
+                workspace_id=member.workspace_id,
+            )
+        )
+
     await db.commit()
     return {"status": "updated"}
