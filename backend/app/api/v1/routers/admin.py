@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_db, require_super_admin
@@ -14,6 +14,7 @@ from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
 from app.db.models.app_role import role_to_api
+from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.invitation import Invitation
 from app.db.models.kpi_setting import KPISetting
 from app.db.models.task import Task
@@ -71,6 +72,11 @@ async def delete_workspace(
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
 
+    members_result = await db.execute(
+        select(WorkspaceMember.user_id).where(WorkspaceMember.workspace_id == workspace_uuid)
+    )
+    member_ids = [row[0] for row in members_result.fetchall()]
+
     await db.execute(delete(Invitation).where(Invitation.workspace_id == workspace_uuid))
     await db.execute(delete(TokenUsageLog).where(TokenUsageLog.workspace_id == workspace_uuid))
     await db.execute(
@@ -101,6 +107,16 @@ async def delete_workspace(
     )
     await db.execute(delete(UserRole).where(UserRole.workspace_id == workspace_uuid))
     await db.execute(delete(Workspace).where(Workspace.id == workspace_uuid))
+
+    if member_ids:
+        await db.execute(
+            update(AuthCredentials)
+            .where(
+                AuthCredentials.id.in_(member_ids),
+                AuthCredentials.is_super_admin.is_(False),
+            )
+            .values(is_active=False)
+        )
 
     await db.commit()
     return {"status": "deleted", "workspace_id": workspace_id}

@@ -7,7 +7,7 @@ import time
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -244,25 +244,55 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
     existing = await db.execute(
         select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
     )
-    if existing.scalars().first():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+    user = existing.scalars().first()
+    has_membership = False
+    if user:
+        membership_result = await db.execute(
+            select(WorkspaceMember).where(WorkspaceMember.user_id == user.id)
+        )
+        has_membership = membership_result.scalars().first() is not None
 
-    new_user = AuthCredentials(
-        email=email,
-        password_hash=hash_password(payload.password),
-    )
-    db.add(new_user)
-    await db.flush()
+    if user and user.is_active and has_membership:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered",
+        )
 
-    profile = Profile(
-        user_id=new_user.id,
-        full_name=payload.full_name,
-        username=payload.username,
-    )
-    db.add(profile)
+    if user:
+        user.is_active = True
+        user.password_hash = hash_password(payload.password)
+        await db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == user.id))
+        await db.execute(delete(UserRole).where(UserRole.user_id == user.id))
+        result = await db.execute(select(Profile).where(Profile.user_id == user.id))
+        profile = result.scalars().first()
+        if profile:
+            profile.full_name = payload.full_name
+            profile.username = payload.username
+        else:
+            db.add(
+                Profile(
+                    user_id=user.id,
+                    full_name=payload.full_name,
+                    username=payload.username,
+                )
+            )
+    else:
+        user = AuthCredentials(
+            email=email,
+            password_hash=hash_password(payload.password),
+        )
+        db.add(user)
+        await db.flush()
+        db.add(
+            Profile(
+                user_id=user.id,
+                full_name=payload.full_name,
+                username=payload.username,
+            )
+        )
 
     user_role = UserRole(
-        user_id=new_user.id,
+        user_id=user.id,
         role=invitation.role,
         workspace_id=invitation.workspace_id,
     )
@@ -270,7 +300,7 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
 
     member = WorkspaceMember(
         workspace_id=invitation.workspace_id,
-        user_id=new_user.id,
+        user_id=user.id,
         role=invitation.role,
     )
     db.add(member)
@@ -279,12 +309,12 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
     await db.commit()
 
     access_token = create_access_token(
-        str(new_user.id),
+        str(user.id),
         role_to_api(invitation.role),
         str(invitation.workspace_id),
-        is_super_admin=new_user.is_super_admin,
+        is_super_admin=user.is_super_admin,
     )
-    refresh_token = create_refresh_token(str(new_user.id))
+    refresh_token = create_refresh_token(str(user.id))
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 

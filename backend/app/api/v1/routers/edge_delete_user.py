@@ -3,11 +3,12 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import delete
+from sqlalchemy import delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.deps import get_db, require_super_admin
+from app.core.deps import get_current_user, get_db
 from app.core.security import decode_token
+from app.db.models.app_role import AppRole
 from app.db.models.auth_credentials import AuthCredentials
 from app.db.models.invitation import Invitation
 from app.db.models.profile import Profile
@@ -15,8 +16,11 @@ from app.db.models.user_role import UserRole
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.schemas.edge_delete_user import EdgeDeleteUserRequest, EdgeDeleteUserResponse
+from app.utils.email import normalize_email
 
 router = APIRouter(prefix="/edge", tags=["edge-admin"])
+
+ADMIN_ROLES = {AppRole.ADMIN}
 
 
 async def _resolve_workspace_id(
@@ -64,13 +68,19 @@ async def delete_user(
     payload: EdgeDeleteUserRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    current_user: AuthCredentials = Depends(require_super_admin),
+    current_user: AuthCredentials = Depends(get_current_user),
 ) -> EdgeDeleteUserResponse:
     workspace_id = await _resolve_workspace_id(db, request, payload.workspace_id)
     requester_membership = await WorkspaceMember.fetch_member(
         db, current_user.id, workspace_id
     )
-    if not requester_membership:
+    if not current_user.is_super_admin:
+        if not requester_membership or requester_membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin required",
+            )
+    elif not requester_membership:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User is not part of the workspace",
@@ -106,7 +116,11 @@ async def delete_user(
     await db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == target_user.id))
     await db.execute(delete(UserRole).where(UserRole.user_id == target_user.id))
     await db.execute(delete(Profile).where(Profile.user_id == target_user.id))
-    await db.execute(delete(Invitation).where(Invitation.email == target_user.email))
+    await db.execute(
+        delete(Invitation).where(
+            func.lower(Invitation.email) == normalize_email(target_user.email)
+        )
+    )
 
     await db.commit()
 
