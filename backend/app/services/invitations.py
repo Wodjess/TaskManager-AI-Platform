@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.app_role import AppRole
@@ -13,6 +13,7 @@ from app.db.models.invitation import Invitation
 from app.db.models.workspace import Workspace
 from app.db.models.workspace_member import WorkspaceMember
 from app.services.invitation_email import generate_invitation_token, send_invitation_email
+from app.utils.email import normalize_email
 
 
 async def create_invitation_and_send(
@@ -23,8 +24,9 @@ async def create_invitation_and_send(
     role: AppRole,
     invited_by: uuid.UUID,
 ) -> str:
+    email = normalize_email(email)
     existing_user = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == email)
+        select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
     )
     user = existing_user.scalars().first()
     if user:
@@ -40,7 +42,7 @@ async def create_invitation_and_send(
     now = datetime.now(timezone.utc)
     existing_invite = await db.execute(
         select(Invitation).where(
-            Invitation.email == email,
+            func.lower(Invitation.email) == email,
             Invitation.workspace_id == workspace.id,
             Invitation.used_at.is_(None),
             or_(Invitation.expires_at.is_(None), Invitation.expires_at > now),

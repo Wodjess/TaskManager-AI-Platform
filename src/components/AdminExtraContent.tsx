@@ -281,7 +281,7 @@ const AdminExtraContent = ({ currentWorkspaceId }: AdminExtraContentProps) => {
     setIsLoading(true);
     try {
       await api.post(`/workspaces/${currentWorkspace.id}/members/invite`, {
-        email: inviteEmail.toLowerCase(),
+        email: inviteEmail.trim().toLowerCase(),
         role: 'user',
       });
 

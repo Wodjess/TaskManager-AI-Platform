@@ -221,6 +221,14 @@ async def update_task(
                 detail="Only assigned members can update task status",
             )
 
+    reset_criteria = False
+    if "title" in patch and patch.get("title") != task.title:
+        reset_criteria = True
+    if "description" in patch and patch.get("description") != task.description:
+        reset_criteria = True
+    if reset_criteria:
+        patch["file_finder_criteria"] = []
+
     now = datetime.now(timezone.utc)
     
     # Handle status transitions

@@ -17,12 +17,13 @@ from telegram.ext import (
     ContextTypes,
     filters,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import verify_password
 from app.db.models.auth_credentials import AuthCredentials
+from app.utils.email import normalize_email
 from app.db.models.workspace_member import WorkspaceMember
 from app.db.models.telegram_user import TelegramUser
 from app.db.models.app_role import AppRole
@@ -332,12 +333,12 @@ async def handle_auth_flow(
         return
     
     if auth_state.step == "password":
-        email = auth_state.email
+        email = normalize_email(auth_state.email)
         password = text.strip()
         
         async with async_session_maker() as db:
             result = await db.execute(
-                select(AuthCredentials).where(AuthCredentials.email == email)
+                select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
             )
             user = result.scalars().first()
             

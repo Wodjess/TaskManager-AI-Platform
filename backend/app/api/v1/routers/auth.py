@@ -7,7 +7,7 @@ import time
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -43,6 +43,7 @@ from app.schemas.auth import (
 )
 from app.services.ai_model_defaults import build_default_ai_model_settings
 from app.services.invitation_email import hash_invitation_token
+from app.utils.email import normalize_email
 from app.services.invitations import create_invitation_and_send
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -103,8 +104,9 @@ def _verify_telegram_webapp_data(init_data: str, bot_token: str) -> dict[str, st
 
 @router.post("/login", response_model=TokenPair)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenPair:
+    email = normalize_email(payload.email)
     result = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+        select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
     )
     user = result.scalars().first()
     if not user or not user.is_active:
@@ -238,14 +240,15 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
             detail="Invitation not confirmed",
         )
 
+    email = normalize_email(invitation.email)
     existing = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == invitation.email)
+        select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
     )
     if existing.scalars().first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
 
     new_user = AuthCredentials(
-        email=invitation.email,
+        email=email,
         password_hash=hash_password(payload.password),
     )
     db.add(new_user)
@@ -410,9 +413,10 @@ async def check_invitation(
     db: AsyncSession = Depends(get_db),
 ) -> InvitationCheckResponse:
     now = datetime.now(timezone.utc)
+    email = normalize_email(payload.email)
     result = await db.execute(
         select(Invitation).where(
-            Invitation.email == payload.email,
+            func.lower(Invitation.email) == email,
             Invitation.used_at.is_(None),
             or_(Invitation.expires_at.is_(None), Invitation.expires_at > now),
             *(
@@ -444,10 +448,11 @@ async def check_user_can_be_invited(
     current_user: AuthCredentials = Depends(require_super_admin),
 ) -> InvitationEligibilityResponse:
     now = datetime.now(timezone.utc)
+    email = normalize_email(payload.email)
     if payload.workspace_id:
         existing_invitation = await db.execute(
             select(Invitation).where(
-                Invitation.email == payload.email,
+                func.lower(Invitation.email) == email,
                 Invitation.workspace_id == payload.workspace_id,
                 Invitation.used_at.is_(None),
                 or_(Invitation.expires_at.is_(None), Invitation.expires_at > now),
@@ -463,7 +468,7 @@ async def check_user_can_be_invited(
             )
 
     existing_user = await db.execute(
-        select(AuthCredentials).where(AuthCredentials.email == payload.email)
+        select(AuthCredentials).where(func.lower(AuthCredentials.email) == email)
     )
     user = existing_user.scalars().first()
     if user:

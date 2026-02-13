@@ -143,7 +143,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const signIn = async (email: string, password: string) => {
     try {
-      const response = await api.post<TokenPair>('/auth/login', { email, password });
+      const normalizedEmail = email.trim().toLowerCase();
+      const response = await api.post<TokenPair>('/auth/login', { email: normalizedEmail, password });
       setAuthTokens(response.access_token, response.refresh_token);
       syncUserFromStorage();
 
