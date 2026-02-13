@@ -25,7 +25,9 @@ from app.twilio.notifications import (
 
 logger = logging.getLogger(__name__)
 
-REPORT_ADMIN_ROLES = (AppRole.ADMIN, AppRole.WORKSPACE_ADMIN)
+# NOTE: DB enum app_role may not include workspace_admin in some environments.
+# Keep report routing limited to admin to avoid enum mismatch errors.
+REPORT_ADMIN_ROLES = (AppRole.ADMIN,)
 
 
 def _display_name(full_name: str | None, username: str | None) -> str | None:
