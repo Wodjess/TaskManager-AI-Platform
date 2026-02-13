@@ -52,6 +52,18 @@ async def update_my_profile(
     db: AsyncSession = Depends(get_db),
     current_user: AuthCredentials = Depends(get_current_user),
 ) -> ProfileResponse:
+    if not current_user.is_super_admin:
+        workspace_id = await WorkspaceMember.fetch_primary_workspace(db, current_user.id)
+        if not workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
+        membership = await WorkspaceMember.fetch_member(db, current_user.id, workspace_id)
+        if not membership or membership.role not in ADMIN_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Admin required"
+            )
+
     result = await db.execute(select(Profile).where(Profile.user_id == current_user.id))
     profile = result.scalars().first()
     if not profile:
