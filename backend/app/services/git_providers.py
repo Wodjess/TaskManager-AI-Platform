@@ -2089,8 +2089,15 @@ class GitProviderService:
                     "X-GitHub-Api-Version": "2022-11-28",
                 }
                 url = f"{GITHUB_API_BASE}/repos/{repo}/commits"
-                params = {"path": file_path, "per_page": limit}
+                params: dict[str, Any] = {"path": file_path, "per_page": limit}
+                if branch:
+                    # Respect requested branch; without sha GitHub uses default branch only.
+                    params["sha"] = branch
                 response = await client.get(url, headers=headers, params=params)
+                if response.status_code == 422 and branch:
+                    # Branch name can be stale/invalid; retry on default branch.
+                    fallback_params = {"path": file_path, "per_page": limit}
+                    response = await client.get(url, headers=headers, params=fallback_params)
                 if response.status_code >= 400:
                     return []
                 commits = response.json()
@@ -2113,11 +2120,27 @@ class GitProviderService:
                 api_base = provider.base_url or "https://gitlab.com/api/v4"
                 headers = {"PRIVATE-TOKEN": provider.token}
                 url = f"{api_base}/projects/{project['id']}/repository/commits"
-                params = {"path": file_path, "per_page": limit}
+                params: dict[str, Any] = {"path": file_path, "per_page": limit}
+                if branch:
+                    # Respect requested branch; without ref_name GitLab uses default branch.
+                    params["ref_name"] = branch
                 response = await client.get(url, headers=headers, params=params)
+                if response.status_code >= 400 and branch:
+                    # Fallback for stale/invalid branch references.
+                    fallback_params = {"path": file_path, "per_page": limit, "all": True}
+                    response = await client.get(url, headers=headers, params=fallback_params)
                 if response.status_code >= 400:
                     return []
                 commits = response.json()
+                if not commits and branch:
+                    # Fallback: if branch ref is not resolvable, try all refs for the file.
+                    # This helps when branch metadata in phase1 was stale/renamed.
+                    fallback_params = {"path": file_path, "per_page": limit, "all": True}
+                    fallback = await client.get(url, headers=headers, params=fallback_params)
+                    if fallback.status_code < 400:
+                        fallback_data = fallback.json()
+                        if isinstance(fallback_data, list):
+                            commits = fallback_data
 
                 return [
                     {

@@ -53,8 +53,11 @@ MAX_FILE_LINES_PER_TOOL = 400
 DEFAULT_SEARCH_MAX_HITS = 20
 TOOL_RESULT_INLINE_CHAR_LIMIT = 1800
 TOOL_RESULT_SUMMARY_CHAR_LIMIT = 700
-MESSAGE_BUDGET_EST_TOKENS = 48000
-MESSAGE_BUDGET_RESERVE_TOKENS = 18000
+MESSAGE_BUDGET_EST_TOKENS = 105000
+MESSAGE_BUDGET_RESERVE_TOKENS = 30000
+CONTEXT_BUDGET_COMPRESSION_RATIO = 10
+CONTEXT_BUDGET_SUMMARY_INPUT_CHAR_LIMIT = 112000
+CONTEXT_BUDGET_SUMMARY_MAX_TOKENS = 8000
 
 # === TOOLS ===
 
@@ -1147,6 +1150,7 @@ async def _execute_search_in_files(
     query: str,
     case_sensitive: bool | None,
     max_hits: int | None,
+    allowed_branch_hints: dict[str, list[str]] | None = None,
 ) -> list[dict[str, Any]] | str:
     if not query:
         return "Пустой поисковый запрос."
@@ -1155,21 +1159,48 @@ async def _execute_search_in_files(
 
     git_service = GitProviderService(db)
     results: list[dict[str, Any]] = []
+    missing_files: list[dict[str, Any]] = []
     hits_limit = max_hits if isinstance(max_hits, int) else DEFAULT_SEARCH_MAX_HITS
     hits_limit = max(1, min(50, hits_limit))
     needle = query if case_sensitive else query.lower()
 
     try:
         for file_path in file_paths:
-            content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
+            normalized_path = _normalize_allowlist_path(repo, str(file_path))
+            candidate_branches: list[str] = [branch]
+            hinted_branches = (allowed_branch_hints or {}).get(normalized_path, [])
+            if isinstance(hinted_branches, list):
+                for hinted in hinted_branches:
+                    hinted_value = str(hinted).strip()
+                    if hinted_value and hinted_value not in candidate_branches:
+                        candidate_branches.append(hinted_value)
+
+            content = None
+            used_branch = branch
+            attempted_branches: list[str] = []
+            for candidate_branch in candidate_branches:
+                attempted_branches.append(candidate_branch)
+                content = await git_service.get_file_content(
+                    workspace_id, repo, normalized_path, candidate_branch
+                )
+                if content is not None:
+                    used_branch = candidate_branch
+                    break
             if content is None:
+                missing_files.append(
+                    {
+                        "file_path": normalized_path,
+                        "attempted_branches": attempted_branches,
+                    }
+                )
                 continue
             for idx, line in enumerate(content.splitlines(), start=1):
                 haystack = line if case_sensitive else line.lower()
                 if needle in haystack:
                     results.append(
                         {
-                            "file_path": file_path,
+                            "file_path": normalized_path,
+                            "branch": used_branch,
                             "line_number": idx,
                             "line_text": line[:300],
                         }
@@ -1179,6 +1210,16 @@ async def _execute_search_in_files(
             if len(results) >= hits_limit:
                 break
         if not results:
+            if missing_files:
+                missing_preview = ", ".join(
+                    item["file_path"] for item in missing_files[:5]
+                )
+                return (
+                    f"Совпадений по запросу '{query}' не найдено. "
+                    f"Не удалось прочитать {len(missing_files)} файлов "
+                    f"(возможно неверная ветка: '{branch}'). "
+                    f"Проверь branch. Примеры файлов: {missing_preview}"
+                )
             return f"Совпадений по запросу '{query}' не найдено."
         return results
     except HTTPException as e:
@@ -1530,8 +1571,11 @@ async def _execute_get_file_blame(
     try:
         contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch)
         if not contributors:
-            return f"Авторы файла {file_path} не найдены."
-        result_text = f"Авторы файла {file_path}:\n\n"
+            return (
+                f"Авторы файла {file_path} не найдены для ветки '{branch}'. "
+                "Проверь branch или попробуй ветку из коммита."
+            )
+        result_text = f"Авторы файла {file_path} (ветка: {branch}):\n\n"
         for contrib in contributors[:10]:
             sha_short = contrib.get('sha', '')[:7]
             result_text += f"• [{sha_short}] {contrib['author']} ({contrib['date']}): {contrib['message'][:50]}\n"
@@ -1680,9 +1724,12 @@ async def _execute_get_file_history(
         # Use get_file_contributors but with more details
         contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch, limit=limit)
         if not contributors:
-            return f"История изменений файла {file_path} не найдена."
+            return (
+                f"История изменений файла {file_path} не найдена для ветки '{branch}'. "
+                "Проверь branch или попробуй ветку из коммита."
+            )
         
-        result_text = f"История изменений файла {file_path}:\n\n"
+        result_text = f"История изменений файла {file_path} (ветка: {branch}):\n\n"
         for i, contrib in enumerate(contributors, 1):
             sha_short = contrib.get('sha', '')[:7]
             result_text += f"{i}. [{sha_short}] {contrib['author']} ({contrib['date']})\n"
@@ -1846,6 +1893,29 @@ def _is_allowed_file(job: FileFinderJob, repo: str, file_path: str, branch: str)
     return False
 
 
+def _allowed_branches_for_file(job: FileFinderJob, repo: str, file_path: str) -> list[str]:
+    state = job.agent_state if isinstance(job.agent_state, dict) else {}
+    allowed_files = state.get("allowed_files") or []
+    if not isinstance(allowed_files, list):
+        return []
+    normalized_target = _normalize_allowlist_path(repo, file_path)
+    branches: list[str] = []
+    for item in allowed_files:
+        if not isinstance(item, dict):
+            continue
+        item_repo = (item.get("repo") or "").strip()
+        item_branch = (item.get("branch") or "main").strip()
+        item_path = _normalize_allowlist_path(item_repo, item.get("file_path") or "")
+        if item_repo == repo and item_path == normalized_target and item_branch:
+            if item_branch not in branches:
+                branches.append(item_branch)
+    return branches
+
+
+def _is_allowed_file_any_branch(job: FileFinderJob, repo: str, file_path: str) -> bool:
+    return bool(_allowed_branches_for_file(job, repo, file_path))
+
+
 def _is_allowed_commit(job: FileFinderJob, repo: str, commit_sha: str) -> bool:
     state = job.agent_state if isinstance(job.agent_state, dict) else {}
     allowed_commits = state.get("allowed_commits") or []
@@ -1959,17 +2029,25 @@ async def _execute_tool(
     if tool_name == "search_in_files":
         repo = tool_args.get("repo", "")
         branch = tool_args.get("branch", "main")
-        raw_paths = tool_args.get("file_paths") or []
+        raw_paths = tool_args.get("file_paths")
+        if isinstance(raw_paths, str):
+            raw_paths = [raw_paths]
+        elif raw_paths is None:
+            raw_paths = []
         if not isinstance(raw_paths, list):
-            return "Неверный формат file_paths."
+            return "Неверный формат file_paths. Ожидается массив строк."
         normalized_paths = [_normalize_allowlist_path(repo, str(path)) for path in raw_paths]
+        allowed_branch_hints: dict[str, list[str]] = {}
         if allowlist_enabled:
             for path in normalized_paths:
-                if not _is_allowed_file(job, repo, str(path), branch):
+                if not _is_allowed_file_any_branch(job, repo, str(path)):
                     return (
                         "Запрещен доступ к файлам вне списка фазы 1. "
                         "Проверяй только переданные файлы."
                     )
+                branches = _allowed_branches_for_file(job, repo, str(path))
+                if branches:
+                    allowed_branch_hints[str(path)] = branches
         return await _execute_search_in_files(
             db, workspace_id,
             repo,
@@ -1978,6 +2056,7 @@ async def _execute_tool(
             tool_args.get("query", ""),
             tool_args.get("case_sensitive", False),
             tool_args.get("max_hits"),
+            allowed_branch_hints,
         )
     if tool_name == "list_repo_files":
         return await _execute_list_repo_files(
@@ -2869,40 +2948,285 @@ def _drop_orphan_tool_messages(messages: list[dict[str, Any]]) -> tuple[list[dic
     return cleaned, removed
 
 
-def _prune_messages_for_budget(
+def _find_oldest_tool_block(messages: list[dict[str, Any]]) -> tuple[int, int] | None:
+    idx = 2
+    while idx < len(messages):
+        message = messages[idx]
+        if _is_assistant_tool_call_message(message):
+            end = idx + 1
+            while end < len(messages) and _is_tool_result_message(messages[end]):
+                end += 1
+            return idx, end
+        idx += 1
+    return None
+
+
+def _serialize_message_block_for_summary(block: list[dict[str, Any]]) -> str:
+    chunks: list[str] = []
+    for index, message in enumerate(block, start=1):
+        serialized = _serialize_tool_result(message)
+        chunks.append(f"[{index}] {serialized}")
+    return "\n\n".join(chunks)
+
+
+def _truncate_summary_source(text: str, limit: int) -> str:
+    if limit <= 0 or len(text) <= limit:
+        return text
+    head_size = max(1, int(limit * 0.65))
+    tail_size = max(1, limit - head_size)
+    return (
+        f"{text[:head_size]}\n\n"
+        "... [context block truncated for compression] ...\n\n"
+        f"{text[-tail_size:]}"
+    )
+
+
+def _extract_text_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        text_value = item.get("text")
+        if isinstance(text_value, str) and text_value.strip():
+            parts.append(text_value.strip())
+            continue
+        if item.get("type") == "output_text":
+            output_text = item.get("text")
+            if isinstance(output_text, str) and output_text.strip():
+                parts.append(output_text.strip())
+    return "\n".join(parts).strip()
+
+
+def _context_summary_insert_index(messages: list[dict[str, Any]]) -> int:
+    idx = 2
+    while idx < len(messages):
+        message = messages[idx]
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "assistant"
+            and isinstance(message.get("content"), str)
+            and message["content"].startswith("CONTEXT_BUDGET_SUMMARY")
+        ):
+            idx += 1
+            continue
+        break
+    return idx
+
+
+def _build_context_budget_summary_message(
+    *,
+    phase_label: str,
+    artifact_id: str,
+    payload_hash: str,
+    payload_chars: int,
+    source_tokens: int,
+    summary_text: str,
+) -> dict[str, str]:
+    summary_tokens = max(1, len(summary_text) // 4)
+    return {
+        "role": "assistant",
+        "content": (
+            "CONTEXT_BUDGET_SUMMARY\n"
+            f"phase: {phase_label}\n"
+            f"artifact_id: {artifact_id}\n"
+            f"sha256: {payload_hash}\n"
+            f"source_chars: {payload_chars}\n"
+            f"source_tokens_est: {source_tokens}\n"
+            f"summary_tokens_est: {summary_tokens}\n"
+            "summary:\n"
+            f"{summary_text}"
+        ),
+    }
+
+
+async def _summarize_pruned_block_with_llm(
+    *,
+    client: AIClient,
+    model_name: str,
+    provider: str,
+    endpoint: str,
+    headers: dict[str, str],
+    source_payload: str,
+) -> str | None:
+    source_chars = len(source_payload)
+    if source_chars == 0:
+        return None
+
+    max_summary_chars = max(80, source_chars // CONTEXT_BUDGET_COMPRESSION_RATIO)
+    max_summary_tokens = max(24, min(CONTEXT_BUDGET_SUMMARY_MAX_TOKENS, max_summary_chars // 4))
+    source_for_prompt = _truncate_summary_source(
+        source_payload, CONTEXT_BUDGET_SUMMARY_INPUT_CHAR_LIMIT
+    )
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Ты сжимаешь историю вызовов инструментов для File-Finder. "
+                "Сохраняй только факты, которые помогут продолжить проверку задачи. "
+                "Не добавляй новые факты и не меняй значения."
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"Сожми блок минимум в {CONTEXT_BUDGET_COMPRESSION_RATIO} раз.\n"
+                f"Лимит ответа: не более {max_summary_chars} символов.\n"
+                "Формат: короткие буллеты. Без вступлений.\n"
+                "Сохрани: проверенные файлы/коммиты/ветки, найденные проблемы, недостающий контекст.\n\n"
+                "BLOCK:\n"
+                f"{source_for_prompt}"
+            ),
+        },
+    ]
+
+    use_responses_api = client.is_responses_api_model(model_name)
+    if provider == "google":
+        payload = client._build_google_payload(messages, max_summary_tokens)
+        generation_config = payload.get("generationConfig")
+        if isinstance(generation_config, dict):
+            generation_config["temperature"] = 0
+    elif provider == "anthropic":
+        payload = client._build_anthropic_payload(model_name, messages, max_summary_tokens)
+        payload["temperature"] = 0
+    elif use_responses_api:
+        payload = client._build_responses_api_payload(
+            model_name=model_name,
+            messages=messages,
+            tools=[],
+            max_tokens=max_summary_tokens,
+            stream=False,
+        )
+    else:
+        max_token_field = client._openai_max_token_field(model_name)
+        payload = {
+            "model": model_name,
+            "messages": messages,
+            max_token_field: max_summary_tokens,
+            "temperature": 0,
+        }
+
+    try:
+        timeout = httpx.Timeout(120.0)
+        async with httpx.AsyncClient(timeout=timeout) as http_client:
+            response = await http_client.post(endpoint, json=payload, headers=headers)
+        if response.status_code >= 400:
+            print(
+                "[FILE-FINDER][BUDGET] "
+                f"summary_failed status={response.status_code} body={response.text[:200]}",
+                flush=True,
+            )
+            return None
+        response_data = response.json()
+    except Exception as exc:
+        print(
+            f"[FILE-FINDER][BUDGET] summary_request_failed error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return None
+
+    try:
+        if provider == "google":
+            summary = AIClient._extract_google_answer(response_data)
+        elif provider == "anthropic":
+            summary = AIClient._extract_anthropic_answer(response_data)
+        elif use_responses_api:
+            summary = AIClient._extract_response_answer(response_data)
+        else:
+            choice = (response_data.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            summary = _extract_text_content(message.get("content"))
+    except Exception as exc:
+        print(
+            f"[FILE-FINDER][BUDGET] summary_parse_failed error={type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return None
+
+    summary = (summary or "").strip()
+    if not summary:
+        return None
+    if len(summary) > max_summary_chars:
+        summary = summary[:max_summary_chars].rstrip() + "\n... [compressed]"
+    return summary
+
+
+async def _prune_messages_for_budget(
+    *,
+    db: AsyncSession,
+    job: FileFinderJob,
+    client: AIClient,
+    model_name: str,
+    provider: str,
+    endpoint: str,
+    headers: dict[str, str],
+    phase_label: str,
+    iteration: int,
     messages: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[dict[str, Any]], int, int]:
     if len(messages) <= 2:
-        return messages, 0
+        return messages, 0, 0
     max_input_tokens = MESSAGE_BUDGET_EST_TOKENS - MESSAGE_BUDGET_RESERVE_TOKENS
     if max_input_tokens <= 0:
-        return messages, 0
+        return messages, 0, 0
 
     working = list(messages)
     removed_blocks = 0
+    summarized_blocks = 0
 
     while _estimate_message_tokens(working) > max_input_tokens and len(working) > 2:
-        removed = False
-        idx = 2
-        while idx < len(working):
-            message = working[idx]
-            if _is_assistant_tool_call_message(message):
-                end = idx + 1
-                while end < len(working) and _is_tool_result_message(working[end]):
-                    end += 1
-                del working[idx:end]
-                removed_blocks += 1
-                removed = True
-                break
-            idx += 1
-        if removed:
+        block_range = _find_oldest_tool_block(working)
+        if not block_range:
+            del working[2]
+            removed_blocks += 1
             continue
-        del working[2]
+
+        start_idx, end_idx = block_range
+        block_messages = working[start_idx:end_idx]
+        source_tokens = _estimate_message_tokens(block_messages)
+        source_payload = _serialize_message_block_for_summary(block_messages)
+        summary_text = await _summarize_pruned_block_with_llm(
+            client=client,
+            model_name=model_name,
+            provider=provider,
+            endpoint=endpoint,
+            headers=headers,
+            source_payload=source_payload,
+        )
+
+        del working[start_idx:end_idx]
         removed_blocks += 1
+
+        if not summary_text:
+            continue
+
+        artifact_id, payload_hash, payload_chars = await _persist_context_artifact(
+            db,
+            job=job,
+            phase_label=f"{phase_label}_budget",
+            iteration=iteration,
+            tool_name="context_budget_pruned_block",
+            payload_text=source_payload,
+            summary_text=summary_text,
+        )
+        summary_message = _build_context_budget_summary_message(
+            phase_label=phase_label,
+            artifact_id=artifact_id,
+            payload_hash=payload_hash,
+            payload_chars=payload_chars,
+            source_tokens=source_tokens,
+            summary_text=summary_text,
+        )
+        insert_index = _context_summary_insert_index(working)
+        working.insert(insert_index, summary_message)
+        summarized_blocks += 1
 
     working, orphan_removed = _drop_orphan_tool_messages(working)
     removed_blocks += orphan_removed
-    return working, removed_blocks
+    return working, removed_blocks, summarized_blocks
 
 
 def _build_tool_result_summary(tool_name: str, payload_text: str) -> str:
@@ -3012,6 +3336,7 @@ async def _run_file_finder_phase(
     rate_limited = False
     artifacts_created = 0
     pruned_message_blocks = 0
+    summarized_message_blocks = 0
     tool_limit_value = tool_limit or MAX_TOOL_ITERATIONS
     max_loop_iterations = tool_limit_value + 50
 
@@ -3034,13 +3359,27 @@ async def _run_file_finder_phase(
                 ),
             })
 
-        messages, removed_blocks = _prune_messages_for_budget(messages)
-        if removed_blocks:
+        messages, removed_blocks, summarized_blocks = await _prune_messages_for_budget(
+            db=db,
+            job=job,
+            client=client,
+            model_name=model_name,
+            provider=provider,
+            endpoint=endpoint,
+            headers=headers,
+            phase_label=phase_label,
+            iteration=iteration,
+            messages=messages,
+        )
+        if removed_blocks or summarized_blocks:
             pruned_message_blocks += removed_blocks
+            summarized_message_blocks += summarized_blocks
             print(
                 "[FILE-FINDER][BUDGET] "
                 f"phase={phase_label} removed_blocks={removed_blocks} "
                 f"total_removed={pruned_message_blocks} "
+                f"summarized_blocks={summarized_blocks} "
+                f"total_summarized={summarized_message_blocks} "
                 f"est_tokens={_estimate_message_tokens(messages)}",
                 flush=True,
             )
@@ -3305,7 +3644,8 @@ async def _run_file_finder_phase(
 
     print(
         "[FILE-FINDER] Phase end: "
-        f"{phase_label}, artifacts={artifacts_created}, pruned_blocks={pruned_message_blocks}",
+        f"{phase_label}, artifacts={artifacts_created}, "
+        f"pruned_blocks={pruned_message_blocks}, summarized_blocks={summarized_message_blocks}",
         flush=True,
     )
     return completion_result, rate_limited
