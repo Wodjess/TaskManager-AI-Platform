@@ -21,6 +21,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.deps import get_db
 from app.core.security import decode_token
 from app.db.models.auth_credentials import AuthCredentials
+from app.db.models.file_finder_context_artifact import FileFinderContextArtifact
 from app.db.models.file_finder_job import FileFinderJob
 from app.db.models.profile import Profile
 from app.db.models.task import Task
@@ -50,6 +51,10 @@ CONFIDENCE_THRESHOLD = 75
 LLM_MAX_REQUEST_ATTEMPTS = 3
 MAX_FILE_LINES_PER_TOOL = 400
 DEFAULT_SEARCH_MAX_HITS = 20
+TOOL_RESULT_INLINE_CHAR_LIMIT = 1800
+TOOL_RESULT_SUMMARY_CHAR_LIMIT = 700
+MESSAGE_BUDGET_EST_TOKENS = 48000
+MESSAGE_BUDGET_RESERVE_TOKENS = 18000
 
 # === TOOLS ===
 
@@ -277,6 +282,16 @@ LIST_REPO_FILES_TOOL = {
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Фильтр по расширениям файлов (например: ['.py', '.ts'])"
+                },
+                "cursor": {
+                    "type": "integer",
+                    "default": 0,
+                    "description": "Смещение для постраничного обхода (0-based)",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 100,
+                    "description": "Размер страницы (1-300)",
                 },
             },
             "required": ["repo"],
@@ -589,8 +604,10 @@ SUBMIT_FILES_FOR_VERIFICATION_TOOL = {
     },
 }
 
-MAX_PHASE1_FILES = 8
-MAX_PHASE1_RETRIES = 1
+PHASE1_BASE_FILES = 8
+PHASE1_MAX_FILES_CAP = 16
+PHASE1_BASE_RETRIES = 1
+PHASE1_MAX_RETRIES_CAP = 2
 
 PHASE1_TOOLS = [
     LIST_REPOS_TOOL,
@@ -647,6 +664,7 @@ def _build_phase1_user_prompt(
 def _build_phase1_system_prompt(
     assignee_username: str,
     has_cached_criteria: bool = False,
+    phase1_files_limit: int = PHASE1_BASE_FILES,
 ) -> str:
     criteria_note = ""
     if has_cached_criteria:
@@ -670,12 +688,13 @@ def _build_phase1_system_prompt(
 - Ищи только код, написанный исполнителем: {assignee_username}
 - Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
 - Не открывай содержимое файлов (get_file_content/get_file_content_full запрещены в фазе 1)
-- Верни минимальный список (желательно <= {MAX_PHASE1_FILES})
+- Верни минимальный список (желательно <= {phase1_files_limit})
 
 ПОСЛЕДОВАТЕЛЬНОСТЬ ДЕЙСТВИЙ:
 1. list_repos - получить список репозиториев
 2. get_employee_commits - узнать где работал исполнитель (покажет коммиты с файлами)
 3. search_code / list_repo_files / search_files_by_name - найти файлы по ключевым словам из ТЗ
+   Если используешь list_repo_files, обходи страницы через cursor/limit до next_cursor = null
 4. get_commit_details - если нужны подробности конкретного коммита
 5. get_file_blame / get_file_history - подтвердить авторство файла
 6. submit_files_for_verification - завершить фазу 1 и передать список файлов/коммитов и критерии
@@ -705,7 +724,8 @@ def _build_phase2_system_prompt(assignee_username: str) -> str:
 - Файл принадлежит исполнителю, если он делал хотя бы один коммит в этот файл
 - Работай ТОЛЬКО с переданным списком файлов/коммитов (не ищи новые)
 - Confidence должен быть > 75% для успешного закрытия
-- get_file_content_full запрещен для больших файлов; используй его только если файл очень маленький
+- get_file_content_full используй только для маленьких файлов (до {MAX_FILE_CONTENT_FULL_LINES} строк и {MAX_FILE_CONTENT_FULL_CHARS} символов),
+  иначе используй get_file_lines
 
 ИНСТРУМЕНТЫ:
 - get_file_lines: Читать файл порциями по строкам
@@ -789,10 +809,11 @@ def _build_phase1_retry_user_prompt(
     files_checked: list[str],
     commits_checked: list[str],
     criteria: list[dict[str, str]] | None = None,
+    phase1_files_limit: int = PHASE1_BASE_FILES,
 ) -> str:
-    trimmed_files = files_checked[:MAX_PHASE1_FILES]
+    trimmed_files = files_checked[:phase1_files_limit]
     files_lines = "\n".join(f"- {path}" for path in trimmed_files) if trimmed_files else "—"
-    trimmed_commits = commits_checked[:MAX_PHASE1_FILES]
+    trimmed_commits = commits_checked[:phase1_files_limit]
     commits_lines = "\n".join(f"- {value}" for value in trimmed_commits) if trimmed_commits else "—"
     criteria_lines = ""
     if criteria:
@@ -819,6 +840,64 @@ def _build_phase1_retry_user_prompt(
         f"{commits_lines}\n\n"
         "Найди дополнительные файлы/коммиты и вызови submit_files_for_verification."
     )
+
+
+_PHASE1_TECH_MARKERS = (
+    "api",
+    "endpoint",
+    "service",
+    "migration",
+    "schema",
+    "sql",
+    "redis",
+    "queue",
+    "worker",
+    "retry",
+    "cache",
+    "auth",
+    "token",
+    "pagination",
+    "webhook",
+    "diff",
+    "evidence",
+    "criteria",
+    "prompt",
+    "tool",
+    "background",
+)
+
+
+def _compute_phase1_profile(
+    task_description: str,
+    criteria: list[dict[str, str]] | None = None,
+) -> dict[str, int]:
+    description = (task_description or "").strip()
+    criteria_count = len(criteria or [])
+    score = 0
+
+    list_like_lines = sum(
+        1
+        for line in description.splitlines()
+        if line.strip().startswith(("-", "*", "1.", "2.", "3."))
+    )
+    if len(description) >= 900 or description.count("\n") >= 10 or list_like_lines >= 5:
+        score += 1
+
+    lowered = description.lower()
+    marker_hits = sum(1 for marker in _PHASE1_TECH_MARKERS if marker in lowered)
+    if criteria_count >= 5 or marker_hits >= 6:
+        score += 1
+
+    score = max(0, min(2, score))
+    files_limit = min(PHASE1_MAX_FILES_CAP, PHASE1_BASE_FILES + score * 4)
+    retries_limit = min(PHASE1_MAX_RETRIES_CAP, PHASE1_BASE_RETRIES + (1 if score >= 1 else 0))
+    return {
+        "score": score,
+        "files_limit": files_limit,
+        "retries_limit": retries_limit,
+        "marker_hits": marker_hits,
+        "criteria_count": criteria_count,
+    }
 
 
 async def _get_user_and_payload(
@@ -967,13 +1046,32 @@ async def _execute_get_file_content(
 
 async def _execute_get_file_content_full(
     db: AsyncSession, workspace_id: str, repo: str, file_path: str, branch: str
-) -> str:
-    """Get full file content with contributor info (no truncation)."""
+) -> str | dict[str, Any]:
+    """Get file content with hard guard for large files."""
     git_service = GitProviderService(db)
     try:
         content = await git_service.get_file_content(workspace_id, repo, file_path, branch)
         if content is None:
             return f"Файл {file_path} не найден."
+        total_chars = len(content)
+        total_lines = len(content.splitlines())
+        if total_lines > MAX_FILE_CONTENT_FULL_LINES or total_chars > MAX_FILE_CONTENT_FULL_CHARS:
+            return {
+                "error": "file_too_large_for_full_content",
+                "repo": repo,
+                "file_path": file_path,
+                "branch": branch,
+                "total_lines": total_lines,
+                "chars": total_chars,
+                "limits": {
+                    "max_lines": MAX_FILE_CONTENT_FULL_LINES,
+                    "max_chars": MAX_FILE_CONTENT_FULL_CHARS,
+                },
+                "instruction": (
+                    "Файл слишком большой для get_file_content_full. "
+                    "Используй get_file_lines порциями (например по 200-400 строк)."
+                ),
+            }
         contributors = await git_service.get_file_contributors(workspace_id, repo, file_path, branch)
         result_text = f"📄 Файл: {file_path}\n\n"
         if contributors:
@@ -1090,17 +1188,48 @@ async def _execute_search_in_files(
 
 
 async def _execute_list_repo_files(
-    db: AsyncSession, workspace_id: str, repo: str, branch: str, path: str,
-    recursive: bool = False, max_depth: int = 3, extensions: list[str] | None = None
-) -> str:
+    db: AsyncSession,
+    workspace_id: str,
+    repo: str,
+    branch: str,
+    path: str,
+    recursive: bool = False,
+    max_depth: int = 3,
+    extensions: list[str] | None = None,
+    cursor: int = 0,
+    limit: int = 100,
+) -> dict[str, Any] | str:
     # Clamp max_depth to valid range [1, 5]
     max_depth = max(1, min(max_depth, 5))
+    try:
+        cursor_value = int(cursor)
+    except (TypeError, ValueError):
+        cursor_value = 0
+    try:
+        limit_value = int(limit)
+    except (TypeError, ValueError):
+        limit_value = 100
+    cursor = max(0, cursor_value)
+    limit = max(1, min(300, limit_value))
     
     git_service = GitProviderService(db)
     try:
         _, tree = await git_service.get_repo_tree(workspace_id, repo, branch, path)
         if not tree:
-            return f"Файлы в {repo}/{path} не найдены."
+            return {
+                "repo": repo,
+                "branch": branch,
+                "path": path or "",
+                "recursive": bool(recursive),
+                "max_depth": max_depth,
+                "extensions": extensions or [],
+                "total": 0,
+                "cursor": cursor,
+                "limit": limit,
+                "next_cursor": None,
+                "items": [],
+                "message": f"Файлы в {repo}/{path or '(root)'} не найдены.",
+            }
         
         # Filter by depth if recursive
         if recursive and max_depth > 0:
@@ -1129,19 +1258,39 @@ async def _execute_list_repo_files(
                 any(item.get("path", "").endswith(ext) for ext in normalized_exts)
             ]
         
-        result_text = f"Структура {repo}/{path or '(root)'}"
-        if recursive:
-            result_text += f" (рекурсивно, глубина: {max_depth})"
-        if extensions:
-            result_text += f" [фильтр: {', '.join(extensions)}]"
-        result_text += ":\n\n"
-        
-        for item in tree[:100]:
-            icon = "📁" if item.get("type") == "tree" else "📄"
-            result_text += f"{icon} {item.get('path', item.get('name', ''))}\n"
-        if len(tree) > 100:
-            result_text += f"\n... и ещё {len(tree) - 100} файлов"
-        return result_text
+        tree = sorted(tree, key=lambda item: item.get("path", ""))
+        total = len(tree)
+        page_items = tree[cursor : cursor + limit]
+        next_cursor = cursor + len(page_items)
+        if next_cursor >= total:
+            next_cursor = None
+        print(
+            "[FILE-FINDER][PHASE1-RETRIEVAL] "
+            f"tool=list_repo_files repo={repo} branch={branch} path={path or '(root)'} "
+            f"cursor={cursor} limit={limit} total={total} next_cursor={next_cursor}",
+            flush=True,
+        )
+
+        return {
+            "repo": repo,
+            "branch": branch,
+            "path": path or "",
+            "recursive": bool(recursive),
+            "max_depth": max_depth,
+            "extensions": extensions or [],
+            "total": total,
+            "cursor": cursor,
+            "limit": limit,
+            "next_cursor": next_cursor,
+            "items": [
+                {
+                    "path": item.get("path", item.get("name", "")),
+                    "type": item.get("type", ""),
+                    "name": item.get("name", ""),
+                }
+                for item in page_items
+            ],
+        }
     except HTTPException as e:
         if e.status_code in (403, 429):
             return json.dumps({"error": "rate_limited", "message": "Превышен лимит запросов. Подождите."})
@@ -1552,6 +1701,8 @@ MAX_OFFICE_CONTENT_LENGTH = 11900
 MAX_OFFICE_FILE_SIZE = 50 * 1024 * 1024  # 50MB
 MAX_COMMIT_OUTPUT_LENGTH = 14000
 MAX_COMMIT_FILES_FULL = 25
+MAX_FILE_CONTENT_FULL_LINES = 350
+MAX_FILE_CONTENT_FULL_CHARS = 12000
 
 
 def _parse_pdf(content: bytes) -> str:
@@ -1837,6 +1988,8 @@ async def _execute_tool(
             tool_args.get("recursive", False),
             tool_args.get("max_depth", 3),
             tool_args.get("extensions"),
+            tool_args.get("cursor", 0),
+            tool_args.get("limit", 100),
         )
     if tool_name == "search_files_by_name":
         return await _execute_search_files_by_name(
@@ -2027,9 +2180,14 @@ async def _execute_tool(
     return f"Unknown tool: {tool_name}"
 
 
-def _normalize_phase1_files(raw_files: list[object] | None) -> list[dict[str, str]]:
+def _normalize_phase1_files(
+    raw_files: list[object] | None,
+    *,
+    limit: int = PHASE1_BASE_FILES,
+) -> list[dict[str, str]]:
     if not raw_files:
         return []
+    limit = max(PHASE1_BASE_FILES, min(PHASE1_MAX_FILES_CAP, limit))
     normalized: list[dict[str, str]] = []
     for item in raw_files:
         if isinstance(item, dict):
@@ -2065,14 +2223,19 @@ def _normalize_phase1_files(raw_files: list[object] | None) -> list[dict[str, st
             continue
         seen.add(key)
         deduped.append(item)
-        if len(deduped) >= MAX_PHASE1_FILES:
+        if len(deduped) >= limit:
             break
     return deduped
 
 
-def _normalize_phase1_commits(raw_commits: list[object] | None) -> list[dict[str, str]]:
+def _normalize_phase1_commits(
+    raw_commits: list[object] | None,
+    *,
+    limit: int = PHASE1_BASE_FILES,
+) -> list[dict[str, str]]:
     if not raw_commits:
         return []
+    limit = max(PHASE1_BASE_FILES, min(PHASE1_MAX_FILES_CAP, limit))
     normalized: list[dict[str, str]] = []
     for item in raw_commits:
         if isinstance(item, dict):
@@ -2107,7 +2270,7 @@ def _normalize_phase1_commits(raw_commits: list[object] | None) -> list[dict[str
             continue
         seen.add(key)
         deduped.append(item)
-        if len(deduped) >= MAX_PHASE1_FILES:
+        if len(deduped) >= limit:
             break
     return deduped
 
@@ -2602,6 +2765,218 @@ async def _validate_and_enrich_evidence(
 
     return enriched, valid_map
 
+
+def _serialize_tool_result(result: Any) -> str:
+    if isinstance(result, str):
+        return result
+    try:
+        return json.dumps(result, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        return str(result)
+
+
+def _estimate_message_tokens(messages: list[dict[str, Any]]) -> int:
+    total_chars = 0
+    for message in messages:
+        try:
+            total_chars += len(json.dumps(message, ensure_ascii=False))
+        except TypeError:
+            total_chars += len(str(message))
+    return max(0, total_chars // 4)
+
+
+def _is_assistant_tool_call_message(message: dict[str, Any]) -> bool:
+    if not isinstance(message, dict):
+        return False
+    if message.get("role") == "assistant" and message.get("tool_calls"):
+        return True
+    if message.get("type") == "function_call":
+        return True
+    if message.get("role") == "assistant" and isinstance(message.get("content"), list):
+        for item in message.get("content", []):
+            if isinstance(item, dict) and item.get("type") == "tool_use":
+                return True
+    if message.get("role") == "model" and isinstance(message.get("parts"), list):
+        for part in message.get("parts", []):
+            if isinstance(part, dict) and part.get("functionCall"):
+                return True
+    return False
+
+
+def _is_tool_result_message(message: dict[str, Any]) -> bool:
+    if not isinstance(message, dict):
+        return False
+    if message.get("role") == "tool":
+        return True
+    if message.get("type") == "function_call_output":
+        return True
+    if message.get("role") == "user" and isinstance(message.get("content"), list):
+        for item in message.get("content", []):
+            if isinstance(item, dict) and item.get("type") == "tool_result":
+                return True
+    if message.get("role") == "user" and isinstance(message.get("parts"), list):
+        for part in message.get("parts", []):
+            if isinstance(part, dict) and part.get("functionResponse"):
+                return True
+    return False
+
+
+def _drop_orphan_tool_messages(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    cleaned: list[dict[str, Any]] = []
+    known_call_ids: set[str] = set()
+    removed = 0
+
+    for message in messages:
+        if not isinstance(message, dict):
+            cleaned.append(message)
+            continue
+
+        if message.get("role") == "assistant" and isinstance(message.get("tool_calls"), list):
+            for call in message.get("tool_calls", []):
+                if not isinstance(call, dict):
+                    continue
+                call_id = call.get("id")
+                if isinstance(call_id, str) and call_id:
+                    known_call_ids.add(call_id)
+            cleaned.append(message)
+            continue
+
+        if message.get("type") == "function_call":
+            call_id = message.get("call_id")
+            if isinstance(call_id, str) and call_id:
+                known_call_ids.add(call_id)
+            cleaned.append(message)
+            continue
+
+        if message.get("role") == "tool":
+            tool_call_id = message.get("tool_call_id")
+            if isinstance(tool_call_id, str) and tool_call_id and tool_call_id not in known_call_ids:
+                removed += 1
+                continue
+            cleaned.append(message)
+            continue
+
+        if message.get("type") == "function_call_output":
+            call_id = message.get("call_id")
+            if isinstance(call_id, str) and call_id and call_id not in known_call_ids:
+                removed += 1
+                continue
+            cleaned.append(message)
+            continue
+
+        cleaned.append(message)
+
+    return cleaned, removed
+
+
+def _prune_messages_for_budget(
+    messages: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], int]:
+    if len(messages) <= 2:
+        return messages, 0
+    max_input_tokens = MESSAGE_BUDGET_EST_TOKENS - MESSAGE_BUDGET_RESERVE_TOKENS
+    if max_input_tokens <= 0:
+        return messages, 0
+
+    working = list(messages)
+    removed_blocks = 0
+
+    while _estimate_message_tokens(working) > max_input_tokens and len(working) > 2:
+        removed = False
+        idx = 2
+        while idx < len(working):
+            message = working[idx]
+            if _is_assistant_tool_call_message(message):
+                end = idx + 1
+                while end < len(working) and _is_tool_result_message(working[end]):
+                    end += 1
+                del working[idx:end]
+                removed_blocks += 1
+                removed = True
+                break
+            idx += 1
+        if removed:
+            continue
+        del working[2]
+        removed_blocks += 1
+
+    working, orphan_removed = _drop_orphan_tool_messages(working)
+    removed_blocks += orphan_removed
+    return working, removed_blocks
+
+
+def _build_tool_result_summary(tool_name: str, payload_text: str) -> str:
+    compact = payload_text.strip()
+    if not compact:
+        return f"{tool_name}: empty result"
+    if len(compact) <= TOOL_RESULT_SUMMARY_CHAR_LIMIT:
+        return compact
+    return compact[:TOOL_RESULT_SUMMARY_CHAR_LIMIT] + "\n... [summary truncated]"
+
+
+async def _persist_context_artifact(
+    db: AsyncSession,
+    *,
+    job: FileFinderJob,
+    phase_label: str,
+    iteration: int,
+    tool_name: str,
+    payload_text: str,
+    summary_text: str,
+) -> tuple[str, str, int]:
+    payload_hash = hashlib.sha256(payload_text.encode("utf-8", errors="replace")).hexdigest()
+    payload_chars = len(payload_text)
+    artifact = FileFinderContextArtifact(
+        job_id=job.id,
+        workspace_id=job.workspace_id,
+        phase_label=phase_label,
+        iteration=iteration,
+        tool_name=tool_name,
+        payload_sha256=payload_hash,
+        payload_text=payload_text,
+        payload_chars=payload_chars,
+        summary_text=summary_text,
+    )
+    db.add(artifact)
+    await db.flush()
+    return str(artifact.id), payload_hash, payload_chars
+
+
+async def _compact_tool_result_for_prompt(
+    db: AsyncSession,
+    *,
+    job: FileFinderJob,
+    phase_label: str,
+    iteration: int,
+    tool_name: str,
+    result: Any,
+) -> tuple[str, bool]:
+    payload_text = _serialize_tool_result(result)
+    if len(payload_text) <= TOOL_RESULT_INLINE_CHAR_LIMIT:
+        return payload_text, False
+
+    summary_text = _build_tool_result_summary(tool_name, payload_text)
+    artifact_id, payload_hash, payload_chars = await _persist_context_artifact(
+        db,
+        job=job,
+        phase_label=phase_label,
+        iteration=iteration,
+        tool_name=tool_name,
+        payload_text=payload_text,
+        summary_text=summary_text,
+    )
+    compact_reference = (
+        "TOOL_RESULT_COMPACT\n"
+        f"tool: {tool_name}\n"
+        f"artifact_id: {artifact_id}\n"
+        f"sha256: {payload_hash}\n"
+        f"chars: {payload_chars}\n"
+        "summary:\n"
+        f"{summary_text}"
+    )
+    return compact_reference, True
+
+
 async def _run_file_finder_phase(
     *,
     db: AsyncSession,
@@ -2635,6 +3010,8 @@ async def _run_file_finder_phase(
     tool_iterations = 0
     limit_exceeded = False
     rate_limited = False
+    artifacts_created = 0
+    pruned_message_blocks = 0
     tool_limit_value = tool_limit or MAX_TOOL_ITERATIONS
     max_loop_iterations = tool_limit_value + 50
 
@@ -2657,6 +3034,18 @@ async def _run_file_finder_phase(
                 ),
             })
 
+        messages, removed_blocks = _prune_messages_for_budget(messages)
+        if removed_blocks:
+            pruned_message_blocks += removed_blocks
+            print(
+                "[FILE-FINDER][BUDGET] "
+                f"phase={phase_label} removed_blocks={removed_blocks} "
+                f"total_removed={pruned_message_blocks} "
+                f"est_tokens={_estimate_message_tokens(messages)}",
+                flush=True,
+            )
+
+        use_responses_api = client.is_responses_api_model(model_name)
         payload = client.build_tools_payload(
             model_name=model_name,
             provider=provider,
@@ -2665,7 +3054,6 @@ async def _run_file_finder_phase(
             max_tokens=16132,
             stream=False,
         )
-        use_responses_api = client.is_responses_api_model(model_name)
         if provider == "google":
             generation_config = payload.get("generationConfig")
             if isinstance(generation_config, dict):
@@ -2884,11 +3272,22 @@ async def _run_file_finder_phase(
             if tool_name != completion_tool_name:
                 tool_iterations += 1
 
+            compact_result, artifact_created = await _compact_tool_result_for_prompt(
+                db,
+                job=job,
+                phase_label=phase_label,
+                iteration=iteration,
+                tool_name=tool_name,
+                result=result,
+            )
+            if artifact_created:
+                artifacts_created += 1
+
             batch_tool_calls.append({
                 "id": tool_call.get("id", f"call_{iteration}"),
                 "name": tool_name,
                 "args": tool_args,
-                "result": result if isinstance(result, str) else json.dumps(result),
+                "result": compact_result,
             })
 
         if batch_tool_calls:
@@ -2896,6 +3295,7 @@ async def _run_file_finder_phase(
                 provider,
                 batch_tool_calls,
                 reasoning_content=reasoning_content if provider == "deepseek" else None,
+                use_responses_api=use_responses_api,
             )
             messages.extend(tool_result_messages)
             reasoning_content = ""
@@ -2903,7 +3303,11 @@ async def _run_file_finder_phase(
         if completion_found:
             break
 
-    print(f"[FILE-FINDER] Phase end: {phase_label}", flush=True)
+    print(
+        "[FILE-FINDER] Phase end: "
+        f"{phase_label}, artifacts={artifacts_created}, pruned_blocks={pruned_message_blocks}",
+        flush=True,
+    )
     return completion_result, rate_limited
 
 
@@ -2941,6 +3345,14 @@ async def _run_file_finder_job(
             model_name, provider, endpoint, headers = await client.get_provider_config(
                 ACTION_KEY, workspace_uuid
             )
+            if client.is_responses_api_model(model_name):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Для File-Finder модели codex временно не поддерживаются. "
+                        "Выберите другую AI модель в настройках workspace."
+                    ),
+                )
 
             print(
                 f"[FILE-FINDER] Starting job {job_id}, model={model_name}, assignee={job.assignee_git_username}",
@@ -2948,6 +3360,19 @@ async def _run_file_finder_job(
             )
 
             criteria_override = cached_criteria if cached_criteria else None
+            phase1_profile = _compute_phase1_profile(
+                job.task_description,
+                criteria_override,
+            )
+            phase1_files_limit = phase1_profile["files_limit"]
+            phase1_retries_limit = phase1_profile["retries_limit"]
+            print(
+                "[FILE-FINDER] Phase1 profile: "
+                f"score={phase1_profile['score']} files_limit={phase1_files_limit} "
+                f"retries_limit={phase1_retries_limit} markers={phase1_profile['marker_hits']} "
+                f"criteria={phase1_profile['criteria_count']}",
+                flush=True,
+            )
             phase1_user_prompt = _build_phase1_user_prompt(
                 job.task_description,
                 criteria_override,
@@ -2955,6 +3380,7 @@ async def _run_file_finder_job(
             phase1_system_prompt = _build_phase1_system_prompt(
                 job.assignee_git_username,
                 bool(criteria_override),
+                phase1_files_limit=phase1_files_limit,
             )
 
             phase1_result, rate_limited = await _run_file_finder_phase(
@@ -2979,10 +3405,12 @@ async def _run_file_finder_job(
                 return
 
             selected_files = _normalize_phase1_files(
-                phase1_result.get("files", []) if phase1_result else []
+                phase1_result.get("files", []) if phase1_result else [],
+                limit=phase1_files_limit,
             )
             selected_commits = _normalize_phase1_commits(
-                phase1_result.get("commits", []) if phase1_result else []
+                phase1_result.get("commits", []) if phase1_result else [],
+                limit=phase1_files_limit,
             )
             phase1_reasoning = phase1_result.get("reasoning", "") if phase1_result else ""
             criteria_list = _normalize_criteria(
@@ -3062,7 +3490,7 @@ async def _run_file_finder_job(
                     if not completion_result or completion_result.get("type") != "phase1_retry":
                         break
 
-                    if retry_attempts >= MAX_PHASE1_RETRIES:
+                    if retry_attempts >= phase1_retries_limit:
                         completion_result = {
                             "type": "completion",
                             "files_found": [],
@@ -3076,7 +3504,7 @@ async def _run_file_finder_job(
 
                     retry_attempts += 1
                     print(
-                        f"[FILE-FINDER] Starting phase1 retry (attempt {retry_attempts}/{MAX_PHASE1_RETRIES})",
+                        f"[FILE-FINDER] Starting phase1 retry (attempt {retry_attempts}/{phase1_retries_limit})",
                         flush=True,
                     )
                     retry_reasoning = completion_result.get("reasoning", "")
@@ -3091,6 +3519,7 @@ async def _run_file_finder_job(
                         files_checked,
                         commits_checked,
                         criteria_list,
+                        phase1_files_limit=phase1_files_limit,
                     )
 
                     phase1_result, rate_limited = await _run_file_finder_phase(
@@ -3124,8 +3553,14 @@ async def _run_file_finder_job(
                         }
                         break
 
-                    retry_files = _normalize_phase1_files(phase1_result.get("files", []))
-                    retry_commits = _normalize_phase1_commits(phase1_result.get("commits", []))
+                    retry_files = _normalize_phase1_files(
+                        phase1_result.get("files", []),
+                        limit=phase1_files_limit,
+                    )
+                    retry_commits = _normalize_phase1_commits(
+                        phase1_result.get("commits", []),
+                        limit=phase1_files_limit,
+                    )
                     retry_criteria = _normalize_criteria(phase1_result.get("criteria", []))
                     if retry_criteria:
                         criteria_list = _normalize_criteria(criteria_list + retry_criteria)
@@ -3150,8 +3585,14 @@ async def _run_file_finder_job(
                         }
                         break
 
-                    merged_files = _normalize_phase1_files(merged_files + retry_files)
-                    merged_commits = _normalize_phase1_commits(merged_commits + retry_commits)
+                    merged_files = _normalize_phase1_files(
+                        merged_files + retry_files,
+                        limit=phase1_files_limit,
+                    )
+                    merged_commits = _normalize_phase1_commits(
+                        merged_commits + retry_commits,
+                        limit=phase1_files_limit,
+                    )
 
             user_prompt = final_user_prompt
 
@@ -3165,7 +3606,8 @@ async def _run_file_finder_job(
                     confidence = completion_result.get("confidence", 0)
                     files_found = completion_result.get("files_found", [])
                     commits_checked = _normalize_phase1_commits(
-                        completion_result.get("commits_checked", [])
+                        completion_result.get("commits_checked", []),
+                        limit=phase1_files_limit,
                     )
                     reasoning = completion_result.get("reasoning", "")
                     agent_state = job.agent_state if isinstance(job.agent_state, dict) else {}
@@ -3610,9 +4052,22 @@ async def start_file_finder(
             detail="Assignee has no git username configured",
         )
 
+    # Temporary guard: file_finder does not support Responses API/codex flow yet.
+    workspace_uuid = uuid.UUID(workspace_id)
+    model_client = AIClient(db)
+    model_name, _, _, _ = await model_client.get_provider_config(ACTION_KEY, workspace_uuid)
+    if model_client.is_responses_api_model(model_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Для File-Finder модели codex временно не поддерживаются. "
+                "Выберите другую AI модель в настройках workspace."
+            ),
+        )
+
     job = FileFinderJob(
         task_id=task_uuid,
-        workspace_id=uuid.UUID(workspace_id),
+        workspace_id=workspace_uuid,
         assignee_git_username=git_username,
         task_description=payload.task_description,
         status="pending",

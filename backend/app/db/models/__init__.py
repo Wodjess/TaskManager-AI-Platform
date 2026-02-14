@@ -6,6 +6,7 @@ from app.db.models.daily_summary import DailySummary
 from app.db.models.documentation_embedding import DocumentationEmbedding
 from app.db.models.documentation_queue import DocumentationQueue
 from app.db.models.documentation_update import DocumentationUpdate
+from app.db.models.file_finder_context_artifact import FileFinderContextArtifact
 from app.db.models.file_finder_job import FileFinderJob
 from app.db.models.file_upload_job import FileUploadJob
 from app.db.models.invitation import Invitation
@@ -31,6 +32,7 @@ __all__ = [
     "DocumentationEmbedding",
     "DocumentationQueue",
     "DocumentationUpdate",
+    "FileFinderContextArtifact",
     "FileFinderJob",
     "FileUploadJob",
     "Invitation",

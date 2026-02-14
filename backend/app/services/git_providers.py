@@ -1584,12 +1584,25 @@ class GitProviderService:
         url: str,
         headers: dict[str, str],
         params: dict[str, Any] | None = None,
+        *,
+        not_found_detail: str | None = None,
+        rate_limit_detail: str | None = None,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         next_page: str | None = "1"
         while next_page:
             page_params = {**(params or {}), "page": next_page, "per_page": 100}
             response = await client.get(url, headers=headers, params=page_params)
+            if response.status_code == 404 and not_found_detail:
+                raise HTTPException(
+                    status_code=404,
+                    detail=not_found_detail,
+                )
+            if response.status_code in (403, 429) and rate_limit_detail:
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=rate_limit_detail,
+                )
             if response.status_code >= 400:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -2180,26 +2193,17 @@ class GitProviderService:
                 api_base = provider.base_url or "https://gitlab.com/api/v4"
                 headers = {"PRIVATE-TOKEN": provider.token}
                 url = f"{api_base}/projects/{project['id']}/repository/tree"
-                params = {"ref": branch, "recursive": True, "per_page": 100}
+                params = {"ref": branch, "recursive": True}
                 if path:
                     params["path"] = path
-                response = await client.get(url, headers=headers, params=params)
-                if response.status_code == 404:
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"Репозиторий '{repo}' или ветка '{branch}' не найдены в GitLab"
-                    )
-                if response.status_code in (403, 429):
-                    raise HTTPException(
-                        status_code=response.status_code,
-                        detail="GitLab API rate limit exceeded"
-                    )
-                if response.status_code >= 400:
-                    raise HTTPException(
-                        status_code=response.status_code,
-                        detail=f"GitLab API error: {response.text[:200]}"
-                    )
-                items = response.json()
+                items = await self._gitlab_paginate(
+                    client,
+                    url,
+                    headers,
+                    params=params,
+                    not_found_detail=f"Репозиторий '{repo}' или ветка '{branch}' не найдены в GitLab",
+                    rate_limit_detail="GitLab API rate limit exceeded",
+                )
 
                 return provider.provider, [
                     {

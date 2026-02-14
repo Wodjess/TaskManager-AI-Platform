@@ -104,7 +104,7 @@ async def lifespan(app: FastAPI):
     stop_scheduler()
 
 
-app = FastAPI(title="Task Manager API", lifespan=lifespan)
+app = FastAPI(title="Task Manager API", lifespan=lifespan, docs_url=None)
 
 if settings.jwt_secret_key == "change-me":
     logger.warning("JWT_SECRET_KEY is set to the insecure default 'change-me'.")
