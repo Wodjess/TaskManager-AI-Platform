@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -43,14 +44,16 @@ SECONDARY_EXTENSIONS = [
 ]
 ALL_EXTENSIONS = set(PRIMARY_EXTENSIONS + SECONDARY_EXTENSIONS)
 
-STAGE_B_BATCH_SIZE = 6
-STAGE_B_MAX_FILES_PER_COMMIT = 6
-STAGE_B_MAX_PATCH_LINES_PRIMARY = 220
-STAGE_B_MAX_PATCH_LINES_SECONDARY = 70
-STAGE_B_MAX_PATCH_CHARS = 2200
-STAGE_B_MAX_MESSAGE_CHARS = 260
-STAGE_B_MAX_PROMPT_CHARS = 78000
-STAGE_C_MAX_COMMITS_IN_PROMPT = 120
+STAGE_B_BATCH_SIZE = 8
+STAGE_B_MAX_FILES_PER_COMMIT = 8
+STAGE_B_MAX_PATCH_LINES_PRIMARY = 320
+STAGE_B_MAX_PATCH_LINES_SECONDARY = 120
+STAGE_B_MAX_PATCH_CHARS = 4200
+STAGE_B_MAX_MESSAGE_CHARS = 420
+STAGE_B_MAX_PROMPT_CHARS = 100000
+STAGE_C_MAX_COMMITS_IN_PROMPT = 180
+MODEL_RETRY_ATTEMPTS = 4
+MODEL_RETRY_BASE_DELAY_SECONDS = 1.5
 
 
 def _utc_now() -> datetime:
@@ -815,7 +818,7 @@ async def _stage_b_classify_commits(
 
         parsed_payload: dict[str, Any] | None = None
         raw_answer = ""
-        for _ in range(2):
+        for attempt in range(1, MODEL_RETRY_ATTEMPTS + 1):
             try:
                 raw_answer = await client.chat(
                     action_key=ACTION_KEY,
@@ -827,11 +830,21 @@ async def _stage_b_classify_commits(
                     max_tokens=2500,
                 )
             except Exception as exc:
-                logger.warning("Stage B model call failed (job=%s): %s", job.id, exc)
+                logger.warning(
+                    "Stage B model call failed (job=%s, attempt=%s/%s): %s",
+                    job.id,
+                    attempt,
+                    MODEL_RETRY_ATTEMPTS,
+                    exc,
+                )
+                if attempt < MODEL_RETRY_ATTEMPTS:
+                    await asyncio.sleep(MODEL_RETRY_BASE_DELAY_SECONDS * attempt)
                 continue
             parsed_payload = _extract_json_payload(raw_answer)
             if parsed_payload is not None:
                 break
+            if attempt < MODEL_RETRY_ATTEMPTS:
+                await asyncio.sleep(MODEL_RETRY_BASE_DELAY_SECONDS * attempt)
 
         if raw_answer:
             await _persist_context_artifact(
@@ -925,7 +938,7 @@ async def _stage_c_finalize(
         client = AIClient(db)
         raw_answer = ""
         parsed_payload: dict[str, Any] | None = None
-        for _ in range(2):
+        for attempt in range(1, MODEL_RETRY_ATTEMPTS + 1):
             try:
                 raw_answer = await client.chat(
                     action_key=ACTION_KEY,
@@ -934,14 +947,24 @@ async def _stage_c_finalize(
                         {"role": "system", "content": _build_stage_c_system_prompt()},
                         {"role": "user", "content": user_prompt},
                     ],
-                    max_tokens=1800,
+                    max_tokens=18000,
                 )
             except Exception as exc:
-                logger.warning("Stage C model call failed (job=%s): %s", job.id, exc)
+                logger.warning(
+                    "Stage C model call failed (job=%s, attempt=%s/%s): %s",
+                    job.id,
+                    attempt,
+                    MODEL_RETRY_ATTEMPTS,
+                    exc,
+                )
+                if attempt < MODEL_RETRY_ATTEMPTS:
+                    await asyncio.sleep(MODEL_RETRY_BASE_DELAY_SECONDS * attempt)
                 continue
             parsed_payload = _extract_json_payload(raw_answer)
             if parsed_payload is not None:
                 break
+            if attempt < MODEL_RETRY_ATTEMPTS:
+                await asyncio.sleep(MODEL_RETRY_BASE_DELAY_SECONDS * attempt)
 
         if raw_answer:
             await _persist_context_artifact(
