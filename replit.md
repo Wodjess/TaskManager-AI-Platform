@@ -41,6 +41,7 @@ The Telegram bot (`backend/app/telegram/`) provides:
 ### Database Migration
 Run SQL script `backend/migrations/001_create_telegram_users.sql` on your PostgreSQL database.
 Run SQL script `backend/migrations/002_create_whatsapp_users.sql` on your PostgreSQL database for WhatsApp bot support.
+Run SQL script `backend/migrations/003_create_task_completion_estimation_tables.sql` before enabling task completion time estimation v2.
 
 ## Recent Changes
 - 2026-02-03: Fixed critical commit attribution bug (improved solution)

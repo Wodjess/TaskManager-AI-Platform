@@ -4195,22 +4195,33 @@ async def _run_file_finder_job(
                         }
                         print(f"[FILE-FINDER] Task {job.task_id} marked as completed", flush=True)
                         
-                        # Trigger time estimation from commits if enabled
+                        # Trigger async task completion estimation in background.
                         if task.estimate_on_completion and task.started_at:
                             try:
-                                from app.api.v1.routers.edge_estimate_task_completion import (
-                                    estimate_task_from_commits,
+                                from app.services.task_completion_estimation import (
+                                    enqueue_task_completion_estimation,
+                                    run_task_completion_estimation_job,
                                 )
-                                estimated_hours, reasoning = await estimate_task_from_commits(
-                                    db, task, now
+
+                                estimation_job, created = await enqueue_task_completion_estimation(
+                                    db,
+                                    task=task,
+                                    workspace_id=workspace_id,
+                                    requested_by_user_id=user_id,
+                                    force=False,
+                                    trigger_source="file_finder",
                                 )
-                                if estimated_hours is not None:
-                                    task.estimated_hours = estimated_hours
-                                    print(f"[FILE-FINDER] Task {job.task_id} estimated at {estimated_hours} hours", flush=True)
+                                if estimation_job and created:
+                                    asyncio.create_task(
+                                        run_task_completion_estimation_job(
+                                            str(estimation_job.id),
+                                            workspace_id,
+                                        )
+                                    )
                             except Exception as e:
                                 import logging
                                 logging.getLogger(__name__).warning(
-                                    f"Failed to estimate task hours for task {job.task_id}: {e}"
+                                    f"Failed to enqueue task completion estimation for task {job.task_id}: {e}"
                                 )
                     
                     await db.commit()

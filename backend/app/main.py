@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.models import FileFinderJob, Task
 from app.db.session import SessionLocal
 from app.scheduler import start_scheduler, stop_scheduler
+from app.services.task_completion_estimation import cleanup_stale_task_completion_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,13 @@ async def cleanup_stale_file_finder_jobs():
 
         if result.rowcount > 0:
             logger.info(f"Cleaned up {result.rowcount} stale file finder job(s)")
+
+
+async def cleanup_stale_task_completion_estimation_jobs():
+    """Mark interrupted task completion estimation jobs as failed on startup."""
+    cleaned = await cleanup_stale_task_completion_jobs()
+    if cleaned > 0:
+        logger.info(f"Cleaned up {cleaned} stale task completion estimation job(s)")
 
 
 async def reset_ai_verification_cooldowns():
@@ -94,6 +102,7 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting application...")
     await cleanup_stale_file_finder_jobs()
+    await cleanup_stale_task_completion_estimation_jobs()
     await reset_ai_verification_cooldowns()
     start_scheduler()
     await start_telegram_bot()

@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCHEMA_PATH="${ROOT_DIR}/SQL design/source/schema.sql"
 SEED_PATH="${ROOT_DIR}/SQL design/source/02-seed-super-admin.sql"
+TASK_COMPLETION_ESTIMATION_MIGRATION_PATH="${ROOT_DIR}/backend/migrations/003_create_task_completion_estimation_tables.sql"
 
 CONTAINER_NAME="bm-postgres"
 IMAGE="pgvector/pgvector:pg16"
@@ -55,20 +56,36 @@ trap 'rm -rf "${TEMP_DIR}"' EXIT
 
 cp "${SCHEMA_PATH}" "${TEMP_DIR}/01-schema.sql"
 cp "${SEED_PATH}" "${TEMP_DIR}/02-seed-super-admin.sql"
+HAS_TASK_COMPLETION_MIGRATION="false"
+if [[ -f "${TASK_COMPLETION_ESTIMATION_MIGRATION_PATH}" ]]; then
+  cp "${TASK_COMPLETION_ESTIMATION_MIGRATION_PATH}" "${TEMP_DIR}/03-task-completion-estimation.sql"
+  HAS_TASK_COMPLETION_MIGRATION="true"
+fi
 
 echo "Starting ${CONTAINER_NAME}..."
-docker run -d \
-  --name "${CONTAINER_NAME}" \
-  --restart unless-stopped \
-  --network "${NETWORK_NAME}" \
-  -p 5432:5432 \
-  -e POSTGRES_DB="${POSTGRES_DB}" \
-  -e POSTGRES_USER="${POSTGRES_USER}" \
-  -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
-  -v "${VOLUME_NAME}:/var/lib/postgresql/data" \
-  -v "${TEMP_DIR}/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro" \
-  -v "${TEMP_DIR}/02-seed-super-admin.sql:/docker-entrypoint-initdb.d/02-seed-super-admin.sql:ro" \
-  "${IMAGE}" >/dev/null
+DOCKER_ARGS=(
+  -d
+  --name "${CONTAINER_NAME}"
+  --restart unless-stopped
+  --network "${NETWORK_NAME}"
+  -p 5432:5432
+  -e POSTGRES_DB="${POSTGRES_DB}"
+  -e POSTGRES_USER="${POSTGRES_USER}"
+  -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}"
+  -v "${VOLUME_NAME}:/var/lib/postgresql/data"
+  -v "${TEMP_DIR}/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro"
+  -v "${TEMP_DIR}/02-seed-super-admin.sql:/docker-entrypoint-initdb.d/02-seed-super-admin.sql:ro"
+)
+
+if [[ "${HAS_TASK_COMPLETION_MIGRATION}" == "true" ]]; then
+  DOCKER_ARGS+=(
+    -v "${TEMP_DIR}/03-task-completion-estimation.sql:/docker-entrypoint-initdb.d/03-task-completion-estimation.sql:ro"
+  )
+fi
+
+DOCKER_ARGS+=("${IMAGE}")
+
+docker run "${DOCKER_ARGS[@]}" >/dev/null
 
 echo "PostgreSQL container is up. Connection string:"
 echo "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${CONTAINER_NAME}:5432/${POSTGRES_DB}"

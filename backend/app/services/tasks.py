@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -244,53 +245,25 @@ async def update_task(
         if status_value == "completed":
             if patch.get("completed_at") is None:
                 patch["completed_at"] = now
-            
-            # Trigger time estimation from commits if enabled
+
+            # Commit-based time estimation is now handled asynchronously in background
+            # by a dedicated job orchestrator (see edge_task_completion_estimation).
             logger.info(f"[TASK COMPLETION] Task {task.id} completed")
             logger.info(f"[TASK COMPLETION] estimate_on_completion: {task.estimate_on_completion}")
             logger.info(f"[TASK COMPLETION] started_at: {task.started_at}")
             logger.info(f"[TASK COMPLETION] completed_at: {patch.get('completed_at')}")
-            
             if task.estimate_on_completion and task.started_at:
-                # Late import to avoid circular dependency
-                from app.api.v1.routers.edge_estimate_task_completion import (
-                    estimate_task_from_commits,
+                logger.info(
+                    f"[TASK ESTIMATION] Deferred to background job for task {task.id}"
                 )
-                
-                try:
-                    logger.info(
-                        f"[TASK ESTIMATION] Starting commit-based time estimation for task {task.id}"
-                    )
-                    logger.info(f"[TASK ESTIMATION] Task title: {task.title}")
-                    logger.info(f"[TASK ESTIMATION] Assigned to: {task.assigned_to}")
-                    
-                    estimated_hours, reasoning = await estimate_task_from_commits(
-                        db, task, patch["completed_at"]
-                    )
-                    
-                    logger.info(f"[TASK ESTIMATION] Result: estimated_hours={estimated_hours}")
-                    logger.info(f"[TASK ESTIMATION] Result: reasoning={reasoning}")
-                    
-                    if estimated_hours is not None:
-                        patch["estimated_hours"] = estimated_hours
-                        logger.info(
-                            f"[TASK ESTIMATION SUCCESS] Task {task.id} estimated at {estimated_hours} hours"
-                        )
-                    else:
-                        logger.warning(
-                            f"[TASK ESTIMATION FAILED] Task {task.id} estimation returned None: {reasoning}"
-                        )
-                except Exception as e:
-                    # Log error but don't fail task completion
-                    logger.error(
-                        f"[TASK ESTIMATION ERROR] Failed to estimate task hours for task {task.id}: {e}"
-                    )
-                    logger.exception(e)
+            elif not task.estimate_on_completion:
+                logger.info(
+                    f"[TASK ESTIMATION SKIP] estimate_on_completion is False for task {task.id}"
+                )
             else:
-                if not task.estimate_on_completion:
-                    logger.info(f"[TASK ESTIMATION SKIP] estimate_on_completion is False for task {task.id}")
-                if not task.started_at:
-                    logger.info(f"[TASK ESTIMATION SKIP] started_at is None for task {task.id}")
+                logger.info(
+                    f"[TASK ESTIMATION SKIP] started_at is None for task {task.id}"
+                )
         else:
             if "completed_at" not in patch:
                 patch["completed_at"] = None
@@ -301,6 +274,38 @@ async def update_task(
     task.updated_at = now
     await db.commit()
     await db.refresh(task)
+
+    # Trigger async commit-based estimation for every completion path that uses this service
+    # (HTTP, Telegram, Twilio, edge tools), not just the /tasks/update route.
+    if patch.get("status") == "completed" and task.status == "completed":
+        if task.estimate_on_completion and task.started_at:
+            try:
+                from app.services.task_completion_estimation import (
+                    enqueue_task_completion_estimation,
+                    run_task_completion_estimation_job,
+                )
+
+                estimation_job, created = await enqueue_task_completion_estimation(
+                    db,
+                    task=task,
+                    workspace_id=workspace_id,
+                    requested_by_user_id=user_id,
+                    force=False,
+                    trigger_source="task_update",
+                )
+                if estimation_job and created:
+                    asyncio.create_task(
+                        run_task_completion_estimation_job(
+                            str(estimation_job.id),
+                            workspace_id,
+                        )
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Failed to enqueue task completion estimation for task %s: %s",
+                    task.id,
+                    exc,
+                )
     return task
 
 
