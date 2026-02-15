@@ -2845,13 +2845,20 @@ async def _validate_and_enrich_evidence(
     return enriched, valid_map
 
 
+def _sanitize_text_for_postgres(text: str) -> str:
+    if not text:
+        return ""
+    sanitized = text.replace("\x00", "")
+    return sanitized.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def _serialize_tool_result(result: Any) -> str:
     if isinstance(result, str):
-        return result
+        return _sanitize_text_for_postgres(result)
     try:
-        return json.dumps(result, ensure_ascii=False, sort_keys=True)
+        return _sanitize_text_for_postgres(json.dumps(result, ensure_ascii=False, sort_keys=True))
     except TypeError:
-        return str(result)
+        return _sanitize_text_for_postgres(str(result))
 
 
 def _estimate_message_tokens(messages: list[dict[str, Any]]) -> int:
@@ -3248,8 +3255,12 @@ async def _persist_context_artifact(
     payload_text: str,
     summary_text: str,
 ) -> tuple[str, str, int]:
-    payload_hash = hashlib.sha256(payload_text.encode("utf-8", errors="replace")).hexdigest()
-    payload_chars = len(payload_text)
+    clean_payload_text = _sanitize_text_for_postgres(payload_text)
+    clean_summary_text = _sanitize_text_for_postgres(summary_text)
+    payload_hash = hashlib.sha256(
+        clean_payload_text.encode("utf-8", errors="replace")
+    ).hexdigest()
+    payload_chars = len(clean_payload_text)
     artifact = FileFinderContextArtifact(
         job_id=job.id,
         workspace_id=job.workspace_id,
@@ -3257,9 +3268,9 @@ async def _persist_context_artifact(
         iteration=iteration,
         tool_name=tool_name,
         payload_sha256=payload_hash,
-        payload_text=payload_text,
+        payload_text=clean_payload_text,
         payload_chars=payload_chars,
-        summary_text=summary_text,
+        summary_text=clean_summary_text,
     )
     db.add(artifact)
     await db.flush()
@@ -4250,6 +4261,7 @@ async def _run_file_finder_job(
         except Exception as exc:
             import traceback
             traceback.print_exc()
+            await db.rollback()
             now = datetime.now(timezone.utc)
             job.status = "failed"
             exc_text = str(exc).strip()

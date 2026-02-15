@@ -64,6 +64,19 @@ class GitProviderService:
     def _normalize_email(value: str | None) -> str:
         return (value or "").strip().lower()
 
+    @staticmethod
+    def _decode_base64_text_content(content: str | None) -> str | None:
+        if not content:
+            return None
+        try:
+            raw_bytes = base64.b64decode(content)
+        except Exception:
+            return None
+        if b"\x00" in raw_bytes:
+            # Binary blob (for example png/jpg) should not be treated as text.
+            return None
+        return raw_bytes.decode("utf-8", errors="replace")
+
     async def get_provider_config(self, workspace_id: str) -> GitProviderConfig:
         return await self._resolve_provider(workspace_id)
 
@@ -1199,7 +1212,7 @@ class GitProviderService:
         encoding = data.get("encoding", "base64")
         if encoding != "base64":
             return None
-        return base64.b64decode(content).decode("utf-8", errors="replace")
+        return self._decode_base64_text_content(content)
 
     async def _list_gitlab_projects(
         self,
@@ -1539,7 +1552,7 @@ class GitProviderService:
         content = data.get("content")
         if not content:
             return None
-        return base64.b64decode(content).decode("utf-8", errors="replace")
+        return self._decode_base64_text_content(content)
 
     async def _github_paginate(
         self,

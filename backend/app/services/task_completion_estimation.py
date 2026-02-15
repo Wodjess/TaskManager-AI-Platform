@@ -104,6 +104,13 @@ def _estimate_token_count(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+def _sanitize_text_for_postgres(text: str) -> str:
+    if not text:
+        return ""
+    sanitized = text.replace("\x00", "")
+    return sanitized.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def _is_missing_table_error(exc: Exception, table_name: str) -> bool:
     text = str(exc).lower()
     table = table_name.lower()
@@ -295,18 +302,22 @@ async def _persist_context_artifact(
     payload_text: str,
     summary_text: str,
 ) -> None:
-    if not payload_text:
+    clean_payload_text = _sanitize_text_for_postgres(payload_text)
+    if not clean_payload_text:
         return
-    payload_hash = hashlib.sha256(payload_text.encode("utf-8", errors="replace")).hexdigest()
+    clean_summary_text = _sanitize_text_for_postgres(summary_text)
+    payload_hash = hashlib.sha256(
+        clean_payload_text.encode("utf-8", errors="replace")
+    ).hexdigest()
     artifact = TaskCompletionContextArtifact(
         job_id=job.id,
         workspace_id=job.workspace_id,
         stage_label=stage_label,
         iteration=iteration,
         payload_sha256=payload_hash,
-        payload_text=payload_text,
-        payload_chars=len(payload_text),
-        summary_text=summary_text,
+        payload_text=clean_payload_text,
+        payload_chars=len(clean_payload_text),
+        summary_text=clean_summary_text,
     )
     db.add(artifact)
 
@@ -1117,6 +1128,7 @@ async def run_task_completion_estimation_job(
             await db.commit()
         except Exception as exc:
             logger.exception("Task completion estimation job failed: %s", exc)
+            await db.rollback()
             job.status = "failed"
             job.stage = "failed"
             job.error_message = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
