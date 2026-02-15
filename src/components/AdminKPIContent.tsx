@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/integrations/api/client';
 import { useToast } from '@/hooks/use-toast';
-import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { TrendingUp, CheckCircle2, Clock, AlertCircle, Sparkles, Edit2, Save, X, Settings, Coins, User, Loader2, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
@@ -88,6 +88,7 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
   const [loading, setLoading] = useState(true);
   const [isInitialLoad, setIsInitialLoad] = useState(true);
   const [updatingEstimateFlag, setUpdatingEstimateFlag] = useState<string | null>(null);
+  const [rerunningEstimationTaskId, setRerunningEstimationTaskId] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState<string>('');
   const [hoursMultiplier, setHoursMultiplier] = useState<number>(1);
@@ -512,6 +513,57 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
       });
     } finally {
       setUpdatingEstimateFlag(null);
+    }
+  };
+
+  const rerunTaskCompletionEstimation = async (task: Task) => {
+    if (!currentWorkspaceId || rerunningEstimationTaskId === task.id) return;
+
+    setRerunningEstimationTaskId(task.id);
+    try {
+      const activeJob = await api.post<{
+        hasActiveJob: boolean;
+        jobId?: string;
+        status?: string;
+      }>('/edge/check-active-task-completion-estimation', {
+        taskId: task.id,
+      });
+
+      if (activeJob.hasActiveJob) {
+        toast({
+          title: "Оценка уже выполняется",
+          description: "Дождитесь завершения текущей фоновой оценки, затем попробуйте снова.",
+        });
+        return;
+      }
+
+      const startResult = await api.post<{
+        jobId?: string;
+        status?: string;
+      }>('/edge/start-task-completion-estimation', {
+        taskId: task.id,
+        workspaceId: currentWorkspaceId,
+        force: true,
+      });
+
+      toast({
+        title: "Переоценка запущена",
+        description: startResult.jobId
+          ? `Запущена задача оценки (${startResult.jobId.slice(0, 8)}...).`
+          : "Запущена новая фоновая задача оценки.",
+      });
+
+      fetchTaskStats(true);
+    } catch (error: any) {
+      console.error('Error rerunning task completion estimation:', error);
+      const detail = error?.details?.detail || error?.message || "Не удалось запустить переоценку";
+      toast({
+        variant: "destructive",
+        title: "Ошибка",
+        description: String(detail),
+      });
+    } finally {
+      setRerunningEstimationTaskId(null);
     }
   };
 
@@ -1121,15 +1173,33 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                           </TableCell>
                           <TableCell className="text-center">
                             <div className="flex items-center justify-center">
-                              <Checkbox
-                                checked={task.estimate_on_completion || false}
-                                disabled={updatingEstimateFlag === task.id || task.status === 'completed'}
-                                onCheckedChange={(checked) => 
-                                  toggleEstimateOnCompletion(task.id, checked === true)
-                                }
-                              />
-                              {updatingEstimateFlag === task.id && (
-                                <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                              {task.status === 'completed' ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={rerunningEstimationTaskId === task.id}
+                                  onClick={() => rerunTaskCompletionEstimation(task)}
+                                  title="Запустить оценку времени повторно"
+                                >
+                                  {rerunningEstimationTaskId === task.id ? (
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                  ) : (
+                                    <RotateCcw className="h-4 w-4" />
+                                  )}
+                                </Button>
+                              ) : (
+                                <>
+                                  <Checkbox
+                                    checked={task.estimate_on_completion || false}
+                                    disabled={updatingEstimateFlag === task.id}
+                                    onCheckedChange={(checked) =>
+                                      toggleEstimateOnCompletion(task.id, checked === true)
+                                    }
+                                  />
+                                  {updatingEstimateFlag === task.id && (
+                                    <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                                  )}
+                                </>
                               )}
                             </div>
                           </TableCell>
