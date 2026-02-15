@@ -1171,8 +1171,8 @@ export const AdminKPIContent = ({ currentWorkspaceId }: AdminKPIContentProps) =>
                               </div>
                             )}
                           </TableCell>
-                          <TableCell className="text-center">
-                            <div className="flex items-center justify-center">
+                          <TableCell className="text-center [&:has([role=checkbox])]:pr-4">
+                            <div className="flex w-full items-center justify-center">
                               {task.status === 'completed' ? (
                                 <Button
                                   size="sm"
