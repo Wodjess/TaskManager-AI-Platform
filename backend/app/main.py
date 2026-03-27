@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.db.models import FileFinderJob, Task
 from app.db.session import SessionLocal
 from app.scheduler import start_scheduler, stop_scheduler
+from app.services.git_webhook_setup import setup_webhooks_for_all_workspaces
 from app.services.task_completion_estimation import cleanup_stale_task_completion_jobs
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ async def lifespan(app: FastAPI):
     await reset_ai_verification_cooldowns()
     start_scheduler()
     await start_telegram_bot()
+    asyncio.create_task(setup_webhooks_for_all_workspaces())
     yield
     # Shutdown
     logger.info("Shutting down application...")

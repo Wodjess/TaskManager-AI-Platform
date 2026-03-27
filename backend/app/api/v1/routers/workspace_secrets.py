@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import uuid
@@ -97,6 +98,13 @@ async def upsert_workspace_secrets(
             )
 
     await db.commit()
+
+    # Auto-register push webhooks when a Git token is saved/updated
+    git_token_keys = {"GITLAB_TOKEN", "GITLAB_KEY", "GITHUB_TOKEN", "GITHUB_KEY"}
+    if any(item.secret_key in git_token_keys for item in payload.secrets):
+        from app.services.git_webhook_setup import setup_webhooks_for_workspace
+        asyncio.create_task(setup_webhooks_for_workspace(str(payload.workspace_id)))
+
     return {"status": "ok"}
 
 

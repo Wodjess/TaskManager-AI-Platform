@@ -1591,6 +1591,210 @@ class GitProviderService:
                     return part[start + 1 : end]
         return None
 
+    async def setup_webhooks(
+        self,
+        workspace_id: str,
+        webhook_url: str,
+    ) -> list[dict[str, Any]]:
+        """Auto-register push webhooks on all repos for a workspace.
+
+        Uses the existing GITLAB_TOKEN / GITHUB_TOKEN and creates a
+        webhook secret in workspace_secrets if one doesn't exist yet.
+
+        Returns a list of results per repo (created / already_exists / error).
+        """
+        import secrets as _secrets
+
+        provider = await self._resolve_provider(workspace_id)
+        timeout = httpx.Timeout(30.0)
+        results: list[dict[str, Any]] = []
+
+        if provider.provider == "gitlab":
+            secret_key = "GITLAB_WEBHOOK_SECRET"
+            secret = await self._get_secret(workspace_id, secret_key)
+            if not secret:
+                secret = _secrets.token_hex(32)
+                await self._set_secret(workspace_id, secret_key, secret)
+
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                projects = await self._list_gitlab_projects_edge(
+                    client, provider.token, provider.base_url or ""
+                )
+                for project in projects:
+                    project_id = project.get("id")
+                    project_name = project.get("name") or str(project_id)
+                    if not project_id:
+                        continue
+                    result = await self._setup_gitlab_webhook(
+                        client,
+                        provider.token,
+                        provider.base_url or "",
+                        project_id,
+                        project_name,
+                        webhook_url,
+                        secret,
+                    )
+                    results.append(result)
+
+        elif provider.provider == "github":
+            secret_key = "GITHUB_WEBHOOK_SECRET"
+            secret = await self._get_secret(workspace_id, secret_key)
+            if not secret:
+                secret = _secrets.token_hex(32)
+                await self._set_secret(workspace_id, secret_key, secret)
+
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                repos = await self._list_github_repos_edge(client, provider.token)
+                for repo in repos:
+                    full_name = repo.get("full_name") or ""
+                    if not full_name:
+                        continue
+                    result = await self._setup_github_webhook(
+                        client,
+                        provider.token,
+                        full_name,
+                        webhook_url,
+                        secret,
+                    )
+                    results.append(result)
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsupported git provider",
+            )
+
+        return results
+
+    async def _setup_gitlab_webhook(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        base_url: str,
+        project_id: int,
+        project_name: str,
+        webhook_url: str,
+        secret: str,
+    ) -> dict[str, Any]:
+        headers = {"PRIVATE-TOKEN": token, "Content-Type": "application/json"}
+        # Check if webhook already exists
+        resp = await client.get(
+            f"{base_url}/projects/{project_id}/hooks",
+            headers=headers,
+        )
+        if resp.status_code < 400:
+            for hook in resp.json():
+                if hook.get("url") == webhook_url:
+                    return {
+                        "repo": project_name,
+                        "status": "already_exists",
+                        "hook_id": hook.get("id"),
+                    }
+        # Create webhook
+        resp = await client.post(
+            f"{base_url}/projects/{project_id}/hooks",
+            headers=headers,
+            json={
+                "url": webhook_url,
+                "token": secret,
+                "push_events": True,
+                "merge_requests_events": False,
+                "tag_push_events": False,
+            },
+        )
+        if resp.status_code >= 400:
+            return {
+                "repo": project_name,
+                "status": "error",
+                "error": resp.text[:200],
+            }
+        data = resp.json()
+        return {
+            "repo": project_name,
+            "status": "created",
+            "hook_id": data.get("id"),
+        }
+
+    async def _setup_github_webhook(
+        self,
+        client: httpx.AsyncClient,
+        token: str,
+        full_name: str,
+        webhook_url: str,
+        secret: str,
+    ) -> dict[str, Any]:
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github.v3+json",
+        }
+        # Check if webhook already exists
+        resp = await client.get(
+            f"{GITHUB_API_BASE}/repos/{full_name}/hooks",
+            headers=headers,
+        )
+        if resp.status_code < 400:
+            for hook in resp.json():
+                config = hook.get("config") or {}
+                if config.get("url") == webhook_url:
+                    return {
+                        "repo": full_name,
+                        "status": "already_exists",
+                        "hook_id": hook.get("id"),
+                    }
+        # Create webhook
+        resp = await client.post(
+            f"{GITHUB_API_BASE}/repos/{full_name}/hooks",
+            headers=headers,
+            json={
+                "name": "web",
+                "active": True,
+                "events": ["push"],
+                "config": {
+                    "url": webhook_url,
+                    "secret": secret,
+                    "content_type": "json",
+                },
+            },
+        )
+        if resp.status_code >= 400:
+            return {
+                "repo": full_name,
+                "status": "error",
+                "error": resp.text[:200],
+            }
+        data = resp.json()
+        return {
+            "repo": full_name,
+            "status": "created",
+            "hook_id": data.get("id"),
+        }
+
+    async def _set_secret(
+        self, workspace_id: str, secret_key: str, secret_value: str
+    ) -> None:
+        """Create or update a workspace secret."""
+        import uuid as _uuid
+        from app.db.models.workspace_secret import WorkspaceSecret as WS
+
+        result = await self.db.execute(
+            select(WS).where(
+                WS.workspace_id == workspace_id,
+                WS.secret_key == secret_key,
+            )
+        )
+        existing = result.scalars().first()
+        if existing:
+            existing.secret_value = secret_value
+        else:
+            self.db.add(
+                WS(
+                    id=_uuid.uuid4(),
+                    workspace_id=_uuid.UUID(workspace_id),
+                    secret_key=secret_key,
+                    secret_value=secret_value,
+                )
+            )
+        await self.db.commit()
+
     async def _gitlab_paginate(
         self,
         client: httpx.AsyncClient,

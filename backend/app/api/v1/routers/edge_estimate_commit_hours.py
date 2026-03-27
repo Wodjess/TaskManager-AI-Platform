@@ -25,6 +25,7 @@ from app.schemas.edge_estimate_commit_hours import (
     EdgeEstimateCommitHoursResponse,
     EdgeEstimateCommitHoursResult,
 )
+from app.db.models.git_push_event import GitPushEvent
 from app.services.ai_client import AIClient
 from app.services.git_providers import GitProviderService, GitProviderConfig
 
@@ -446,7 +447,7 @@ def _build_prompt(user_commits: UserCommits) -> str:
         (
             f"\n--- КОММИТ {index + 1} ---\n"
             f"SHA: {commit.sha[:8]}\n"
-            f"Время: {commit.timestamp}\n"
+            f"Время пуша на сервер: {commit.timestamp or 'нет данных'}\n"
             f"Репозиторий: {commit.repo} (ветка: {commit.branch})\n"
             f"Сообщение: {commit.message}\n"
             f"Статистика: +{commit.stats['additions']} -{commit.stats['deletions']} "
@@ -468,20 +469,26 @@ def _build_prompt(user_commits: UserCommits) -> str:
     return (
         f"Проанализируй коммиты разработчика {user_commits.full_name} "
         f"(Git: {user_commits.git_username}) за {user_commits.date}.\n\n"
+        "ВАЖНО: Все временные метки получены с сервера в момент пуша (push) и НЕ могут "
+        "быть подделаны разработчиком. Локальные даты коммитов (authored_date) намеренно "
+        "исключены, так как их можно подделать.\n"
+        "Если у коммита указано 'нет данных' для времени пуша, значит вебхук ещё не был "
+        "настроен в момент пуша — в этом случае оценивай время только по объёму и "
+        "сложности кода, без учёта временных рамок.\n\n"
         "СТАТИСТИКА ДНЯ:\n"
         f"- Всего коммитов: {user_commits.total_stats['totalCommits']}\n"
         f"- Добавлено строк: {user_commits.total_stats['totalAdditions']}\n"
         f"- Удалено строк: {user_commits.total_stats['totalDeletions']}\n"
         f"- Изменено файлов: {user_commits.total_stats['totalFiles']}\n"
-        f"- Первый коммит: {user_commits.total_stats['firstCommit'] or 'N/A'}\n"
-        f"- Последний коммит: {user_commits.total_stats['lastCommit'] or 'N/A'}\n\n"
+        f"- Первый пуш: {user_commits.total_stats['firstCommit'] or 'нет данных'}\n"
+        f"- Последний пуш: {user_commits.total_stats['lastCommit'] or 'нет данных'}\n\n"
         "КОММИТЫ:\n"
         f"{commits_block}\n\n"
         "ЗАДАЧА:\n"
         "Оцени, сколько ЧАСОВ разработчик потратил на написание этого кода. Учитывай:\n"
         "1. Количество новых фич\n"
         "2. Количество и качество кода (чем хуже код, тем быстрее он написан)\n"
-        "3. Время между коммитами (разработчики могут не работать в середине рабочего дня)\n"
+        "3. Время между пушами на сервер (если данные доступны)\n"
         "4. Типичную скорость разработки для такого типа задач\n\n"
         "Ответь в формате JSON:\n"
         "{\n"
@@ -526,6 +533,7 @@ async def _collect_user_commits(
     provider: GitProviderConfig,
     projects: list[dict],
     git_email: str | None = None,
+    push_timestamps: dict[str, str] | None = None,
 ) -> list[CommitData]:
     commits: list[CommitData] = []
     seen_shas: set[str] = set()
@@ -597,11 +605,12 @@ async def _collect_user_commits(
                                     patch=_truncate_patch(patch, filename),
                                 )
                             )
+                        push_ts = (push_timestamps or {}).get(sha, "")
                         commits.append(
                             CommitData(
                                 sha=sha,
                                 message=commit.get("message") or "",
-                                timestamp=commit.get("authored_date") or "",
+                                timestamp=push_ts,
                                 repo=project.get("name") or "",
                                 branch=branch,
                                 stats=stats,
@@ -665,11 +674,12 @@ async def _collect_user_commits(
                                     patch=_truncate_patch(patch, filename),
                                 )
                             )
+                        push_ts = (push_timestamps or {}).get(sha, "")
                         commits.append(
                             CommitData(
                                 sha=sha,
                                 message=commit_meta.get("message") or "",
-                                timestamp=author_meta.get("date") or "",
+                                timestamp=push_ts,
                                 repo=project.get("name") or "",
                                 branch=branch,
                                 stats=stats,
@@ -770,6 +780,22 @@ async def run_estimate_commit_hours(
             detail="No repositories found",
         )
 
+    # Fetch server-verified push timestamps for the target date
+    push_date = _parse_iso_date(target_date)
+    push_start = datetime.combine(push_date, time.min, tzinfo=timezone.utc)
+    push_end = datetime.combine(push_date, time.max, tzinfo=timezone.utc)
+    push_events_result = await db.execute(
+        select(GitPushEvent.commit_sha, GitPushEvent.pushed_at).where(
+            GitPushEvent.workspace_id == target_workspace_uuid,
+            GitPushEvent.pushed_at >= push_start,
+            GitPushEvent.pushed_at <= push_end,
+        )
+    )
+    push_timestamps: dict[str, str] = {
+        row.commit_sha: row.pushed_at.isoformat()
+        for row in push_events_result.fetchall()
+    }
+
     results: list[EdgeEstimateCommitHoursResult] = []
 
     for user in users:
@@ -817,6 +843,7 @@ async def run_estimate_commit_hours(
             provider,
             projects,
             profile_email,
+            push_timestamps,
         )
         if not commits:
             results.append(
