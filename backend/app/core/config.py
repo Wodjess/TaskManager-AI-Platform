@@ -69,8 +69,8 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
 
     # Twilio WhatsApp
-    twilio_account_sid: str = "REDACTED_TWILIO_ACCOUNT_SID"
-    twilio_auth_token: str = "REDACTED_TWILIO_AUTH_TOKEN"
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
     twilio_whatsapp_sender: str = "+19794935883"
     twilio_messaging_service_sid: str = ""
     twilio_verify_signature: bool = True

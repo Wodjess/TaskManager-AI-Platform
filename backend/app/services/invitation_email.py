@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 SMTP_HOST = os.getenv("SMTP_HOST", "mail.forecasto.ru")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "identity@forecasto.ru")
-SMTP_PASS = os.getenv("SMTP_PASS", "REDACTED_SMTP_PASSWORD")
+SMTP_PASS = os.getenv("SMTP_PASS", "")
 MAIL_FROM = os.getenv("MAIL_FROM", "Forecasto <identity@forecasto.ru>")
 MAIL_SUBJECT = os.getenv("MAIL_SUBJECT", "Подтверждение email")
 

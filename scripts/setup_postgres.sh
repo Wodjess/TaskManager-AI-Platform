@@ -13,7 +13,10 @@ VOLUME_NAME="bm-postgres-data"
 
 POSTGRES_DB="bmdb"
 POSTGRES_USER="bmuser"
-POSTGRES_PASSWORD="REDACTED_POSTGRES_PASSWORD"
+# Credentials come from the environment (see .env.example), never from this file.
+POSTGRES_PASSWORD="${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD (see .env.example)}"
+# Password for the super admin created by SQL design/source/02-seed-super-admin.sql.
+SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD:?Set SUPER_ADMIN_PASSWORD (see .env.example)}"
 
 RESET_DB="${RESET_DB:-false}"
 
@@ -72,6 +75,7 @@ DOCKER_ARGS=(
   -e POSTGRES_DB="${POSTGRES_DB}"
   -e POSTGRES_USER="${POSTGRES_USER}"
   -e POSTGRES_PASSWORD="${POSTGRES_PASSWORD}"
+  -e SUPER_ADMIN_PASSWORD="${SUPER_ADMIN_PASSWORD}"
   -v "${VOLUME_NAME}:/var/lib/postgresql/data"
   -v "${TEMP_DIR}/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro"
   -v "${TEMP_DIR}/02-seed-super-admin.sql:/docker-entrypoint-initdb.d/02-seed-super-admin.sql:ro"
