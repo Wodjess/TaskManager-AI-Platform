@@ -187,3 +187,7 @@ You need Docker, Python 3.11, Node.js 20 and npm. All configuration lives in one
    - **Invitation emails:** set the `SMTP_*` variables.
 
 **Known gap:** the `git_push_events` table, used by the Git webhook and the commit hour estimates, has no SQL script in this repository. Its definition is in `backend/app/db/models/git_push_event.py`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
