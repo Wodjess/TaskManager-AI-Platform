@@ -1,9 +1,9 @@
 name: SSH Compile
 
+# Deploys to the former dev server over SSH and needs repository secrets.
+# The hosted instance is offline, so this only runs when started by hand.
 on:
-  push:
-    branches:
-      - "**"
+  workflow_dispatch:
 
 jobs:
   compile:
